@@ -1,5 +1,8 @@
 """The only path from a browser request to the approved HTTP server."""
 
+from dataclasses import dataclass
+from typing import Literal
+
 import httpx
 from playwright.async_api import Route, WebSocketRoute
 
@@ -19,20 +22,51 @@ RESPONSE_HEADERS = {
 }
 
 
+class BudgetExceeded(Blocked):
+    """Stop exploration without labelling a skipped page as broken."""
+
+
+@dataclass
+class Budget:
+    """One per API call. Updates never yield between checking and charging."""
+
+    requests: int = 0
+    bytes_read: int = 0
+    stopped_by: Literal["requests", "bytes"] | None = None
+
+    def check_available(self) -> None:
+        if self.bytes_read >= MAX_SCAN_BYTES:
+            self.stopped_by = "bytes"
+        elif self.requests >= MAX_REQUESTS and not self.stopped_by:
+            self.stopped_by = "requests"
+        if self.stopped_by:
+            raise BudgetExceeded("Scan request or byte limit reached.")
+
+    def check_size(self, size: int) -> None:
+        if self.stopped_by == "bytes" or self.bytes_read + size > MAX_SCAN_BYTES:
+            self.stopped_by = "bytes"
+            raise BudgetExceeded("Response exceeds the scan byte limit.")
+
+    def charge_bytes(self, size: int) -> None:
+        self.check_size(size)
+        self.bytes_read += size
+
+
 class Network:
-    def __init__(self, target: Target, client: httpx.AsyncClient):
+    def __init__(
+        self, target: Target, client: httpx.AsyncClient, budget: Budget | None = None
+    ):
         self.target = target
         self.client = client
-        self.requests = 0
-        self.bytes_read = 0
+        self.budget = budget if budget is not None else Budget()
+        self.document_started = False
         self.navigation_error: Exception | None = None
 
     async def fetch(
         self, method: str, raw_url: str
     ) -> tuple[int, dict[str, str], bytes]:
-        self.requests += 1
-        if self.requests > MAX_REQUESTS or self.bytes_read >= MAX_SCAN_BYTES:
-            raise Blocked("Scan request or byte limit reached.")
+        self.budget.check_available()
+        self.budget.requests += 1
         if method not in {"GET", "HEAD"}:
             raise Blocked("Only GET and HEAD are allowed.")
         url = self.target.check_request(raw_url)
@@ -54,28 +88,38 @@ class Network:
                 != "identity"
             ):
                 raise Blocked("Compressed responses are disabled.")
+            # Decline known oversize bodies before consuming them. Still check
+            # every raw chunk for concurrent transfers and unknown lengths.
+            length = response.headers.get("content-length")
+            if method != "HEAD" and length is not None:
+                if not length.isdecimal() or len(length) > 12:
+                    raise Blocked("Invalid response length.")
+                if int(length) > MAX_RESOURCE_BYTES:
+                    raise Blocked("Response exceeds the byte limit.")
+                self.budget.check_size(int(length))
             headers = {
                 key: value
                 for key, value in response.headers.items()
                 if key in RESPONSE_HEADERS
             }
             body = bytearray()
-            async for chunk in response.aiter_raw(chunk_size=65536):
-                self.bytes_read += len(chunk)
-                if (
-                    self.bytes_read > MAX_SCAN_BYTES
-                    or len(body) + len(chunk) > MAX_RESOURCE_BYTES
-                ):
+            async for chunk in response.aiter_raw():
+                self.budget.charge_bytes(len(chunk))
+                if len(body) + len(chunk) > MAX_RESOURCE_BYTES:
                     raise Blocked("Response exceeds the byte limit.")
                 body.extend(chunk)
             return response.status_code, headers, bytes(body)
 
     async def handle(self, route: Route) -> None:
         request = route.request
-        initial = self.requests == 0 and request.resource_type == "document"
+        # A fresh context permits exactly one document, regardless of how much
+        # of the shared budget previous pages have used.
+        initial = not self.document_started and request.resource_type == "document"
         try:
             if request.resource_type == "document" and not initial:
                 raise Blocked("Extra navigations and frames are disabled.")
+            if initial:
+                self.document_started = True
             status, headers, body = await self.fetch(request.method, request.url)
         except (Blocked, httpx.HTTPError, httpx.InvalidURL) as exc:
             if initial:

@@ -1,10 +1,12 @@
-"""JSON contracts for the two endpoints."""
+"""JSON contracts and server-controlled bounds for MIRROR's local API."""
 
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_URL_LENGTH = 2048
+MAX_DEPTH = 4
+MAX_PAGES = 20
 
 
 class Health(BaseModel):
@@ -18,6 +20,11 @@ class ScanRequest(BaseModel):
     permission_confirmed: bool
 
 
+class CrawlRequest(ScanRequest):
+    max_depth: int = Field(default=2, ge=0, le=MAX_DEPTH)
+    max_pages: int = Field(default=10, ge=1, le=MAX_PAGES)
+
+
 class FailedRequest(BaseModel):
     url: str
     method: str
@@ -25,7 +32,7 @@ class FailedRequest(BaseModel):
     error: str
 
 
-class ScanResult(BaseModel):
+class PageObservation(BaseModel):
     url: str
     title: str
     status_code: int
@@ -33,4 +40,53 @@ class ScanResult(BaseModel):
     javascript_errors: list[str]
     failed_requests: list[FailedRequest]
     load_duration_ms: int = Field(ge=0)
+
+
+class ScanResult(PageObservation):
     screenshot_base64: str = Field(description="Base64-encoded viewport PNG")
+
+
+NodeState = Literal["discovered", "scanned", "failed", "blocked", "limited"]
+
+
+class Node(BaseModel):
+    url: str
+    depth: int
+    state: NodeState = "discovered"
+    status_code: int | None = None
+
+
+class Edge(BaseModel):
+    source: str
+    target: str
+
+
+class NavigationGraph(BaseModel):
+    nodes: list[Node]
+    edges: list[Edge]
+
+
+FindingKind = Literal[
+    "broken_link", "http_error", "javascript_error", "network_error", "blocked_request"
+]
+
+
+class Finding(BaseModel):
+    kind: FindingKind
+    url: str
+    message: str
+    status_code: int | None = None
+    path: list[str] = Field(description="First shortest path to the affected page")
+
+
+Limit = Literal["max_depth", "max_pages", "requests", "bytes"]
+
+
+class CrawlResult(BaseModel):
+    start_url: str
+    graph: NavigationGraph
+    pages: list[PageObservation]
+    findings: list[Finding]
+    limits_reached: list[Limit]
+    requests_used: int
+    response_bytes: int
