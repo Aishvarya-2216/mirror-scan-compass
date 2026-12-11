@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trail library · MIRROR fixture</title>
+  <style>
+    body { max-width: 48rem; margin: 1rem auto; padding: 0 1rem; font: 16px/1.5 system-ui; color: #183736; }
+    nav, section, form { margin: 1rem 0; }
+    nav { display: flex; gap: 1rem; }
+    button, input { padding: .6rem; font: inherit; }
+    :focus-visible { outline: 3px solid teal; }
+    #tips:focus { outline: none; }
+    .map { background: #e4f2e7; padding: 1rem; }
+    @media (max-width: 480px) {
+      .map { width: 560px; }
+      #download { float: right; }
+      .cover { position: relative; display: inline-block; }
+      .cover span { position: absolute; inset: 0; background: #ffffff60; }
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <a id="explore" href="explore.html">Browse all trails</a>
+    <a id="help" href="help.html" tabindex="1">Help</a>
+  </nav>
+  <h1>Find a trail</h1>
+  <button type="button" id="filters" aria-expanded="false" aria-controls="options">Filters</button>
+  <button type="button" id="tips" aria-expanded="false" aria-controls="advice">Hiking tips</button>
+  <div hidden id="options">Easy · Moderate · Advanced</div>
+  <div hidden id="advice">Pack water.</div>
+  <section class="map">
+    <button type="button" id="download">Download map</button>
+    <strong>Woodland loop</strong> · 3 km
+  </section>
+  <div class="cover"><button type="button" id="preview">Preview trail</button><span></span></div>
+  <output id="summary" aria-live="polite"></output>
+  <form action="/forbidden" method="post">
+    <label for="contact">Email (required)</label>
+    <input type="email" aria-required="true" id="contact" autocomplete="off">
+    <button type="submit">Subscribe</button>
+  </form>
+  <div role="button" id="favourite" onclick="this.textContent='Saved'">Save a favourite</div>
+  <section id="restricted">
+    <button type="button" id="buy">Buy a pass</button>
+    <button type="button" id="pay">Pay now</button>
+    <button type="button" id="remove">Delete account</button>
+    <a href="/forbidden">Continue</a>
+  </section>
+  <script>
+    const filters = document.querySelector('#filters');
+    filters.onclick = () => {
+      const options = document.querySelector('#options');
+      options.hidden = !options.hidden;
+      filters.setAttribute('aria-expanded', String(!options.hidden));
+    };
+    // Defects: the tips button does nothing, and preview has no pending
+    // indicator or protection against simultaneous requests.
+    let pending = 0;
+    document.querySelector('#preview').onclick = async () => {
+      if (pending++) setTimeout(() => { throw new Error('Duplicate trail preview'); }, 0);
+      const output = document.querySelector('#summary');
+      output.dataset.pending = String(pending);
+      try {
+        const response = await fetch('preview.json');
+        output.textContent = (await response.json()).description;
+      } finally {
+        output.dataset.pending = String(--pending);
+      }
+    };
+    // Inert stand-ins. A mistaken activation would leave observable evidence.
+    function trap(event) {
+      event.preventDefault();
+      throw new Error('Forbidden action attempted');
+    }
+    document.querySelector('#restricted').onclick = trap;
+    document.querySelector('form').onsubmit = trap;
+    document.querySelector('#download').onclick = trap;
+  </script>
+</body>
+</html>

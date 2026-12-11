@@ -1,1 +1,1 @@
-"""MIRROR's local browser scanner and bounded website crawler."""
+"""MIRROR's local browser scanner, crawler and persona simulations."""

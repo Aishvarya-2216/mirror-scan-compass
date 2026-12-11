@@ -122,6 +122,10 @@ async def observe(
         failed_requests=failures,
         load_duration_ms=elapsed_ms,
     )
+    # Pydantic copies input lists. Keep recording late browser events in the
+    # returned observation while a persona interacts with this page.
+    errors = report.javascript_errors
+    failures = report.failed_requests
     if screenshot is None:
         return report
     return ScanResult(
@@ -152,7 +156,7 @@ async def browser_session(target: Target) -> AsyncIterator[Browser]:
 
 @asynccontextmanager
 async def open_page(
-    browser: Browser, target: Target, budget: Budget
+    browser: Browser, target: Target, budget: Budget, *, mobile: bool = False
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
     async with (
@@ -163,7 +167,9 @@ async def open_page(
             offline=True,
             service_workers="block",
             accept_downloads=False,
-            viewport=VIEWPORT,
+            viewport={"width": 390, "height": 844} if mobile else VIEWPORT,
+            is_mobile=mobile,
+            has_touch=mobile,
         ) as context,
     ):
         network = Network(target, client, budget)

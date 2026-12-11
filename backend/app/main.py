@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from time import monotonic
 
 import httpx
+from anyio import CancelScope
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -25,6 +26,8 @@ from .models import (
     ScanRequest,
     ScanResult,
 )
+from .personas.engine import simulate
+from .personas.models import MAX_ACTIONS, SimulationRequest, SimulationResult
 from .policy import Blocked, Policy, Target, parse_url
 from .scanner import scan
 
@@ -35,6 +38,12 @@ MAX_BODY_BYTES = 4096
 
 def error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"detail": message}, status_code=status)
+
+
+async def wait_for_disconnect(request: Request) -> None:
+    # FastAPI has already consumed the request body.
+    while (await request.receive())["type"] != "http.disconnect":
+        continue
 
 
 def create_app() -> FastAPI:
@@ -79,6 +88,12 @@ def create_app() -> FastAPI:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         # Validation errors can include secrets from a caller's URL.
+        if request.url.path == "/api/v1/simulate":
+            return error(
+                422,
+                "Send url, permission_confirmed, a supported persona and optionally "
+                f"an unsigned 32-bit seed and max_actions (1 to {MAX_ACTIONS}).",
+            )
         if request.url.path == "/api/v1/crawl":
             return error(
                 422,
@@ -130,6 +145,32 @@ def create_app() -> FastAPI:
             return await crawl(
                 target, max_depth=body.max_depth, max_pages=body.max_pages
             )
+
+    @app.post("/api/v1/simulate")
+    async def start_simulation(
+        body: SimulationRequest, request: Request
+    ) -> SimulationResult:
+        async with approved_target(body) as target:
+            run = asyncio.create_task(simulate(target, body))
+            disconnected = asyncio.create_task(wait_for_disconnect(request))
+            try:
+                await asyncio.wait(
+                    (run, disconnected), return_when=asyncio.FIRST_COMPLETED
+                )
+                if disconnected.done():
+                    raise HTTPException(499, "Client disconnected.")
+                return await run
+            finally:
+                # The shared scan slot stays occupied until Chromium closes,
+                # including on deadline, disconnect or caller cancellation.
+                for task in (run, disconnected):
+                    if not task.done():
+                        task.cancel()
+                # Starlette cancels the request's entire AnyIO scope when the
+                # server task is cancelled. Shield only the cleanup wait so a
+                # second cancellation cannot interrupt Playwright shutdown.
+                with CancelScope(shield=True):
+                    await asyncio.gather(run, disconnected, return_exceptions=True)
 
     return app
 

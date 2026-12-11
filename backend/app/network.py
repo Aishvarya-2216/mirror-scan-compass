@@ -1,6 +1,8 @@
 """The only path from a browser request to the approved HTTP server."""
 
+import asyncio
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Literal
 
 import httpx
@@ -61,6 +63,10 @@ class Network:
         self.budget = budget if budget is not None else Budget()
         self.document_started = False
         self.navigation_error: Exception | None = None
+        self.document_digest: bytes | None = None
+        self.latency_ms = 0
+        # A simulation can further restrict traffic once the page has loaded.
+        self.allowed_after_load: frozenset[str] | None = None
 
     async def fetch(
         self, method: str, raw_url: str
@@ -70,6 +76,11 @@ class Network:
         if method not in {"GET", "HEAD"}:
             raise Blocked("Only GET and HEAD are allowed.")
         url = self.target.check_request(raw_url)
+        if (
+            self.allowed_after_load is not None
+            and str(url) not in self.allowed_after_load
+        ):
+            raise Blocked("Request outside the permitted interaction.")
 
         # Connect to the pinned IP, retaining the real host for HTTP and TLS
         # certificate verification. Never forward arbitrary browser headers.
@@ -121,6 +132,8 @@ class Network:
             if initial:
                 self.document_started = True
             status, headers, body = await self.fetch(request.method, request.url)
+            if initial:
+                self.document_digest = sha256(body).digest()
         except (Blocked, httpx.HTTPError, httpx.InvalidURL) as exc:
             if initial:
                 self.navigation_error = exc
@@ -128,6 +141,9 @@ class Network:
                 "blockedbyclient" if isinstance(exc, Blocked) else "failed"
             )
             return
+        if self.latency_ms:
+            # Delay delivery to Chromium, never queue a new outbound request.
+            await asyncio.sleep(self.latency_ms / 1000)
         await route.fulfill(status=status, headers=headers, body=body)
 
 

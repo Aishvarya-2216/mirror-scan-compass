@@ -67,7 +67,15 @@ class NavigationGraph(BaseModel):
 
 
 FindingKind = Literal[
-    "broken_link", "http_error", "javascript_error", "network_error", "blocked_request"
+    "broken_link",
+    "http_error",
+    "javascript_error",
+    "network_error",
+    "blocked_request",
+    "interaction",
+    "accessibility",
+    "layout",
+    "loading",
 ]
 
 

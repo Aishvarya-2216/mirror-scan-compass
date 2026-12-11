@@ -1,8 +1,9 @@
-# MIRROR backend · Phase 2
+# MIRROR backend · Phase 3
 
 This local FastAPI service uses headless Chromium to test an approved site.
 `POST /api/v1/scan` checks one page and returns a screenshot.
 `POST /api/v1/crawl` explores internal links and returns a graph and findings.
+`POST /api/v1/simulate` runs one user persona and records its actions and evidence.
 The existing React demo stays separate. There is no database, paid service or API key.
 
 ## Install
@@ -85,6 +86,24 @@ curl -fsS http://127.0.0.1:8765/api/v1/crawl \
 Guide and Help both link to the missing page. Look for both edges in the graph
 and a single `broken_link` finding via Guide. The fixture also includes a loop,
 duplicate links, a link added by JavaScript, a missing image and script errors.
+
+To test the **persona fixture**, run this in the same terminal. The example
+prints the action log and findings without printing the large screenshot strings.
+
+```sh
+curl -fsS http://127.0.0.1:8765/api/v1/simulate \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"http://127.0.0.1:8766/personas/","permission_confirmed":true,"persona":"confused","seed":7,"max_actions":16}' \
+  | python -c 'import json, sys
+report = json.load(sys.stdin)
+print(json.dumps({k: report[k] for k in ("actions", "findings", "limits_reached")}, indent=2))'
+```
+
+Look for the empty email that passes validation despite its required label.
+Then follow the finding path to the script error on the Help page. Try other
+persona names from the table below. All three endpoints share the same rate
+limit, so allow a minute between batches of five requests.
+
 The API keeps no history. Treat reports and screenshots as sensitive. Stop both
 servers with **Ctrl+C** when done.
 
@@ -121,7 +140,7 @@ and 504 for a timeout.
 
 ## How a crawl works
 
-Both endpoints require a URL and the boolean `permission_confirmed`. The crawler
+All testing endpoints require a URL and the boolean `permission_confirmed`. The crawler
 accepts two more fields. The server rejects unknown fields, strings in place of
 integers and values outside these ranges with HTTP 422.
 
@@ -165,6 +184,64 @@ For an asset failure, the path ends at the page requesting it and the finding
 URL identifies the asset. The first occurrence of each kind, URL, status and
 message combination is kept. Individual page observations retain repeated events.
 
+## How a simulation works
+
+Choose one `persona` per call. The following behaviors run on the included
+trail library at `/personas/`, including its trailing slash.
+
+| Persona | What it does |
+| --- | --- |
+| `normal` | Clicks the two disclosure buttons in seeded order, checks their expanded state and follows a discovered Help or Browse link. |
+| `impatient` | Clicks Preview twice in rapid succession under 600 ms response delay, checks for overlapping requests and waits for the result. |
+| `confused` | Fills a malformed email, clears the field, checks native validation and leaves for Help without submitting. |
+| `keyboard` | Checks which controls can receive focus, presses Tab and compares the focus sequence with document order. Looks for outlines or shadows. |
+| `mobile` | Uses a 390 × 844 touch viewport, measures horizontal overflow, checks control centers for obstructions and taps a permitted disclosure. |
+| `slow_network` | Delays delivery of each permitted response by 800 ms. Checks for feedback while Preview is pending and for content after completion. |
+
+The optional integer `seed` defaults to 0 and can be 0 through 4294967295. It
+controls choices within a run. Repeat the same request on the same fixture to
+replay the action sequence. Browser timings and screenshots can vary.
+`max_actions` defaults to 16 and accepts integers from 1 through 20. It counts
+the initial open, inspections, individual inputs, waits and any follow-up visit.
+The API rejects custom selectors, scripts, form values and network overrides.
+
+### Reading a result
+
+- `actions` lists each numbered step, source URL, target, optional value and
+  any checks with `expected`, `actual` and `passed`. A failed check creates a
+  finding. The step number orders actions without depending on wall-clock time.
+- `pages` contains the mode, viewport, up to 100 discovered controls, the
+  scanner's page observation and a final base64 PNG for each completed visit.
+  Browser errors continue to be collected during interactions.
+- `findings` includes interaction, accessibility, layout and loading issues
+  alongside the crawler's HTTP, browser and network findings and their paths.
+- `limits_reached` identifies a shortened run (`actions`, `requests` or `bytes`).
+  `requests_used`, `response_bytes` and `latency_ms` describe the network budget
+  used and the delay applied per response.
+
+### What is allowed
+
+`app/personas/controls.py` discovers controls from the rendered DOM. Active
+input requires the exact approved loopback fixture URL **and** a SHA-256 match
+between the served HTML and the server's copy of `fixture/personas/index.html`.
+The server then grants specific actions to reviewed controls. Keep that file
+under code review. Any other approved page runs in `inspection_only` mode.
+It can provide screenshots, browser events, control discovery and passive
+checks. Some personas will only record opening the page in this mode.
+
+`behaviors.py` implements the six strategies. `session.py` enforces permissions
+and records each step. After discovery, the only permitted in-page request is
+the fixture's static preview JSON. No persona submits forms or activates
+purchase, payment or deletion controls. Navigation uses at most one reviewed
+link in a fresh context with the original pinned IP. Link handlers do not run.
+`engine.py` shares the scanner's browser, crawler helpers and one network budget
+for the journey. Disconnecting the client cancels the simulation and closes
+Chromium. The usual deadline also applies.
+
+Focus styling, document order and center-point hit testing are heuristics.
+Review findings against the screenshots. Mobile uses Chromium emulation and
+the network delay models latency only. Late events after capture may be missed.
+
 ## Safety and current limits
 
 - The server **denies all targets by default**. `MIRROR_FIXTURE_PORT` is the
@@ -173,13 +250,13 @@ message combination is kept. Individual page observations retain repeated events
   comma-separated list of bare HTTP(S) origins, such as `https://staging.example.invalid`.
   Wildcards, credentials and IPv6 literals are unsupported. Restart after changing
   settings. Clients cannot change the list.
-- Each scan or crawl stays on its original origin, even if others are approved.
+- Each scan, crawl or simulation stays on its original origin, even if others are approved.
   Only GET and HEAD are sent. Redirects, extra navigations within a visit, frames, service workers,
   WebSockets and compressed responses are blocked. Supply the final page URL.
   Third-party assets and some apps that detect offline mode may render differently.
   Late activity after capture can be missed.
 - Requests must come from loopback. Browser submissions are disabled. Use one
-  worker for the shared limit of one active scan or crawl and five attempts per rolling
+  worker for the shared limit of one active job and five attempts per rolling
   minute. The JSON body is limited to 4 KiB and the URL to 2,048 characters.
 - A single API call allows 40 HTTP requests, 2 MiB per resource and 8 MiB
   of response bodies in total. These limits include page assets and do not
@@ -198,6 +275,7 @@ message combination is kept. Individual page observations retain repeated events
 From `backend/` with the virtual environment active, run `python -m pytest -q -W error`.
 The tests start temporary loopback servers on free ports. They use real Chromium
 to check page data, screenshots, traversal order, graph edges, issue paths,
-deduplication, cumulative limits, failure handling, timeouts and cleanup. A second
+deduplication, every persona, seeded replay, prohibited actions, cumulative
+limits, failure handling, cancellation, timeouts and cleanup. A second
 server records unexpected traffic. DNS and public-address checks use test doubles
 so no public site is scanned. The manual servers above are unnecessary.
