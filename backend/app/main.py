@@ -1,0 +1,108 @@
+"""Local-only FastAPI entry point. Run one worker so limits are shared."""
+
+import asyncio
+import re
+from collections import deque
+from time import monotonic
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from playwright.async_api import Error as BrowserError
+from playwright.async_api import TimeoutError as BrowserTimeout
+from starlette.middleware.base import RequestResponseEndpoint
+
+from .models import Health, ScanRequest, ScanResult
+from .policy import Blocked, Policy, parse_url
+from .scanner import scan
+
+SCAN_TIMEOUT_SECONDS = 15
+SCANS_PER_MINUTE = 5
+MAX_BODY_BYTES = 4096
+
+
+def error(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"detail": message}, status_code=status)
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="MIRROR", openapi_url=None)
+    policy = Policy.from_env()
+    running = asyncio.Lock()
+    starts: deque[float] = deque()
+
+    @app.middleware("http")
+    async def local_only(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        # Also check Host so a website cannot point its own DNS at this API.
+        if (
+            not request.client
+            or request.client.host not in {"127.0.0.1", "::1"}
+            or not re.fullmatch(
+                r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?",
+                request.headers.get("host", ""),
+            )
+        ):
+            return error(403, "Local access only.")
+        if request.method == "POST":
+            if "origin" in request.headers:
+                return error(403, "Browser submissions are disabled.")
+            if (
+                request.headers.get("content-type", "").split(";")[0].strip().lower()
+                != "application/json"
+            ):
+                return error(415, "Send application/json.")
+            length = request.headers.get("content-length", "")
+            if "transfer-encoding" in request.headers or not length.isdecimal():
+                return error(411, "A fixed Content-Length is required.")
+            if len(length) > 8 or int(length) > MAX_BODY_BYTES:
+                return error(413, "Request body is too large.")
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_body(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # Validation errors can include secrets from a caller's URL.
+        return error(422, "Send only url (string) and permission_confirmed (boolean).")
+
+    @app.get("/health")
+    async def health() -> Health:
+        return Health()
+
+    @app.post("/api/v1/scan")
+    async def start_scan(body: ScanRequest) -> ScanResult:
+        if not body.permission_confirmed:
+            raise HTTPException(403, "Explicit permission is required.")
+        try:
+            url = parse_url(body.url)
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid HTTP(S) URL.") from exc
+
+        now = monotonic()
+        while starts and starts[0] <= now - 60:
+            starts.popleft()
+        if running.locked() or len(starts) >= SCANS_PER_MINUTE:
+            raise HTTPException(429, "Scan limit reached. Try again later.")
+
+        async with running:
+            starts.append(now)
+            try:
+                async with asyncio.timeout(SCAN_TIMEOUT_SECONDS):
+                    target = await policy.approve(url)
+                    return await scan(target)
+            except Blocked as exc:
+                raise HTTPException(403, str(exc)) from exc
+            except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
+                raise HTTPException(504, "Scan timed out.") from exc
+            except (OSError, BrowserError, httpx.HTTPError, httpx.InvalidURL) as exc:
+                raise HTTPException(502, "Could not load or capture the page.") from exc
+
+    return app
+
+
+app = create_app()
