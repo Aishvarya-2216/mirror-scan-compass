@@ -3,9 +3,12 @@
 import asyncio
 import re
 from collections import deque
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from time import monotonic
 
 import httpx
+from anyio import CancelScope
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -13,8 +16,19 @@ from playwright.async_api import Error as BrowserError
 from playwright.async_api import TimeoutError as BrowserTimeout
 from starlette.middleware.base import RequestResponseEndpoint
 
-from .models import Health, ScanRequest, ScanResult
-from .policy import Blocked, Policy, parse_url
+from .crawler import crawl
+from .models import (
+    MAX_DEPTH,
+    MAX_PAGES,
+    CrawlRequest,
+    CrawlResult,
+    Health,
+    ScanRequest,
+    ScanResult,
+)
+from .personas.engine import simulate
+from .personas.models import MAX_ACTIONS, SimulationRequest, SimulationResult
+from .policy import Blocked, Policy, Target, parse_url
 from .scanner import scan
 
 SCAN_TIMEOUT_SECONDS = 15
@@ -24,6 +38,12 @@ MAX_BODY_BYTES = 4096
 
 def error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"detail": message}, status_code=status)
+
+
+async def wait_for_disconnect(request: Request) -> None:
+    # FastAPI has already consumed the request body.
+    while (await request.receive())["type"] != "http.disconnect":
+        continue
 
 
 def create_app() -> FastAPI:
@@ -68,14 +88,27 @@ def create_app() -> FastAPI:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         # Validation errors can include secrets from a caller's URL.
+        if request.url.path == "/api/v1/simulate":
+            return error(
+                422,
+                "Send url, permission_confirmed, a supported persona and optionally "
+                f"an unsigned 32-bit seed and max_actions (1 to {MAX_ACTIONS}).",
+            )
+        if request.url.path == "/api/v1/crawl":
+            return error(
+                422,
+                "Send url (string), permission_confirmed (boolean) and optionally "
+                f"max_depth (0 to {MAX_DEPTH}) and max_pages (1 to {MAX_PAGES}) as integers.",
+            )
         return error(422, "Send only url (string) and permission_confirmed (boolean).")
 
     @app.get("/health")
     async def health() -> Health:
         return Health()
 
-    @app.post("/api/v1/scan")
-    async def start_scan(body: ScanRequest) -> ScanResult:
+    @asynccontextmanager
+    async def approved_target(body: ScanRequest) -> AsyncIterator[Target]:
+        """One slot and one deadline cover DNS, all pages and browser cleanup."""
         if not body.permission_confirmed:
             raise HTTPException(403, "Explicit permission is required.")
         try:
@@ -93,14 +126,51 @@ def create_app() -> FastAPI:
             starts.append(now)
             try:
                 async with asyncio.timeout(SCAN_TIMEOUT_SECONDS):
-                    target = await policy.approve(url)
-                    return await scan(target)
+                    yield await policy.approve(url)
             except Blocked as exc:
                 raise HTTPException(403, str(exc)) from exc
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
                 raise HTTPException(504, "Scan timed out.") from exc
             except (OSError, BrowserError, httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise HTTPException(502, "Could not load or capture the page.") from exc
+
+    @app.post("/api/v1/scan")
+    async def start_scan(body: ScanRequest) -> ScanResult:
+        async with approved_target(body) as target:
+            return await scan(target)
+
+    @app.post("/api/v1/crawl")
+    async def start_crawl(body: CrawlRequest) -> CrawlResult:
+        async with approved_target(body) as target:
+            return await crawl(
+                target, max_depth=body.max_depth, max_pages=body.max_pages
+            )
+
+    @app.post("/api/v1/simulate")
+    async def start_simulation(
+        body: SimulationRequest, request: Request
+    ) -> SimulationResult:
+        async with approved_target(body) as target:
+            run = asyncio.create_task(simulate(target, body))
+            disconnected = asyncio.create_task(wait_for_disconnect(request))
+            try:
+                await asyncio.wait(
+                    (run, disconnected), return_when=asyncio.FIRST_COMPLETED
+                )
+                if disconnected.done():
+                    raise HTTPException(499, "Client disconnected.")
+                return await run
+            finally:
+                # The shared scan slot stays occupied until Chromium closes,
+                # including on deadline, disconnect or caller cancellation.
+                for task in (run, disconnected):
+                    if not task.done():
+                        task.cancel()
+                # Starlette cancels the request's entire AnyIO scope when the
+                # server task is cancelled. Shield only the cleanup wait so a
+                # second cancellation cannot interrupt Playwright shutdown.
+                with CancelScope(shield=True):
+                    await asyncio.gather(run, disconnected, return_exceptions=True)
 
     return app
 

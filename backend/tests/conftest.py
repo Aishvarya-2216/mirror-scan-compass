@@ -64,7 +64,33 @@ def serve(other_origin=""):
 
         def do_GET(self):
             site.hits.append(self.path)
-            if self.path == "/redirect":
+            if self.path == "/boundaries":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    f"""
+                    <title>Boundaries</title>
+                    <a href="{other_origin}/external">Another port</a>
+                    <a href="file:///ignored">File</a>
+                    <a href="/redirect">Redirect</a>
+                    <a href="/disconnect">Connection closed</a>
+                    <a href="/unavailable">Server error</a>
+                    <a href="/requests">Subrequests</a>
+                    <a href="/isolated">Next page</a>
+                    <script>localStorage.setItem("previous", "true");</script>
+                    """.encode()
+                )
+            elif self.path == "/isolated":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b'<script>document.title = localStorage.getItem("previous") || "Fresh";</script>'
+                )
+            elif self.path == "/unavailable":
+                self.send_error(503)
+            elif self.path == "/redirect":
                 self.send_response(302)
                 self.send_header("Location", other_origin + "/destination")
                 self.end_headers()

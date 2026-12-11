@@ -1,29 +1,47 @@
-"""Render one page in an isolated Chromium session and collect observations."""
+"""Render pages in isolated Chromium contexts for both scans and crawls."""
 
 import base64
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from time import perf_counter
+from typing import Literal, overload
 
 import httpx
+from playwright.async_api import (
+    Browser,
+    Page,
+    Request,
+    Response,
+    ViewportSize,
+    async_playwright,
+)
 from playwright.async_api import Error as BrowserError
-from playwright.async_api import Page, Request, Response, ViewportSize, async_playwright
 
-from .models import MAX_URL_LENGTH, FailedRequest, ScanResult
-from .network import Network, block_socket
+from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
+from .network import Budget, Network, block_socket
 from .policy import Target
 
 MAX_EVENTS = 50
+MAX_LINKS = 100
 VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
 
 # Let the browser resolve relative URLs, including any <base> element.
 LINKS_SCRIPT = """
-maxLength => {
+({maxLength, maxLinks, crawl}) => {
     const links = new Set();
     for (const link of document.links) {
-        if (links.size === 100) break;
+        if (links.size === maxLinks) break;
         if (link.origin === location.origin && !link.username && !link.password &&
             ['http:', 'https:'].includes(link.protocol) &&
-            link.href.length <= maxLength && link.href !== location.href) {
-            links.add(link.href);
+            link.href.length <= maxLength) {
+            if (crawl) {
+                // Fragments do not request another document.
+                const url = link.href.split('#')[0];
+                if (url === location.href.split('#')[0] && link.href.includes('#')) continue;
+                links.add(url);
+            } else if (link.href !== location.href) {
+                links.add(link.href);
+            }
         }
     }
     return [...links];
@@ -31,7 +49,21 @@ maxLength => {
 """
 
 
-async def observe(page: Page, network: Network) -> ScanResult:
+@overload
+async def observe(
+    page: Page, network: Network, *, crawl: Literal[True]
+) -> PageObservation: ...
+
+
+@overload
+async def observe(
+    page: Page, network: Network, *, crawl: Literal[False] = False
+) -> ScanResult: ...
+
+
+async def observe(
+    page: Page, network: Network, *, crawl: bool = False
+) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
 
@@ -72,28 +104,39 @@ async def observe(page: Page, network: Network) -> ScanResult:
         raise BrowserError("Navigation returned no HTTP response.")
 
     title = await page.title()
-    links = await page.evaluate(LINKS_SCRIPT, MAX_URL_LENGTH)
-    screenshot = await page.screenshot(type="png")
+    links = await page.evaluate(
+        LINKS_SCRIPT,
+        {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS, "crawl": crawl},
+    )
+    # Keep the single-page event listeners collecting through screenshot capture.
+    screenshot = None if crawl else await page.screenshot(type="png")
     network.target.check_request(page.url)
-    return ScanResult(
-        url=page.url,
+    report = PageObservation(
+        # A script can update location through the History API. Keep the
+        # original document URL as the key that joins a crawl to its graph.
+        url=str(network.target.url) if crawl else page.url,
         title=title[:512],
         status_code=response.status,
-        internal_links=links,
+        internal_links=links[:MAX_LINKS],
         javascript_errors=errors,
         failed_requests=failures,
         load_duration_ms=elapsed_ms,
+    )
+    # Pydantic copies input lists. Keep recording late browser events in the
+    # returned observation while a persona interacts with this page.
+    errors = report.javascript_errors
+    failures = report.failed_requests
+    if screenshot is None:
+        return report
+    return ScanResult(
+        **report.model_dump(),
         screenshot_base64=base64.b64encode(screenshot).decode("ascii"),
     )
 
 
-async def scan(target: Target) -> ScanResult:
-    async with (
-        async_playwright() as playwright,
-        httpx.AsyncClient(
-            trust_env=False, timeout=5, limits=httpx.Limits(max_connections=6)
-        ) as client,
-    ):
+@asynccontextmanager
+async def browser_session(target: Target) -> AsyncIterator[Browser]:
+    async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             headless=True,
             # Only the explicitly enabled, trusted development fixture can
@@ -108,15 +151,37 @@ async def scan(target: Target) -> ScanResult:
         )
         # Each context manager closes its resource, including on cancellation.
         async with browser:
-            context = await browser.new_context(
-                offline=True,
-                service_workers="block",
-                accept_downloads=False,
-                viewport=VIEWPORT,
-            )
-            async with context:
-                network = Network(target, client)
-                context.set_default_timeout(10_000)
-                await context.route("**/*", network.handle)
-                await context.route_web_socket("**/*", block_socket)
-                return await observe(await context.new_page(), network)
+            yield browser
+
+
+@asynccontextmanager
+async def open_page(
+    browser: Browser, target: Target, budget: Budget, *, mobile: bool = False
+) -> AsyncIterator[tuple[Page, Network]]:
+    """Isolate cookies, storage and route handlers on every visit."""
+    async with (
+        httpx.AsyncClient(
+            trust_env=False, timeout=5, limits=httpx.Limits(max_connections=6)
+        ) as client,
+        await browser.new_context(
+            offline=True,
+            service_workers="block",
+            accept_downloads=False,
+            viewport={"width": 390, "height": 844} if mobile else VIEWPORT,
+            is_mobile=mobile,
+            has_touch=mobile,
+        ) as context,
+    ):
+        network = Network(target, client, budget)
+        context.set_default_timeout(10_000)
+        await context.route("**/*", network.handle)
+        await context.route_web_socket("**/*", block_socket)
+        yield await context.new_page(), network
+
+
+async def scan(target: Target) -> ScanResult:
+    async with (
+        browser_session(target) as browser,
+        open_page(browser, target, Budget()) as (page, network),
+    ):
+        return await observe(page, network)

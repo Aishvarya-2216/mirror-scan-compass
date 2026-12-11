@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Local documentation</title>
+  </head>
+  <body>
+    <h1 id="top">Documentation</h1>
+    <a href="guide.html">Guide</a>
+    <a href="./guide.html#setup">Jump to setup</a>
+    <a href="#top">Back to top</a>
+    <a href="https://outside.invalid/">External site</a>
+    <script>
+      const link = document.createElement("a");
+      link.href = "help.html";
+      link.textContent = "Help";
+      document.body.append(link);
+    </script>
+  </body>
+</html>
