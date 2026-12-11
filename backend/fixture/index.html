@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>MIRROR local fixture</title>
+    <link rel="icon" href="data:,">
+  </head>
+  <body>
+    <h1>MIRROR local test page</h1>
+    <p>This fixture deliberately throws an error and requests a missing image.</p>
+    <nav>
+      <a href="/?view=details">Details</a>
+      <a href="./?view=details">Same destination</a>
+      <a href="https://outside.invalid/">External link</a>
+    </nav>
+    <img src="/missing.png" alt="Intentional 404">
+    <script src="/fixture.js"></script>
+  </body>
+</html>
