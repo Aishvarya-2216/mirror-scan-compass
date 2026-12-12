@@ -36,21 +36,17 @@ RUN_INSTRUCTIONS = """\
 // guards; against the buggy build they fail, and against the fixed build they
 // pass. Review before committing."""
 
-#: The single source of truth for what ``no_horizontal_overflow`` means. It is
-#: measured from element geometry against ``window.innerWidth`` rather than from
-#: ``documentElement.scrollWidth``, because an emulated mobile viewport may keep
-#: the document's own scroll area at the layout width while the content still
-#: extends past it. The replay executor evaluates this exact snippet, so the
+#: The single source of truth for what ``no_horizontal_overflow`` means, and the
+#: exact quantity the scanner records in ``PageSignals.horizontal_overflow_px``:
+#: how far the document's scroll width exceeds its client (layout) width. It is
+#: deliberately *not* derived from ``window.innerWidth``, because under mobile
+#: emulation that reports the visual viewport, which Chromium widens to fit the
+#: overflowing content — measuring against it would hide the very overflow this
+#: assertion looks for. The replay executor evaluates this exact snippet, so the
 #: generated TypeScript and MIRROR's interpreter can never disagree.
 HORIZONTAL_OVERFLOW_JS = """() => {
-  const viewport = window.innerWidth;
-  let edge = 0;
-  for (const element of document.querySelectorAll('body, body *')) {
-    const rect = element.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) continue;
-    edge = Math.max(edge, rect.right);
-  }
-  return Math.max(0, Math.ceil(edge - viewport));
+  const doc = document.documentElement;
+  return Math.max(0, doc.scrollWidth - doc.clientWidth);
 }"""
 
 
