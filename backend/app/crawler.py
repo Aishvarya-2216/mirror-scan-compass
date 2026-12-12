@@ -6,6 +6,9 @@ from collections.abc import Iterator
 import httpx
 from playwright.async_api import Error as BrowserError
 
+from .detection.engine import default_engine
+from .detection.models import DetectionInput
+from .detection.signals import capture_signals
 from .models import (
     CrawlResult,
     Edge,
@@ -83,6 +86,7 @@ async def crawl(target: Target, *, max_depth: int, max_pages: int) -> CrawlResul
     findings: list[Finding] = []
     limits: set[Limit] = set()
     budget = Budget()
+    detection_inputs: list[DetectionInput] = []
 
     async with browser_session(target) as browser:
         while queue:
@@ -94,6 +98,8 @@ async def crawl(target: Target, *, max_depth: int, max_pages: int) -> CrawlResul
                 child = Target(target.check_request(node.url), target.address)
                 async with open_page(browser, child, budget) as (page, network):
                     report = await observe(page, network, crawl=True)
+                    # Phase 4: snapshot detector signals while the page is alive.
+                    signals = await capture_signals(page, report)
             except BudgetExceeded:
                 node.state = "limited"
                 break
@@ -125,6 +131,9 @@ async def crawl(target: Target, *, max_depth: int, max_pages: int) -> CrawlResul
             report.internal_links = internal_links(target, report.internal_links)
             pages.append(report)
             findings.extend(page_findings(report, path))
+            detection_inputs.append(
+                DetectionInput(page=signals, persona="crawler", path=list(path))
+            )
 
             for link in report.internal_links:
                 # Keep every edge, even if its destination was visited earlier.
@@ -159,4 +168,5 @@ async def crawl(target: Target, *, max_depth: int, max_pages: int) -> CrawlResul
         limits_reached=sorted(limits),
         requests_used=budget.requests,
         response_bytes=budget.bytes_read,
+        bugs=default_engine().run_all(detection_inputs).findings,
     )

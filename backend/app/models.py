@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .detection.models import BugFinding
+
 MAX_URL_LENGTH = 2048
 MAX_DEPTH = 4
 MAX_PAGES = 20
@@ -98,3 +100,6 @@ class CrawlResult(BaseModel):
     limits_reached: list[Limit]
     requests_used: int
     response_bytes: int
+    # Phase 4: advanced, evidence-based findings from the detection engine. The
+    # Phase 3 ``findings`` list above is unchanged for backward compatibility.
+    bugs: list[BugFinding] = Field(default_factory=list)

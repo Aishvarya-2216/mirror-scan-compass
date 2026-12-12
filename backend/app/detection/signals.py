@@ -1,0 +1,218 @@
+"""Capture normalised, detector-ready signals from a live Playwright page.
+
+This is the *only* place in the detection package that talks to a browser. It
+turns raw DOM state into the plain-data :class:`PageSignals` structure the
+detectors consume, and it is written defensively: any failure returns empty
+signals rather than breaking a scan.
+
+It never navigates, never fetches anything and never mutates the page beyond
+moving focus (which it restores), so it cannot widen the crawler's network
+surface or its resource budget.
+"""
+
+from __future__ import annotations
+
+from playwright.async_api import Page
+from playwright.async_api import Error as BrowserError
+
+from .models import (
+    ElementSignal,
+    FailedRequestSignal,
+    FormFieldSignal,
+    LoadingSignal,
+    PageSignals,
+    Rect,
+)
+
+MAX_ELEMENTS = 200
+
+# The selector mirrors the persona control discovery so both layers reason over
+# the same set of interactive elements.
+CAPTURE_SELECTOR = (
+    'a[href], button, input:not([type="hidden"]), textarea, select, '
+    '[role="button"], [role="link"], [role="checkbox"], [role="tab"], '
+    "[tabindex], [contenteditable=\"true\"]"
+)
+
+CAPTURE_SCRIPT = """
+({selector, maxElements}) => {
+    const elements = [];
+    const nodes = [...document.querySelectorAll(selector)];
+    const nameOf = (el) => (
+        el.getAttribute('aria-label') ||
+        (el.labels && el.labels[0] && el.labels[0].innerText) ||
+        el.innerText || el.getAttribute('title') || el.value || ''
+    ).trim();
+
+    for (let i = 0; i < nodes.length && elements.length < maxElements; i++) {
+        const el = nodes[i];
+        const r = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const visible = !!(r.width && r.height) &&
+            style.visibility !== 'hidden' && style.display !== 'none' &&
+            Number(style.opacity) > 0;
+        if (!visible) continue;
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const top = document.elementFromPoint(cx, cy);
+        const covered = !!(top && top !== el && !el.contains(top));
+        elements.push({
+            index: i,
+            tag: el.localName,
+            id: (el.id || '').slice(0, 100),
+            type: el.type || '',
+            role: el.getAttribute('role') || '',
+            accessible_name: nameOf(el).slice(0, 120),
+            text: (el.innerText || '').trim().slice(0, 80),
+            href: el.localName === 'a' && el.href ? el.href : null,
+            disabled: el.matches(':disabled, [aria-disabled="true"]') || !!el.closest('[inert]'),
+            visible: true,
+            tab_index: el.tabIndex,
+            in_tab_order: el.tabIndex >= 0,
+            center_covered: covered,
+            covering: covered && top ? (top.id ? '#' + top.id : top.localName) : null,
+            rect: {x: r.left, y: r.top, width: r.width, height: r.height},
+        });
+    }
+
+    // Second pass: focus styling. Only elements actually reachable by keyboard
+    // are measured, because a control outside the tab order is a separate issue.
+    const focusOrder = [];
+    for (const record of elements) {
+        if (!record.in_tab_order) continue;
+        const el = nodes[record.index];
+        let indicator = true;
+        try {
+            el.focus({preventScroll: true});
+            if (document.activeElement === el) {
+                const fs = getComputedStyle(el);
+                const outline = !['none', 'hidden'].includes(fs.outlineStyle) &&
+                    parseFloat(fs.outlineWidth) > 0 &&
+                    fs.outlineColor !== 'rgba(0, 0, 0, 0)';
+                indicator = outline || fs.boxShadow !== 'none';
+                focusOrder.push(record.index);
+            }
+        } catch (error) {
+            indicator = true;
+        }
+        record.has_focus_style = indicator;
+    }
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+
+    const overflow = Math.max(
+        0,
+        document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+
+    const busySelectors =
+        '[aria-busy="true"], [role="progressbar"], .spinner, .loading, ' +
+        '[data-pending]:not([data-pending="0"])';
+    const busy = [...document.querySelectorAll(busySelectors)].some((el) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        return !!(r.width && r.height) && s.visibility !== 'hidden' && s.display !== 'none';
+    });
+
+    const fields = [...document.querySelectorAll('input, textarea, select')]
+        .slice(0, maxElements)
+        .map((el) => ({
+            id: (el.id || '').slice(0, 100),
+            field_type: el.type || el.localName,
+            required: !!(el.required || el.getAttribute('aria-required') === 'true'),
+            value_kind: el.value === '' ? 'empty' : 'filled',
+            validity_valid: el.validity ? el.validity.valid : true,
+        }));
+
+    return {
+        elements,
+        focus_order: focusOrder,
+        horizontal_overflow_px: overflow,
+        viewport: {width: innerWidth, height: innerHeight},
+        form_fields: fields,
+        loading_busy: busy,
+    };
+}
+"""
+
+
+def failed_request_signal(request) -> FailedRequestSignal:
+    """Convert a crawler :class:`FailedRequest` into a detector signal.
+
+    A request refused by MIRROR's own isolation is flagged ``policy_blocked`` so
+    detectors never report it as a website defect.
+    """
+    error = getattr(request, "error", "") or ""
+    return FailedRequestSignal(
+        url=request.url,
+        method=request.method,
+        status_code=request.status_code,
+        error=error,
+        policy_blocked="ERR_BLOCKED_BY_CLIENT" in error,
+    )
+
+
+async def capture_signals(
+    page: Page, observation, *, device: str = "desktop"
+) -> PageSignals:
+    """Return detector signals for the current page state.
+
+    ``observation`` is the crawler's :class:`PageObservation`; only its plain
+    fields are read. Any browser error yields empty signals with the observation
+    data still attached.
+    """
+    signals = PageSignals(
+        url=observation.url,
+        title=observation.title,
+        status_code=observation.status_code,
+        javascript_errors=list(observation.javascript_errors),
+        failed_requests=[
+            failed_request_signal(request) for request in observation.failed_requests
+        ],
+        internal_links=list(observation.internal_links),
+        load_duration_ms=observation.load_duration_ms,
+        device=device,
+        loading=LoadingSignal(pending=False, completed=True),
+    )
+
+    try:
+        raw = await page.evaluate(
+            CAPTURE_SCRIPT, {"selector": CAPTURE_SELECTOR, "maxElements": MAX_ELEMENTS}
+        )
+    except BrowserError:
+        return signals
+
+    signals.viewport = {
+        "width": int(raw.get("viewport", {}).get("width", 0)),
+        "height": int(raw.get("viewport", {}).get("height", 0)),
+    }
+    signals.horizontal_overflow_px = int(raw.get("horizontal_overflow_px", 0))
+    signals.focus_order = [int(index) for index in raw.get("focus_order", [])]
+    signals.focus_observed = True
+    signals.elements = [
+        ElementSignal(
+            index=row["index"],
+            tag=row["tag"],
+            id=row["id"],
+            type=row["type"],
+            role=row["role"],
+            accessible_name=row["accessible_name"],
+            text=row["text"],
+            href=row["href"],
+            disabled=row["disabled"],
+            visible=row["visible"],
+            tab_index=row["tab_index"],
+            in_tab_order=row["in_tab_order"],
+            has_focus_style=row.get("has_focus_style", True),
+            center_covered=row["center_covered"],
+            covering=row["covering"],
+            rect=Rect(**row["rect"]),
+        )
+        for row in raw.get("elements", [])
+    ]
+    signals.form_fields = [
+        FormFieldSignal(**row) for row in raw.get("form_fields", [])
+    ]
+    busy = bool(raw.get("loading_busy", False))
+    signals.loading = LoadingSignal(
+        indicator_present=busy, pending=busy, completed=not busy
+    )
+    return signals
