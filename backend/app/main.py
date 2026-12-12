@@ -3,9 +3,10 @@
 import asyncio
 import re
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from time import monotonic
+from typing import Any, TypeVar
 
 import httpx
 from anyio import CancelScope
@@ -28,6 +29,8 @@ from .demo import (
     demo_scan,
     list_fixtures,
 )
+from .demo.api import DemoPersonaRequest, demo_persona
+from .demo.fixtures import close_site
 from .models import (
     MAX_DEPTH,
     MAX_PAGES,
@@ -46,6 +49,7 @@ from .scanner import scan
 SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
 MAX_BODY_BYTES = 4096
+DEMO_STARTS_PER_MINUTE = 12
 #: A demonstration replay drives several real browser runs over the reviewed
 #: fixtures, so it needs a longer deadline than a single live scan.
 DEMO_TIMEOUT_SECONDS = 180
@@ -61,11 +65,50 @@ async def wait_for_disconnect(request: Request) -> None:
         continue
 
 
+T = TypeVar("T")
+
+
+async def connected(request: Request, job: Coroutine[Any, Any, T]) -> T:
+    """Keep the slot until the browser has closed, even on client disconnect."""
+    run = asyncio.create_task(job)
+    disconnected = asyncio.create_task(wait_for_disconnect(request))
+    try:
+        await asyncio.wait((run, disconnected), return_when=asyncio.FIRST_COMPLETED)
+        if disconnected.done():
+            raise HTTPException(499, "Client disconnected.")
+        return await run
+    finally:
+        # The shared scan slot stays occupied until Chromium closes,
+        # including on deadline, disconnect or caller cancellation.
+        for task in (run, disconnected):
+            if not task.done():
+                task.cancel()
+        # Starlette cancels the request's entire AnyIO scope when the
+        # server task is cancelled. Shield only the cleanup wait so a
+        # second cancellation cannot interrupt Playwright shutdown.
+        with CancelScope(shield=True):
+            await asyncio.gather(run, disconnected, return_exceptions=True)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        close_site()
+
+
+class CrawlWithSuite(CrawlResult):
+    """Opt-in extension. The original crawl contract stays unchanged by default."""
+
+    suite: RegressionSuite
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="MIRROR", openapi_url=None)
+    app = FastAPI(title="MIRROR", openapi_url=None, lifespan=lifespan)
     policy = Policy.from_env()
     running = asyncio.Lock()
-    demo_running = asyncio.Lock()
+    demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
 
     @app.middleware("http")
@@ -122,12 +165,14 @@ def create_app() -> FastAPI:
                 "Send url (string), permission_confirmed (boolean) and optionally "
                 f"max_depth (0 to {MAX_DEPTH}) and max_pages (1 to {MAX_PAGES}) as integers.",
             )
+        if request.url.path == "/api/v1/demo/simulate":
+            return error(422, "Send only a supported persona.")
         if request.url.path.startswith("/api/v1/demo/"):
             return error(
                 422,
                 "Send fixture (buggy or corrected), a reviewed path and optionally "
                 f"max_depth (0 to {MAX_DEPTH}), max_pages (1 to {MAX_PAGES}) and "
-                "include_screenshot (boolean).",
+                "include_screenshot and include_regression (booleans).",
             )
         return error(422, "Send only url (string) and permission_confirmed (boolean).")
 
@@ -172,14 +217,22 @@ def create_app() -> FastAPI:
         rate budget. They still share a single slot and a bounded deadline, so a
         caller cannot stack browser runs or leave one hanging.
         """
-        if demo_running.locked():
-            raise HTTPException(429, "A demonstration run is already in progress.")
-        async with demo_running:
+        now = monotonic()
+        while demo_starts and demo_starts[0] <= now - 60:
+            demo_starts.popleft()
+        if running.locked() or len(demo_starts) >= DEMO_STARTS_PER_MINUTE:
+            raise HTTPException(
+                429, "Scanner busy or demonstration rate limit reached."
+            )
+        async with running:
+            demo_starts.append(now)
             try:
                 async with asyncio.timeout(DEMO_TIMEOUT_SECONDS):
                     yield
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
                 raise HTTPException(504, "The demonstration timed out.") from exc
+            except Blocked as exc:
+                raise HTTPException(403, "Fixture request refused.") from exc
             except (OSError, BrowserError, httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise HTTPException(502, "The demonstration could not run.") from exc
 
@@ -188,35 +241,58 @@ def create_app() -> FastAPI:
         """Advertise the reviewed fixtures and the bug categories they exercise."""
         return list_fixtures()
 
-    @app.post("/api/v1/demo/scan")
-    async def demo_scan_endpoint(body: DemoRunRequest) -> DemoScanResult:
+    @app.post("/api/v1/demo/simulate")
+    async def demo_simulation(
+        body: DemoPersonaRequest, request: Request
+    ) -> SimulationResult:
         async with demo_slot():
-            return await demo_scan(body)
+            async with asyncio.timeout(SCAN_TIMEOUT_SECONDS):
+                return await connected(request, demo_persona(body))
+
+    @app.post("/api/v1/demo/scan")
+    async def demo_scan_endpoint(
+        body: DemoRunRequest, request: Request
+    ) -> DemoScanResult:
+        async with demo_slot():
+            return await connected(request, demo_scan(body))
 
     @app.post("/api/v1/demo/regression")
-    async def demo_regression_endpoint(body: DemoRunRequest) -> DemoRegressionResult:
+    async def demo_regression_endpoint(
+        body: DemoRunRequest, request: Request
+    ) -> DemoRegressionResult:
         async with demo_slot():
-            return await demo_regression(body)
+            return await connected(request, demo_regression(body))
 
     @app.post("/api/v1/demo/replay")
-    async def demo_replay_endpoint(body: DemoRunRequest) -> DemoReplayResult:
+    async def demo_replay_endpoint(
+        body: DemoRunRequest, request: Request
+    ) -> DemoReplayResult:
         async with demo_slot():
-            return await demo_replay(max_pages=body.max_pages)
+            return await connected(request, demo_replay(max_pages=body.max_pages))
 
     @app.post("/api/v1/scan")
-    async def start_scan(body: ScanRequest) -> ScanResult:
+    async def start_scan(body: ScanRequest, request: Request) -> ScanResult:
         async with approved_target(body) as target:
-            return await scan(target)
+            return await connected(request, scan(target))
 
     @app.post("/api/v1/crawl")
-    async def start_crawl(body: CrawlRequest) -> CrawlResult:
+    async def start_crawl(
+        body: CrawlRequest, request: Request
+    ) -> CrawlWithSuite | CrawlResult:
         async with approved_target(body) as target:
-            return await crawl(
-                target, max_depth=body.max_depth, max_pages=body.max_pages
+            result = await connected(
+                request,
+                crawl(target, max_depth=body.max_depth, max_pages=body.max_pages),
             )
+            if body.include_regression:
+                suite = build_suite(result.bugs, result.start_url)
+                return CrawlWithSuite(**result.model_dump(), suite=suite)
+            return result
 
     @app.post("/api/v1/regression")
-    async def start_regression(body: RegressionRequest) -> RegressionSuite:
+    async def start_regression(
+        body: RegressionRequest, request: Request
+    ) -> RegressionSuite:
         """Crawl an approved origin, then turn the detected bugs into tests.
 
         Generation is offline and deterministic, so this endpoint never runs
@@ -224,8 +300,9 @@ def create_app() -> FastAPI:
         a separate, explicitly controlled step (``app.regression.replay``).
         """
         async with approved_target(body) as target:
-            result = await crawl(
-                target, max_depth=body.max_depth, max_pages=body.max_pages
+            result = await connected(
+                request,
+                crawl(target, max_depth=body.max_depth, max_pages=body.max_pages),
             )
         return build_suite(result.bugs, result.start_url)
 
@@ -234,26 +311,7 @@ def create_app() -> FastAPI:
         body: SimulationRequest, request: Request
     ) -> SimulationResult:
         async with approved_target(body) as target:
-            run = asyncio.create_task(simulate(target, body))
-            disconnected = asyncio.create_task(wait_for_disconnect(request))
-            try:
-                await asyncio.wait(
-                    (run, disconnected), return_when=asyncio.FIRST_COMPLETED
-                )
-                if disconnected.done():
-                    raise HTTPException(499, "Client disconnected.")
-                return await run
-            finally:
-                # The shared scan slot stays occupied until Chromium closes,
-                # including on deadline, disconnect or caller cancellation.
-                for task in (run, disconnected):
-                    if not task.done():
-                        task.cancel()
-                # Starlette cancels the request's entire AnyIO scope when the
-                # server task is cancelled. Shield only the cleanup wait so a
-                # second cancellation cannot interrupt Playwright shutdown.
-                with CancelScope(shield=True):
-                    await asyncio.gather(run, disconnected, return_exceptions=True)
+            return await connected(request, simulate(target, body))
 
     return app
 

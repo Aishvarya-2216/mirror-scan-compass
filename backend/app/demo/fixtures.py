@@ -51,6 +51,30 @@ class _FixtureHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, directory=str(_site.root), **kwargs)
 
+    def translate_path(self, path: str) -> str:
+        # Serve exactly the four reviewed assets, never the fixture parent.
+        if path in {
+            "/personas/",
+            "/personas/preview.json",
+            "/personas/help.html",
+            "/personas/explore.html",
+        }:
+            return str(
+                FIXTURE_ROOT.parent
+                / (path.lstrip("/") if path != "/personas/" else "personas/index.html")
+            )
+        return super().translate_path(path)
+
+    def send_head(self):
+        if self.headers.get("Host") != _site.origin.removeprefix("http://"):
+            self.send_error(403)
+            return None
+        return super().send_head()
+
+    def list_directory(self, path):
+        self.send_error(403)
+        return None
+
     def log_message(self, *args) -> None:  # pragma: no cover - silences scrollback
         pass
 
@@ -71,3 +95,16 @@ def site() -> DemoFixtureSite:
             _thread = Thread(target=_server.serve_forever, args=(0.02,), daemon=True)
             _thread.start()
     return _site
+
+
+def close_site() -> None:
+    """Release the listening socket and join the serving thread on shutdown."""
+    global _server, _thread
+    with _lock:
+        if _server is not None:
+            _server.shutdown()
+            _server.server_close()
+            if _thread is not None:
+                _thread.join()
+            _server = _thread = None
+            _site.origin = ""

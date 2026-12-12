@@ -474,3 +474,34 @@ describe("live scanning security boundary", () => {
     expect(headersOf(calls[0]!)).toEqual({ accept: "application/json", "content-type": "application/json" });
   });
 });
+
+describe("report safety", () => {
+  it("rejects user info even for an approved host", () => {
+    expect(targetDecision("https://user:secret@example.test/", ["https://example.test"]).allowed).toBe(false);
+  });
+
+  it("keeps cancellation connected while reading a response body", async () => {
+    const caller = new AbortController();
+    const result = await health({
+      signal: caller.signal,
+      fetchImpl: async (_url, init) => ({
+        status: 200, ok: true,
+        json: async () => {
+          caller.abort();
+          init?.signal?.throwIfAborted();
+          return { status: "ok" };
+        },
+      }) as Response,
+    });
+    expect(result).toMatchObject({ ok: false, error: { kind: "cancelled" } });
+  });
+
+  it("rejects oversized streams without parsing page contents", async () => {
+    const cancel = vi.fn();
+    const reader = { read: async () => ({ done: false, value: new Uint8Array(16 * 1024 * 1024 + 1) }), cancel, releaseLock: vi.fn() };
+    const fetchImpl = async () => ({ ok: true, status: 200, body: { getReader: () => reader } }) as unknown as Response;
+    expect(await health({ fetchImpl })).toMatchObject({ ok: false, error: { kind: "invalid" } });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(reader.releaseLock).toHaveBeenCalledOnce();
+  });
+});

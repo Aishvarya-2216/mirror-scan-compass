@@ -1,0 +1,410 @@
+{
+  "baseline_commit": "5d0d28ee65b07c7ef549d843156b846aa435f3c8",
+  "workload": "buggy index, depth 2, cap 10, PNG and suite",
+  "baseline": {
+    "samples": [
+      {
+        "ms": 3482.3,
+        "response_bytes": 28311,
+        "python_peak_bytes": 1833557,
+        "pages": 2,
+        "bugs": 2,
+        "tests": 2
+      },
+      {
+        "ms": 2836.1,
+        "response_bytes": 28311,
+        "python_peak_bytes": 1835162,
+        "pages": 2,
+        "bugs": 2,
+        "tests": 2
+      },
+      {
+        "ms": 2941.4,
+        "response_bytes": 28310,
+        "python_peak_bytes": 1816339,
+        "pages": 2,
+        "bugs": 2,
+        "tests": 2
+      },
+      {
+        "ms": 2856.3,
+        "response_bytes": 28311,
+        "python_peak_bytes": 1807261,
+        "pages": 2,
+        "bugs": 2,
+        "tests": 2
+      },
+      {
+        "ms": 3258.4,
+        "response_bytes": 28311,
+        "python_peak_bytes": 1809528,
+        "pages": 2,
+        "bugs": 2,
+        "tests": 2
+      }
+    ],
+    "medians": {
+      "ms": 2941.4,
+      "response_bytes": 28311,
+      "python_peak_bytes": 1816339,
+      "pages": 2,
+      "bugs": 2,
+      "tests": 2
+    }
+  },
+  "updated": {
+    "samples": [
+      {
+        "ms": 1011.9,
+        "response_bytes": 22651,
+        "python_peak_bytes": 896897,
+        "pages": 2,
+        "bugs": 1,
+        "tests": 1
+      },
+      {
+        "ms": 1058.2,
+        "response_bytes": 22651,
+        "python_peak_bytes": 905714,
+        "pages": 2,
+        "bugs": 1,
+        "tests": 1
+      },
+      {
+        "ms": 1085.1,
+        "response_bytes": 22651,
+        "python_peak_bytes": 903766,
+        "pages": 2,
+        "bugs": 1,
+        "tests": 1
+      },
+      {
+        "ms": 1150.0,
+        "response_bytes": 22651,
+        "python_peak_bytes": 898885,
+        "pages": 2,
+        "bugs": 1,
+        "tests": 1
+      },
+      {
+        "ms": 892.0,
+        "response_bytes": 22650,
+        "python_peak_bytes": 897456,
+        "pages": 2,
+        "bugs": 1,
+        "tests": 1
+      }
+    ],
+    "medians": {
+      "ms": 1058.2,
+      "response_bytes": 22651,
+      "python_peak_bytes": 898885,
+      "pages": 2,
+      "bugs": 1,
+      "tests": 1
+    }
+  },
+  "browser_accuracy": {
+    "pages": 20,
+    "elapsed_seconds": 24.42,
+    "clean": 7,
+    "all": {
+      "tp": 13,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.9285714285714286,
+      "f1": 0.9629629629629629
+    },
+    "confirmed_only": {
+      "tp": 11,
+      "fp": 0,
+      "fn": 3,
+      "precision": 1.0,
+      "recall": 0.7857142857142857,
+      "f1": 0.88
+    },
+    "confirmed": [
+      [
+        "access",
+        "missing_accessible_name"
+      ],
+      [
+        "assets",
+        "http_error"
+      ],
+      [
+        "dashboard",
+        "javascript_exception"
+      ],
+      [
+        "dashboard",
+        "keyboard_navigation"
+      ],
+      [
+        "feed",
+        "network_failure"
+      ],
+      [
+        "login",
+        "missing_accessible_name"
+      ],
+      [
+        "menu",
+        "invisible_focus"
+      ],
+      [
+        "phone",
+        "mobile_overflow"
+      ],
+      [
+        "portfolio",
+        "broken_link"
+      ],
+      [
+        "register",
+        "form_validation"
+      ],
+      [
+        "shop",
+        "obstructed_control"
+      ]
+    ],
+    "suspected": [
+      [
+        "busy",
+        "stuck_loading"
+      ],
+      [
+        "delay",
+        "slow_loading"
+      ]
+    ],
+    "false_positives": [],
+    "missed": [
+      [
+        "async",
+        "javascript_exception"
+      ]
+    ],
+    "categories": {
+      "broken_link": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "form_validation": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "http_error": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "invisible_focus": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "javascript_exception": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6666666666666666
+      },
+      "keyboard_navigation": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "missing_accessible_name": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "mobile_overflow": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "network_failure": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "obstructed_control": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "slow_loading": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "stuck_loading": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "findings": 13,
+    "unsupported": [
+      [
+        "busy",
+        "stuck_loading",
+        [
+          "timing-based findings are environment dependent and cannot be turned into a stable assertion"
+        ]
+      ],
+      [
+        "delay",
+        "slow_loading",
+        [
+          "timing-based findings are environment dependent and cannot be turned into a stable assertion"
+        ]
+      ],
+      [
+        "menu",
+        "invisible_focus",
+        [
+          "focus styling is a heuristic measurement, not a stable assertion"
+        ]
+      ]
+    ]
+  },
+  "exported_specs": {
+    "findings": 8,
+    "generated": 8,
+    "unsupported": [],
+    "executable": 8,
+    "reproduced": 24,
+    "corrected": 24,
+    "flaky": 0,
+    "attempts_per_tree": 24,
+    "outcomes": {
+      "buggy": {
+        "Broken internal link now resolves [regression-broken_link-a86139be21b610c3f457]": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "Page and resources respond without errors [regression-http_error-eb1145f42dcb74ee193a]": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "Page loads without uncaught exceptions [regression-javascript_exception-3a4b07efcd614225234c]": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "Control is no longer obstructed [regression-obstructed_control-b673466dea64fc585e28]": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "Control exposes an accessible name [regression-missing_accessible_name-507666525887aa6c92c0]": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "Control is reachable by keyboard [regression-keyboard_navigation-aed9d92d017986fdc251]": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "Required field rejects an empty value [regression-form_validation-8d29bc0b3a000d31d280]": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "Mobile layout no longer overflows [regression-mobile_overflow-e970c3dc2ba750f93463]": [
+          "failed",
+          "failed",
+          "failed"
+        ]
+      },
+      "corrected": {
+        "Broken internal link now resolves [regression-broken_link-a86139be21b610c3f457]": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "Page and resources respond without errors [regression-http_error-eb1145f42dcb74ee193a]": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "Page loads without uncaught exceptions [regression-javascript_exception-3a4b07efcd614225234c]": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "Control is no longer obstructed [regression-obstructed_control-b673466dea64fc585e28]": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "Control exposes an accessible name [regression-missing_accessible_name-507666525887aa6c92c0]": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "Control is reachable by keyboard [regression-keyboard_navigation-aed9d92d017986fdc251]": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "Required field rejects an empty value [regression-form_validation-8d29bc0b3a000d31d280]": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "Mobile layout no longer overflows [regression-mobile_overflow-e970c3dc2ba750f93463]": [
+          "passed",
+          "passed",
+          "passed"
+        ]
+      }
+    }
+  }
+}

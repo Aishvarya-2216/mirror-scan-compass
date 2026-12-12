@@ -16,7 +16,7 @@
  * replay result.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -68,6 +68,7 @@ import {
   countFindings,
   formatDuration,
   hostLabel,
+  pngDataUrl,
   severityDot,
   severityLabel,
   severityRank,
@@ -151,6 +152,7 @@ function stamp(iso: string): string {
 }
 
 function RunReport({ run, sample }: { run: ScanRun; sample: boolean }) {
+  const startCapture = pngDataUrl(run.screenshot);
   const bugs = useMemo(() => runBugs(run), [run]);
   const counts = useMemo(() => countFindings(bugs), [bugs]);
   const pages = useMemo<PageObservation[]>(() => {
@@ -254,8 +256,14 @@ function RunReport({ run, sample }: { run: ScanRun; sample: boolean }) {
         </p>
       )}
 
+      {run.kind === "demo" && run.simulation && (
+        <p className="mb-4 rounded-lg border border-primary/25 bg-primary/5 p-3 text-xs leading-5">
+          The {run.simulation.persona} journey used the separate trail library. Issue totals include its findings.
+          The graph, start capture and tests describe the selected case.
+        </p>
+      )}
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Run summary">
-        <SummaryCard label="Pages explored" value={String(pages.length)} note={`${run.crawl.graph.nodes.length} in the graph`} icon={<GitBranch className="size-4" />} />
+        <SummaryCard label="Pages explored" value={String(run.crawl.pages.length)} note={`${run.crawl.graph.nodes.length} in the graph`} icon={<GitBranch className="size-4" />} />
         <SummaryCard label="Issues detected" value={String(counts.total)} note={sample ? "sample" : "from this run"} tone="warning" icon={<ShieldAlert className="size-4" />} />
         <SummaryCard label="Confirmed" value={String(counts.confirmed)} note="proven from evidence" tone="critical" icon={<Bug className="size-4" />} />
         <SummaryCard label="Suspected" value={String(counts.suspected)} note="low confidence" icon={<CircleHelp className="size-4" />} />
@@ -302,8 +310,15 @@ function RunReport({ run, sample }: { run: ScanRun; sample: boolean }) {
             }}
           />
           <p className="mt-2.5 text-[9px] text-muted-foreground">
-            Real crawler output: nodes are pages the traversal reached, edges are the links it followed. Selecting a node opens its first related finding.
+            Nodes show discovered pages and edges show links. Select a page to inspect its first finding.
           </p>
+          {startCapture && (
+            <details className="mt-4 border-t border-border pt-3">
+              <summary className="cursor-pointer text-xs font-medium text-primary">Inspect start page screenshot</summary>
+              <img src={startCapture} loading="lazy" alt="Start page captured during the crawl" className="mt-3 max-h-96 w-full rounded-lg object-contain" />
+              <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">{run.crawl.start_url}</p>
+            </details>
+          )}
         </SectionCard>
 
         <SectionCard className="p-4 sm:p-5">
@@ -509,7 +524,7 @@ function RunReport({ run, sample }: { run: ScanRun; sample: boolean }) {
           {selected ? (
             <FindingDetail
               bug={selected}
-              page={selectedPage ?? pageByUrl.get(run.crawl.start_url)}
+              page={selectedPage}
               screenshot={screenshotFor(run, selected)}
               screenshotCaption={
                 run.simulation?.pages.some((visit) => visit.observation.url === selected.url)
@@ -592,7 +607,7 @@ function RunReport({ run, sample }: { run: ScanRun; sample: boolean }) {
 
           <div className="p-4 sm:p-5">
             {run.suite ? (
-              <RegressionWorkspace run={run} bugs={bugs} />
+              <RegressionWorkspace key={run.id} run={run} bugs={bugs} />
             ) : (
               <EmptyState
                 icon={<FlaskConical className="size-5" />}
@@ -685,22 +700,35 @@ function RegressionWorkspace({ run, bugs }: { run: ScanRun; bugs: readonly BugFi
   const [state, setState] = useState<"idle" | "running">("idle");
   const [error, setError] = useState<ApiError | null>(null);
 
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
   async function startReplay() {
-    if (!run.demoRequest) return;
+    if (!run.demoRequest || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setState("running");
     setError(null);
-    const outcome = await replayDemoSuite({ data: run.demoRequest });
-    if (outcome.ok) {
-      setReplay(outcome.data);
-      saveRun({ ...run, replay: outcome.data });
-      toast.success("Replay finished", {
-        description: `${outcome.data.entries.length} tests ran against both reviewed fixture trees.`,
-      });
-    } else {
-      setError(outcome.error);
-      toast.error("Replay did not run", { description: outcome.error.message });
+    try {
+      const outcome = await replayDemoSuite({ data: run.demoRequest, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (outcome.ok) {
+        setReplay(outcome.data);
+        saveRun({ ...run, replay: outcome.data });
+        toast.success("Replay finished", {
+          description: `${outcome.data.generated} tests ran against both reviewed fixture trees.`,
+        });
+      } else {
+        setError(outcome.error);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setError({ kind: "error", status: 0, message: "Replay interrupted. Check the scanner and retry." });
+      }
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setState("idle");
     }
-    setState("idle");
   }
 
   return (
@@ -712,7 +740,7 @@ function RegressionWorkspace({ run, bugs }: { run: ScanRun; bugs: readonly BugFi
               <Code2 className="size-3.5 text-primary" /> Controlled replay
             </p>
             <p className="mt-1 text-[10px] leading-5 text-muted-foreground">
-              Runs every generated test against the buggy and the corrected reviewed tree. This is the only way MIRROR reports a test as executed.
+              Regenerates the reviewed suite across all cases and runs each supported test on both trees. The comparison covers more than this report.
             </p>
           </div>
           <button

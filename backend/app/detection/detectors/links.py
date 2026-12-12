@@ -91,12 +91,19 @@ class NetworkFailureDetector(Detector):
 
     def detect(self, data: DetectionInput) -> list[BugFinding]:
         findings: list[BugFinding] = []
-        blocked: list[str] = []
+        blocked = False
 
         for request in data.page.failed_requests:
+            # Chromium reports the document response too. Its status has
+            # already been classified by the document detector.
+            if (
+                request.url == data.page.url
+                and request.status_code == data.page.status_code
+            ):
+                continue
             if request.policy_blocked:
                 # Deliberate isolation, not a defect.
-                blocked.append(request.url)
+                blocked = True
                 continue
 
             if request.status_code is not None and request.status_code >= 400:
@@ -106,7 +113,9 @@ class NetworkFailureDetector(Detector):
                     "A resource requested by the page could not be loaded because "
                     "the server returned an error status."
                 )
-                severity = Severity.high if request.status_code >= 500 else Severity.medium
+                severity = (
+                    Severity.high if request.status_code >= 500 else Severity.medium
+                )
                 expected = "The resource loads successfully."
                 actual = f"HTTP {request.status_code}"
             else:

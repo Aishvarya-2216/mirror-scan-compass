@@ -52,7 +52,7 @@ export interface ScanRun {
   screenshot: string | null;
   suite: RegressionSuite | null;
   replay: DemoReplayResult | null;
-  /** A persona run over the same target, when one was requested. */
+  /** Demos use the separate reviewed trail library. Live runs use the crawl URL. */
   simulation: SimulationResult | null;
   /** Present for demonstration runs: which reviewed tree was scanned. */
   fixture: string | null;
@@ -108,6 +108,14 @@ function storage(): Storage | null {
   }
 }
 
+function historyTarget(value: string): string {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return "";
+  }
+}
+
 function readHistory(): ScanHistoryEntry[] {
   const store = storage();
   if (!store) return [];
@@ -123,6 +131,7 @@ function readHistory(): ScanHistoryEntry[] {
       // control, and a missing field must not break the dashboard.
       .map((entry) => ({
         ...entry,
+        targetUrl: entry.kind === "live" ? historyTarget(entry.targetUrl) : entry.targetUrl,
         bySeverity: entry.bySeverity ?? { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
       }));
   } catch {
@@ -147,7 +156,7 @@ export function toHistoryEntry(run: ScanRun): ScanHistoryEntry {
     id: run.id,
     kind: run.kind,
     label: run.label,
-    targetUrl: run.targetUrl,
+    targetUrl: run.kind === "live" ? historyTarget(run.targetUrl) : run.targetUrl,
     startedAt: run.startedAt,
     durationMs: run.durationMs,
     pages: run.crawl.pages.length,
@@ -197,7 +206,11 @@ export function getRun(id: string | undefined | null): ScanRun | undefined {
 }
 
 export function lastRunId(): string | null {
-  return storage()?.getItem(LAST_RUN_KEY) ?? null;
+  try {
+    return storage()?.getItem(LAST_RUN_KEY) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Metadata rows, newest first. Empty when storage is unavailable. */

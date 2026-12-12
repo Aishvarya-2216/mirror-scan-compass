@@ -9,6 +9,7 @@
  * screen readers.
  */
 
+import { useMemo } from "react";
 import { ArrowRight, GitBranch } from "lucide-react";
 
 import { EmptyState } from "./mirror-bits";
@@ -31,6 +32,7 @@ function shortPath(url: string): string {
 }
 
 export function NavGraph({ graph, countsByUrl = {}, selectedUrl = null, onSelect }: NavGraphProps) {
+  const layout = useMemo(() => layoutGraph(graph), [graph]);
   if (graph.nodes.length === 0) {
     return (
       <EmptyState
@@ -41,7 +43,6 @@ export function NavGraph({ graph, countsByUrl = {}, selectedUrl = null, onSelect
     );
   }
 
-  const layout = layoutGraph(graph);
 
   return (
     <div className="min-w-0">

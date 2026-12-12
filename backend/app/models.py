@@ -23,6 +23,7 @@ class ScanRequest(BaseModel):
 
 
 class CrawlRequest(ScanRequest):
+    include_regression: bool = False
     max_depth: int = Field(default=2, ge=0, le=MAX_DEPTH)
     max_pages: int = Field(default=10, ge=1, le=MAX_PAGES)
 

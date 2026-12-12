@@ -194,3 +194,9 @@ describe("demo and live stay separate", () => {
     expect(SAMPLE_RUN.replay).toBeNull();
   });
 });
+
+it("retains only the origin of live targets in session metadata", () => {
+  saveRun(makeRun({ kind: "live", targetUrl: "https://approved.test/private?token=secret#details" }));
+  expect(historyEntries()[0]?.targetUrl).toBe("https://approved.test");
+  expect(sessionStorage.getItem(HISTORY_KEY)).not.toMatch(/private|secret|details/);
+});

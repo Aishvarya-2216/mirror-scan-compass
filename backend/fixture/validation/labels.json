@@ -1,0 +1,109 @@
+{
+  "shop": {
+    "mobile": false,
+    "expected": [
+      "obstructed_control"
+    ]
+  },
+  "store": {
+    "mobile": false,
+    "expected": []
+  },
+  "login": {
+    "mobile": false,
+    "expected": [
+      "missing_accessible_name"
+    ]
+  },
+  "login-clean": {
+    "mobile": false,
+    "expected": []
+  },
+  "register": {
+    "mobile": false,
+    "expected": [
+      "form_validation"
+    ]
+  },
+  "registration-clean": {
+    "mobile": false,
+    "expected": []
+  },
+  "portfolio": {
+    "mobile": false,
+    "expected": [
+      "broken_link"
+    ]
+  },
+  "gallery": {
+    "mobile": false,
+    "expected": []
+  },
+  "dashboard": {
+    "mobile": false,
+    "expected": [
+      "javascript_exception",
+      "keyboard_navigation"
+    ]
+  },
+  "reports": {
+    "mobile": false,
+    "expected": []
+  },
+  "phone": {
+    "mobile": true,
+    "expected": [
+      "mobile_overflow"
+    ]
+  },
+  "phone-clean": {
+    "mobile": true,
+    "expected": []
+  },
+  "assets": {
+    "mobile": false,
+    "expected": [
+      "http_error"
+    ]
+  },
+  "feed": {
+    "mobile": false,
+    "expected": [
+      "network_failure"
+    ]
+  },
+  "busy": {
+    "mobile": false,
+    "expected": [
+      "stuck_loading"
+    ]
+  },
+  "delay": {
+    "mobile": false,
+    "expected": [
+      "slow_loading"
+    ]
+  },
+  "access": {
+    "mobile": false,
+    "expected": [
+      "missing_accessible_name"
+    ]
+  },
+  "menu": {
+    "mobile": false,
+    "expected": [
+      "invisible_focus"
+    ]
+  },
+  "focus-clean": {
+    "mobile": false,
+    "expected": []
+  },
+  "async": {
+    "mobile": false,
+    "expected": [
+      "javascript_exception"
+    ]
+  }
+}

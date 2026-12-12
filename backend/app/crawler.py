@@ -1,7 +1,8 @@
 """Bounded breadth-first traversal of one approved origin."""
 
+import base64
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import httpx
 from playwright.async_api import Error as BrowserError
@@ -77,7 +78,13 @@ def page_findings(page: PageObservation, path: list[str]) -> Iterator[Finding]:
 
 
 async def crawl(
-    target: Target, *, max_depth: int, max_pages: int, mobile: bool = False
+    target: Target,
+    *,
+    max_depth: int,
+    max_pages: int,
+    mobile: bool = False,
+    probe_focus: bool = False,
+    on_start_screenshot: Callable[[str], None] | None = None,
 ) -> CrawlResult:
     start = document_url(target.url)
     queue = deque([[start]])
@@ -98,13 +105,21 @@ async def crawl(
                 budget.check_available()
                 # Reuse the seed's pinned address. Never resolve a child URL.
                 child = Target(target.check_request(node.url), target.address)
-                async with open_page(
-                    browser, child, budget, mobile=mobile
-                ) as (page, network):
+                async with open_page(browser, child, budget, mobile=mobile) as (
+                    page,
+                    network,
+                ):
                     report = await observe(page, network, crawl=True)
+                    if node.depth == 0 and on_start_screenshot:
+                        png = await page.screenshot(type="png")
+                        child.check_request(page.url)
+                        on_start_screenshot(base64.b64encode(png).decode("ascii"))
                     # Phase 4: snapshot detector signals while the page is alive.
                     signals = await capture_signals(
-                        page, report, device="mobile" if mobile else "desktop"
+                        page,
+                        report,
+                        device="mobile" if mobile else "desktop",
+                        probe_focus=probe_focus and child.address.is_loopback,
                     )
             except BudgetExceeded:
                 node.state = "limited"

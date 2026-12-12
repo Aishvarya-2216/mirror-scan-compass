@@ -165,7 +165,8 @@ async def simulate(target: Target, options: SimulationRequest) -> SimulationResu
 
                 # Phase 4: capture detector signals from the final page state.
                 signals = await capture_signals(
-                    page, observation, device="mobile" if persona.mobile else "desktop"
+                    page, observation, device="mobile" if persona.mobile else "desktop",
+                    probe_focus=reviewed_fixture(page, network),
                 )
                 _apply_loading_evidence(signals, result)
                 detection_inputs.append(

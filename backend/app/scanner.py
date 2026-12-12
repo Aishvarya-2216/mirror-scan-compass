@@ -1,5 +1,6 @@
 """Render pages in isolated Chromium contexts for both scans and crawls."""
 
+import asyncio
 import base64
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -7,6 +8,7 @@ from time import perf_counter
 from typing import Literal, overload
 
 import httpx
+from anyio import CancelScope
 from playwright.async_api import (
     Browser,
     Page,
@@ -136,7 +138,17 @@ async def observe(
 
 @asynccontextmanager
 async def browser_session(target: Target) -> AsyncIterator[Browser]:
-    async with async_playwright() as playwright:
+    # Cancellation during driver bootstrap used to abandon the initialization
+    # task before __aenter__ could register cleanup. Finish the hand-off first.
+    startup = asyncio.create_task(async_playwright().start())
+    try:
+        playwright = await asyncio.shield(startup)
+    except asyncio.CancelledError:
+        with CancelScope(shield=True):
+            driver = await startup
+            await driver.stop()
+        raise
+    try:
         browser = await playwright.chromium.launch(
             headless=True,
             # Only the explicitly enabled, trusted development fixture can
@@ -152,6 +164,9 @@ async def browser_session(target: Target) -> AsyncIterator[Browser]:
         # Each context manager closes its resource, including on cancellation.
         async with browser:
             yield browser
+    finally:
+        with CancelScope(shield=True):
+            await playwright.stop()
 
 
 @asynccontextmanager

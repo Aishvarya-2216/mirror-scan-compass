@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { Brand } from "@/components/mirror-ui";
+import { rememberDraft } from "@/lib/scan-validation";
 
 export const Route = createFileRoute("/")({
   component: LandingPage,
@@ -46,7 +47,9 @@ function LandingPage() {
   function openScan(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = url.trim();
-    if (value) void navigate({ to: "/scan/new", search: { url: value } });
+    if (!value) return;
+    rememberDraft(value);
+    void navigate({ to: "/scan/new", search: { url: undefined } });
   }
 
   return (

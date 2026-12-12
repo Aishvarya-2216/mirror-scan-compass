@@ -54,19 +54,22 @@ class BenchmarkResult(BaseModel):
     per_category: list[CategoryScore] = Field(default_factory=list)
     report: DetectionReport | None = None
 
-    def summary(self) -> dict[str, float | int]:
-        return {
+    def summary(self, *, include_timing: bool = False) -> dict[str, float | int]:
+        """Scores are reproducible. Elapsed time is a separate run measurement."""
+        metrics: dict[str, float | int] = {
             "true_positives": self.true_positives,
             "false_positives": self.false_positives,
             "false_negatives": self.false_negatives,
             "precision": round(self.precision, 4),
             "recall": round(self.recall, 4),
             "f1": round(self.f1, 4),
-            "duration_ms": self.duration_ms,
         }
+        if include_timing:
+            metrics["duration_ms"] = self.duration_ms
+        return metrics
 
 
-def _ratio(numerator: int, denominator: int) -> float:
+def _ratio(numerator: float, denominator: float) -> float:
     return numerator / denominator if denominator else 0.0
 
 

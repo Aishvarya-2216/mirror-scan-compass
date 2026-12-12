@@ -172,6 +172,7 @@ export function safeExternalHref(value: string | null | undefined): string | nul
   if (typeof value !== "string" || value.trim() === "") return null;
   try {
     const parsed = new URL(value);
+    if (parsed.username || parsed.password) return null;
     return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
   } catch {
     return null;
