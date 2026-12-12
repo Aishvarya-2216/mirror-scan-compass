@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Activity, ArrowUpRight, Boxes, ChevronRight, CircleHelp, LayoutDashboard, Plus, ScanLine, Settings2 } from "lucide-react";
+import { Activity, ArrowUpRight, Boxes, ChevronRight, CircleHelp, LayoutDashboard, Plus, RefreshCw, ScanLine, Settings2 } from "lucide-react";
+
+import { useBackendStatus, type BackendStatus } from "@/lib/mirror-hooks";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
@@ -20,6 +22,8 @@ export type AppSection = "dashboard" | "new-scan" | "results";
 
 export function AppShell({ active, children }: { active: AppSection; children: ReactNode }) {
   const activeLabel = active === "dashboard" ? "Overview" : active === "new-scan" ? "New scan" : "Scan results";
+  const status = useBackendStatus();
+  const banner = bannerCopy(status);
   const navClass = (section: AppSection) =>
     `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${active === section ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground"}`;
 
@@ -38,9 +42,22 @@ export function AppShell({ active, children }: { active: AppSection; children: R
           <button className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-muted-foreground transition hover:bg-secondary/70 hover:text-foreground"><Boxes className="size-4" /> All projects <ChevronRight className="ml-auto size-3.5" /></button>
         </div>
         <div className="mt-auto rounded-xl border border-border bg-card/70 p-3.5">
-          <div className="flex items-center gap-2"><span className="status-dot bg-warning" /><span className="text-xs font-medium">Demo workspace</span></div>
-          <p className="mt-2 text-[11px] leading-5 text-muted-foreground">Sample activity only. Live website testing is not connected.</p>
-          <div className="mt-3 flex items-center gap-1.5 border-t border-border pt-3 font-mono text-[9px] text-muted-foreground"><Activity className="size-3" /> PREVIEW ENVIRONMENT</div>
+          <div className="flex items-center gap-2">
+            <span className={`status-dot ${banner.dot}`} />
+            <span className="text-xs font-medium">{banner.title}</span>
+          </div>
+          <p className="mt-2 text-[11px] leading-5 text-muted-foreground">{banner.detail}</p>
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3 font-mono text-[9px] text-muted-foreground">
+            <span className="flex items-center gap-1.5"><Activity className="size-3" /> LOCAL WORKSPACE</span>
+            <button
+              type="button"
+              onClick={status.refresh}
+              disabled={status.state === "checking"}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:text-foreground disabled:opacity-50"
+            >
+              <RefreshCw className={`size-3 ${status.state === "checking" ? "animate-spin" : ""}`} /> RE-CHECK
+            </button>
+          </div>
         </div>
         <button className="mt-4 flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground transition hover:text-foreground"><CircleHelp className="size-3.5" /> Help & feedback</button>
       </aside>
@@ -60,8 +77,8 @@ export function AppShell({ active, children }: { active: AppSection; children: R
           <Link to="/results" className={`flex items-center justify-center gap-2 rounded-md px-2 py-2 text-xs ${active === "results" ? "bg-primary/10 text-foreground" : "text-muted-foreground"}`}><ScanLine className="size-3.5" /> Results</Link>
         </nav>
         <main className="mx-auto max-w-[1440px] px-4 pb-14 pt-6 sm:px-7 sm:pt-8 lg:px-9 lg:pt-9">
-          <div className="mb-7 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-lg border border-warning/20 bg-warning/5 px-3.5 py-2.5 sm:px-4">
-            <div className="flex items-center gap-2 text-xs"><span className="status-dot bg-warning" /><span className="font-medium text-foreground">Sample workspace</span><span className="hidden text-muted-foreground sm:inline">·</span><span className="text-muted-foreground">These screens use mock data. No live scans are running.</span></div>
+          <div className={`mb-7 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-lg border px-3.5 py-2.5 sm:px-4 ${banner.tone}`} aria-live="polite">
+            <div className="flex items-center gap-2 text-xs"><span className={`status-dot ${banner.dot}`} /><span className="font-medium text-foreground">{banner.title}</span><span className="hidden text-muted-foreground sm:inline">·</span><span className="text-muted-foreground">{banner.banner}</span></div>
             <Link to="/" className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground transition hover:text-foreground">About the demo <ArrowUpRight className="size-3" /></Link>
           </div>
           {children}
@@ -69,6 +86,49 @@ export function AppShell({ active, children }: { active: AppSection; children: R
       </div>
     </div>
   );
+}
+
+interface BannerCopy {
+  tone: string;
+  dot: string;
+  title: string;
+  /** Short line for the top banner. */
+  banner: string;
+  /** Longer line for the sidebar card. */
+  detail: string;
+}
+
+/**
+ * The workspace reports the scanner's real reachability. `useBackendStatus`
+ * probes `GET /health` through the server function, and an unreachable scanner
+ * is shown as unreachable — there is no "demo workspace" state that hides it.
+ */
+function bannerCopy(status: BackendStatus): BannerCopy {
+  if (status.state === "checking") {
+    return {
+      tone: "border-border bg-card/50",
+      dot: "bg-primary/60",
+      title: "Checking the local scanner",
+      banner: "Asking the loopback service for its health.",
+      detail: "Asking the local scanner for its health. A scan cannot start until it answers.",
+    };
+  }
+  if (status.state === "offline") {
+    return {
+      tone: "border-critical/25 bg-critical/5",
+      dot: "bg-critical",
+      title: "Scanner offline",
+      banner: status.error?.message ?? "The local service did not respond.",
+      detail: "The local FastAPI service is not reachable, so no scan can start. Start it, then re-check. Sample data views stay available.",
+    };
+  }
+  return {
+    tone: "border-success/20 bg-success/5",
+    dot: "bg-success",
+    title: "Local scanner online",
+    banner: "Requests reach it through a server function — the browser never contacts the scanner directly.",
+    detail: "The local scanner answered. Requests are built server-side, and live scans are limited to an origin the operator approved.",
+  };
 }
 
 export function PageHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: ReactNode }) {

@@ -59,7 +59,7 @@ function LandingPage() {
           <span className="flex items-center gap-2"><span className="status-dot bg-success" /> Built for teams that ship</span>
         </nav>
         <div className="flex items-center gap-3">
-          <Link to="/dashboard" className="hidden text-sm font-medium text-muted-foreground transition-colors hover:text-foreground sm:inline-flex">Sign in</Link>
+          <Link to="/dashboard" className="hidden text-sm font-medium text-muted-foreground transition-colors hover:text-foreground sm:inline-flex">Open dashboard</Link>
           <Link to="/scan/new" search={{ url: undefined }} className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-[0_8px_24px_-12px_var(--primary)] transition hover:brightness-110">
             Get started <ArrowRight className="size-4" />
           </Link>
@@ -97,8 +97,8 @@ function LandingPage() {
               </button>
             </form>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1.5"><ShieldCheck className="size-3.5 text-success" /> No setup required</span>
-              <span className="flex items-center gap-1.5"><CircleHelp className="size-3.5" /> Demo only — no live website is scanned</span>
+              <span className="flex items-center gap-1.5"><ShieldCheck className="size-3.5 text-success" /> Runs with the local scanner</span>
+              <span className="flex items-center gap-1.5"><CircleHelp className="size-3.5" /> Runs locally on reviewed fixtures or an approved target</span>
             </div>
             <div className="mt-12 flex items-center gap-4 border-t border-border/70 pt-6">
               <div className="flex -space-x-2" aria-hidden="true">
@@ -118,7 +118,7 @@ function LandingPage() {
                   <div className="flex gap-1.5" aria-hidden="true"><i className="size-2 rounded-full bg-critical/80" /><i className="size-2 rounded-full bg-warning/80" /><i className="size-2 rounded-full bg-success/80" /></div>
                   <span className="ml-2 font-mono text-[10px] text-muted-foreground sm:text-xs">mirror / session explorer</span>
                 </div>
-                <span className="flex items-center gap-1.5 rounded-full border border-success/20 bg-success/10 px-2.5 py-1 text-[10px] font-medium text-success"><span className="status-dot bg-success" /> DEMO SESSION</span>
+                <span className="flex items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-2.5 py-1 text-[10px] font-medium text-muted-foreground"><span className="status-dot bg-primary/60" /> ILLUSTRATIVE</span>
               </div>
               <div className="grid min-h-[380px] grid-cols-[1fr_170px] sm:min-h-[440px] sm:grid-cols-[1fr_205px]">
                 <div className="relative overflow-hidden border-r border-border bg-background/70 p-4 sm:p-6">
@@ -193,13 +193,13 @@ function LandingPage() {
             <FeatureCard number="03" icon={<TerminalSquare className="size-4" />} title="Ship the fix with confidence" description="Turn each finding into practical reproduction steps and a Playwright test you can bring into your workflow." />
           </div>
           <div className="mt-10 flex flex-col items-start justify-between gap-6 rounded-2xl border border-border bg-card p-6 sm:flex-row sm:items-center sm:p-9">
-            <div><div className="flex items-center gap-2 text-xs font-medium text-primary"><Sparkles className="size-3.5" /> START WITH A DEMO</div><h3 className="mt-3 text-2xl font-semibold tracking-tight">See the whole story before you ship.</h3><p className="mt-2 text-sm text-muted-foreground">The current preview uses sample data. No website is contacted or tested.</p></div>
-            <Link to="/dashboard" className="inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-medium transition hover:border-primary/40 hover:bg-primary/5">Open sample dashboard <ArrowRight className="size-4" /></Link>
+            <div><div className="flex items-center gap-2 text-xs font-medium text-primary"><Sparkles className="size-3.5" /> START WITH A DEMO</div><h3 className="mt-3 text-2xl font-semibold tracking-tight">See the whole story before you ship.</h3><p className="mt-2 text-sm text-muted-foreground">The demonstration runs a real crawl over two reviewed fixtures with known defects, then generates regression tests you can replay and download.</p></div>
+            <Link to="/scan/new" search={{ url: undefined }} className="inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-medium transition hover:border-primary/40 hover:bg-primary/5">Open the workbench <ArrowRight className="size-4" /></Link>
           </div>
         </section>
       </main>
       <footer className="border-t border-border">
-        <div className="mx-auto flex max-w-[1320px] flex-col gap-4 px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-12"><Brand compact /><span>© 2026 MIRROR · Website testing, with a little more empathy.</span><span className="font-mono">Preview build · sample data only</span></div>
+        <div className="mx-auto flex max-w-[1320px] flex-col gap-4 px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-12"><Brand compact /><span>© 2026 MIRROR · Website testing, with a little more empathy.</span><span className="font-mono">Local workspace · controlled environment</span></div>
       </footer>
     </div>
   );

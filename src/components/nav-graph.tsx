@@ -1,0 +1,121 @@
+/**
+ * The navigation graph, drawn from the crawler's real `NavigationGraph`.
+ *
+ * Implementation choice: plain SVG (for edges) plus absolutely positioned
+ * buttons (for nodes). No layout library is pulled in — the repository's
+ * dependency set is frozen by `bun.lock`, and a BFS-depth layout is a few lines
+ * of arithmetic (`layoutGraph` in `mirror-format.ts`). It also keeps every node
+ * a real, focusable `<button>`, which is what makes it usable by keyboard and
+ * screen readers.
+ */
+
+import { ArrowRight, GitBranch } from "lucide-react";
+
+import { EmptyState } from "./mirror-bits";
+import { layoutGraph, nodeStateDot, nodeStateLabel, pathLabel } from "@/lib/mirror-format";
+import type { NavigationGraph } from "@/lib/mirror-contracts";
+
+export interface NavGraphProps {
+  graph: NavigationGraph;
+  /** Per-node finding counts, keyed by node URL. */
+  countsByUrl?: Record<string, number>;
+  selectedUrl?: string | null;
+  onSelect?: (url: string) => void;
+}
+
+function shortPath(url: string): string {
+  const path = pathLabel(url);
+  if (path === "/" || path === "") return "/";
+  const segments = path.split("/").filter(Boolean);
+  return `/${segments[segments.length - 1] ?? ""}`;
+}
+
+export function NavGraph({ graph, countsByUrl = {}, selectedUrl = null, onSelect }: NavGraphProps) {
+  if (graph.nodes.length === 0) {
+    return (
+      <EmptyState
+        icon={<GitBranch className="size-5" />}
+        title="No pages discovered yet"
+        description="The crawler has not reported any pages for this run. Nothing is shown rather than a placeholder graph."
+      />
+    );
+  }
+
+  const layout = layoutGraph(graph);
+
+  return (
+    <div className="min-w-0">
+      <div className="overflow-x-auto rounded-lg border border-border/75 bg-background/75">
+        <div className="relative" style={{ width: layout.width, height: layout.height }}>
+          <svg className="absolute inset-0" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} fill="none" aria-hidden="true">
+            {layout.edges.map((edge) => (
+              <path
+                key={`${edge.from}->${edge.to}`}
+                d={edge.path}
+                stroke={edge.broken ? "var(--critical)" : "var(--border)"}
+                strokeWidth={edge.broken ? 1.8 : 1.5}
+                strokeDasharray={edge.broken ? "5 5" : "4 5"}
+                markerEnd={edge.broken ? "url(#mirror-arrow-broken)" : "url(#mirror-arrow)"}
+              />
+            ))}
+            <defs>
+              <marker id="mirror-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                <path d="M0 0 L7 3.5 L0 7 z" fill="var(--border)" />
+              </marker>
+              <marker id="mirror-arrow-broken" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                <path d="M0 0 L7 3.5 L0 7 z" fill="var(--critical)" />
+              </marker>
+            </defs>
+          </svg>
+
+          {layout.nodes.map((node) => {
+            const count = countsByUrl[node.url] ?? 0;
+            const selected = selectedUrl === node.url;
+            const broken = node.state === "failed" || node.state === "blocked";
+            return (
+              <button
+                key={node.url}
+                type="button"
+                onClick={() => onSelect?.(node.url)}
+                aria-pressed={selected}
+                aria-label={`${node.path}, ${nodeStateLabel(node.state)}${count > 0 ? `, ${count} findings` : ""}`}
+                title={node.url}
+                style={{ left: node.x, top: node.y }}
+                className={`absolute z-10 w-[130px] -translate-x-1/2 -translate-y-1/2 rounded-lg border px-2.5 py-2 text-left shadow-md transition sm:w-[150px] ${
+                  broken
+                    ? "border-critical/40 bg-critical/10"
+                    : selected
+                      ? "border-primary/60 bg-card"
+                      : "border-border bg-card/95 hover:border-primary/35"
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className={`size-1.5 shrink-0 rounded-full ${nodeStateDot(node.state)}`} />
+                  <span className="truncate font-mono text-[10px] font-semibold">{shortPath(node.url)}</span>
+                  {count > 0 && (
+                    <span className="ml-auto shrink-0 rounded bg-secondary px-1 font-mono text-[8px] text-foreground" aria-hidden="true">
+                      {count}
+                    </span>
+                  )}
+                </span>
+                <span className="mt-1 block truncate text-[8px] text-muted-foreground sm:text-[9px]">
+                  {nodeStateLabel(node.state)}
+                  {node.statusCode !== null ? ` · ${node.statusCode}` : ""}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[9px] text-muted-foreground">
+        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-success" /> Scanned</span>
+        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-primary/60" /> Discovered</span>
+        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-critical" /> Failed or blocked</span>
+        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-warning" /> Blocked by policy</span>
+        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-muted-foreground" /> Limit reached</span>
+        <span className="flex items-center gap-1"><ArrowRight className="size-3" /> {layout.columns} BFS {layout.columns === 1 ? "level" : "levels"} · {graph.edges.length} edges</span>
+      </div>
+    </div>
+  );
+}

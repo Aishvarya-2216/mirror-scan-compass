@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, feature/backend-foundation]
+    branches: [main, feature/backend-foundation, feature/frontend-backend-integration]
 
 permissions:
   contents: read
@@ -60,13 +60,26 @@ jobs:
           npx playwright install chromium
 
       - name: Run pytest with local fixtures
-        # pytest starts its own loopback servers on temporary ports.
+        # pytest starts its own loopback servers on temporary ports. The Phase 6
+        # end-to-end demonstration suite is run separately in the next step, so
+        # the browser cost is paid once and the e2e result is reported on its own.
         env:
           MIRROR_ALLOWED_ORIGINS: ""
           MIRROR_FIXTURE_PORT: ""
           MIRROR_TS_RUNNER_DIR: ${{ github.workspace }}/backend/.ts-runner
           MIRROR_BENCHMARK_OUT: ${{ github.workspace }}/backend/benchmark-results.json
-        run: python -m pytest -q -W error
+        run: python -m pytest -q -W error --ignore=tests/test_demo_scan.py
+
+      - name: Phase 6 end-to-end over the reviewed fixtures
+        # The whole Phase 6 contract, driven through the HTTP API the frontend
+        # calls: crawl a reviewed tree, detect its real defects, generate
+        # Playwright tests, then replay them against the buggy and corrected
+        # trees. Every assertion reads a genuine browser result.
+        env:
+          MIRROR_ALLOWED_ORIGINS: ""
+          MIRROR_FIXTURE_PORT: ""
+          MIRROR_TS_RUNNER_DIR: ${{ github.workspace }}/backend/.ts-runner
+        run: python -m pytest -q -W error tests/test_demo_scan.py -v
 
       - name: Show the measured regression benchmark
         run: cat benchmark-results.json
