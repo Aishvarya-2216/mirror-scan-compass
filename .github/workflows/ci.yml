@@ -45,9 +45,17 @@ jobs:
       - name: Install Playwright's TypeScript test runner
         # Used to execute the exported .spec.ts files with Playwright's own runner.
         run: |
+          # npm derives a package name from the directory, and a leading dot is
+          # not a valid npm name, so write an explicit manifest instead.
           mkdir -p .ts-runner
           cd .ts-runner
-          npm init -y
+          cat > package.json <<'JSON'
+          {
+            "name": "mirror-ts-runner",
+            "private": true,
+            "version": "1.0.0"
+          }
+          JSON
           npm install --no-save @playwright/test@1.66.0
           npx playwright install chromium
 
