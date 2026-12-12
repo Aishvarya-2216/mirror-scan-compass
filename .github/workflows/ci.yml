@@ -71,6 +71,12 @@ jobs:
       - name: Show the measured regression benchmark
         run: cat benchmark-results.json
 
+      - name: Show the generated Playwright regression suite
+        # Written by tests/test_regression_replay.py from genuine crawls and then
+        # executed with Playwright's own runner, so this is the exact artefact the
+        # Phase 5 evidence refers to.
+        run: cat .ts-runner/mirror-regression.spec.ts
+
   frontend:
     name: Frontend tests and build
     runs-on: ubuntu-24.04
