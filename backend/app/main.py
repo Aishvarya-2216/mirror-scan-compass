@@ -17,6 +17,17 @@ from playwright.async_api import TimeoutError as BrowserTimeout
 from starlette.middleware.base import RequestResponseEndpoint
 
 from .crawler import crawl
+from .demo import (
+    DemoFixtureList,
+    DemoRegressionResult,
+    DemoReplayResult,
+    DemoRunRequest,
+    DemoScanResult,
+    demo_regression,
+    demo_replay,
+    demo_scan,
+    list_fixtures,
+)
 from .models import (
     MAX_DEPTH,
     MAX_PAGES,
@@ -35,6 +46,9 @@ from .scanner import scan
 SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
 MAX_BODY_BYTES = 4096
+#: A demonstration replay drives several real browser runs over the reviewed
+#: fixtures, so it needs a longer deadline than a single live scan.
+DEMO_TIMEOUT_SECONDS = 180
 
 
 def error(status: int, message: str) -> JSONResponse:
@@ -51,6 +65,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="MIRROR", openapi_url=None)
     policy = Policy.from_env()
     running = asyncio.Lock()
+    demo_running = asyncio.Lock()
     starts: deque[float] = deque()
 
     @app.middleware("http")
@@ -107,6 +122,13 @@ def create_app() -> FastAPI:
                 "Send url (string), permission_confirmed (boolean) and optionally "
                 f"max_depth (0 to {MAX_DEPTH}) and max_pages (1 to {MAX_PAGES}) as integers.",
             )
+        if request.url.path.startswith("/api/v1/demo/"):
+            return error(
+                422,
+                "Send fixture (buggy or corrected), a reviewed path and optionally "
+                f"max_depth (0 to {MAX_DEPTH}), max_pages (1 to {MAX_PAGES}) and "
+                "include_screenshot (boolean).",
+            )
         return error(422, "Send only url (string) and permission_confirmed (boolean).")
 
     @app.get("/health")
@@ -140,6 +162,46 @@ def create_app() -> FastAPI:
                 raise HTTPException(504, "Scan timed out.") from exc
             except (OSError, BrowserError, httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise HTTPException(502, "Could not load or capture the page.") from exc
+
+    @asynccontextmanager
+    async def demo_slot() -> AsyncIterator[None]:
+        """One demonstration run at a time, with its own longer deadline.
+
+        The demo endpoints never touch a caller-supplied host — they can only
+        reach the reviewed fixture trees — so they do not consume the live-scan
+        rate budget. They still share a single slot and a bounded deadline, so a
+        caller cannot stack browser runs or leave one hanging.
+        """
+        if demo_running.locked():
+            raise HTTPException(429, "A demonstration run is already in progress.")
+        async with demo_running:
+            try:
+                async with asyncio.timeout(DEMO_TIMEOUT_SECONDS):
+                    yield
+            except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
+                raise HTTPException(504, "The demonstration timed out.") from exc
+            except (OSError, BrowserError, httpx.HTTPError, httpx.InvalidURL) as exc:
+                raise HTTPException(502, "The demonstration could not run.") from exc
+
+    @app.get("/api/v1/demo/fixtures")
+    async def demo_fixtures() -> DemoFixtureList:
+        """Advertise the reviewed fixtures and the bug categories they exercise."""
+        return list_fixtures()
+
+    @app.post("/api/v1/demo/scan")
+    async def demo_scan_endpoint(body: DemoRunRequest) -> DemoScanResult:
+        async with demo_slot():
+            return await demo_scan(body)
+
+    @app.post("/api/v1/demo/regression")
+    async def demo_regression_endpoint(body: DemoRunRequest) -> DemoRegressionResult:
+        async with demo_slot():
+            return await demo_regression(body)
+
+    @app.post("/api/v1/demo/replay")
+    async def demo_replay_endpoint(body: DemoRunRequest) -> DemoReplayResult:
+        async with demo_slot():
+            return await demo_replay(max_pages=body.max_pages)
 
     @app.post("/api/v1/scan")
     async def start_scan(body: ScanRequest) -> ScanResult:

@@ -1,170 +1,804 @@
-import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+/**
+ * Scan results (Phase 6, objective 5).
+ *
+ * Two modes share one renderer:
+ *
+ *  * **A stored run** — `/results?run=<id>` looks the run up in the session
+ *    store and renders whatever the backend actually returned. If the run is
+ *    gone (a hard reload clears the in-memory store) the page says so instead of
+ *    quietly falling back to sample data.
+ *  * **Demo mode** — `/results` with no `run` renders `SAMPLE_RUN`, which is
+ *    shaped exactly like a stored run, so the same components draw both. Demo
+ *    mode is labelled on every panel it touches.
+ *
+ * Nothing on this page is derived from a value the backend did not send: no
+ * percentage, no estimated page count, and no "passed" badge without a real
+ * replay result.
+ */
+
+import { useMemo, useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
-import { AlertTriangle, ArrowDown, ArrowRight, Check, ChevronDown, CircleAlert, CircleCheck, Clipboard, Code2, ExternalLink, FileCode2, GitBranch, Info, MousePointer2, ShieldAlert, TerminalSquare } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Bug,
+  CircleHelp,
+  Clock3,
+  Code2,
+  FileCode2,
+  FlaskConical,
+  GitBranch,
+  Globe2,
+  Layers,
+  Loader2,
+  Network,
+  RotateCcw,
+  ScanLine,
+  Search,
+  ShieldAlert,
+  TerminalSquare,
+  UserRound,
+} from "lucide-react";
+import { toast } from "sonner";
 
 import { AppShell, PageHeading, SectionLabel } from "@/components/mirror-ui";
-import { displaySiteHost } from "@/lib/scan-validation";
+import { NavGraph } from "@/components/nav-graph";
+import { FindingDetail } from "@/components/finding-detail";
+import { RegressionPanel, ReplaySummary } from "@/components/regression-panel";
+import {
+  CopyButton,
+  DemoDataBadge,
+  DownloadButton,
+  EmptyState,
+  ErrorNotice,
+  LiveBadge,
+  SectionCard,
+  SeverityBadge,
+} from "@/components/mirror-bits";
+import { SAMPLE_RUN } from "@/lib/demo-data";
+import { getRun, runBugs, saveRun, type ScanRun } from "@/lib/scan-history";
+import {
+  SEVERITY_ORDER,
+  categoryLabel,
+  collectFailedRequests,
+  collectJavascriptErrors,
+  confidenceLabel,
+  countFindings,
+  formatDuration,
+  hostLabel,
+  severityDot,
+  severityLabel,
+  severityRank,
+} from "@/lib/mirror-format";
+import { replayDemoSuite } from "@/lib/mirror-api";
+import type { ApiError } from "@/lib/mirror-backend";
+import type { BugFinding, Confidence, PageObservation, Severity } from "@/lib/mirror-contracts";
 
-const searchSchema = z.object({ site: z.string().optional() });
+const searchSchema = z.object({ run: z.string().optional() });
 
 export const Route = createFileRoute("/results")({
   validateSearch: searchSchema,
   component: ResultsPage,
   head: () => ({
     meta: [
-      { title: "Sample scan results — MIRROR" },
-      { name: "description", content: "Inspect the sample navigation graph, findings, reproduction steps, and generated Playwright preview in MIRROR." },
-      { property: "og:title", content: "Sample scan results — MIRROR" },
-      { property: "og:description", content: "Inspect the sample navigation graph, findings, reproduction steps, and generated Playwright preview in MIRROR." },
+      { title: "Scan results — MIRROR" },
+      {
+        name: "description",
+        content:
+          "Inspect a MIRROR run: the real navigation graph, every detected issue with its evidence, and the regression tests generated from them.",
+      },
+      { property: "og:title", content: "Scan results — MIRROR" },
+      {
+        property: "og:description",
+        content:
+          "Inspect a MIRROR run: the real navigation graph, every detected issue with its evidence, and the regression tests generated from them.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
 });
 
-type Severity = "High" | "Medium" | "Low";
-type SampleIssue = { id: number; severity: Severity; title: string; route: string; summary: string; steps: string[]; code: string };
-
-const sampleIssues: SampleIssue[] = [
-  {
-    id: 1,
-    severity: "High",
-    title: "Checkout button is covered by the sticky banner",
-    route: "/checkout",
-    summary: "The promotional banner overlaps the primary action at this viewport, preventing a user from continuing to payment.",
-    steps: ["Open the cart with one item", "Scroll to the order summary", "Try to activate “Continue to checkout”"],
-    code: `test("checkout action stays reachable", async ({ page }) => {\n  await page.goto("/cart");\n  await page.getByRole("button", { name: "Continue to checkout" }).click();\n  await expect(page).toHaveURL(/checkout/);\n});`,
-  },
-  {
-    id: 2,
-    severity: "Medium",
-    title: "Invalid email has no visible feedback",
-    route: "/account/login",
-    summary: "The form accepts an invalid address but provides no clear message explaining what needs to change.",
-    steps: ["Open the sign-in form", "Enter “hello” as the email address", "Submit the form and observe the response"],
-    code: `test("login explains invalid email", async ({ page }) => {\n  await page.goto("/account/login");\n  await page.getByLabel("Email").fill("hello");\n  await page.getByRole("button", { name: "Sign in" }).click();\n  await expect(page.getByText("Enter a valid email address")).toBeVisible();\n});`,
-  },
-  {
-    id: 3,
-    severity: "Low",
-    title: "Product image has no descriptive label",
-    route: "/products/linen-shirt",
-    summary: "A key product image is announced without useful context to visitors using assistive technology.",
-    steps: ["Open the linen shirt product page", "Navigate to the main product image with a screen reader", "Check the announced image description"],
-    code: `test("product image has a descriptive label", async ({ page }) => {\n  await page.goto("/products/linen-shirt");\n  await expect(page.getByRole("img", { name: "Linen shirt, front view" })).toBeVisible();\n});`,
-  },
-];
-
-const journeyNodes = [
-  { id: "home", title: "Home", route: "/", x: 7, y: 45, issueId: 3, state: "Visited" },
-  { id: "product", title: "Product list", route: "/products", x: 34, y: 20, issueId: 3, state: "Visited" },
-  { id: "login", title: "Sign in", route: "/account/login", x: 34, y: 72, issueId: 2, state: "Friction" },
-  { id: "cart", title: "Cart", route: "/cart", x: 65, y: 45, issueId: 1, state: "Visited" },
-  { id: "checkout", title: "Checkout", route: "/checkout", x: 88, y: 45, issueId: 1, state: "Blocked" },
-];
-
-const consoleMessages = [
-  { type: "error", text: "Uncaught TypeError: Cannot read properties of null (reading 'focus')", source: "checkout.bundle.js:188" },
-  { type: "warning", text: "Form submission prevented: invalid email format", source: "auth-form.js:42" },
-  { type: "warning", text: "Image loaded without alt text", source: "product-card.tsx:91" },
-];
-
 function ResultsPage() {
   const search = Route.useSearch();
-  const site = displaySiteHost(search.site);
-  const [selectedId, setSelectedId] = useState(1);
-  const [activeTab, setActiveTab] = useState<"findings" | "console">("findings");
-  const [copied, setCopied] = useState(false);
-  const issue = sampleIssues.find((entry) => entry.id === selectedId) ?? sampleIssues[0]!;
-  const severityClass = issue.severity === "High" ? "text-critical bg-critical/10 border-critical/20" : issue.severity === "Medium" ? "text-warning bg-warning/10 border-warning/20" : "text-primary bg-primary/10 border-primary/20";
+  const stored = search.run ? getRun(search.run) : undefined;
 
-  async function copyTest() {
-    try {
-      await navigator.clipboard.writeText(issue.code);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  }
+  if (search.run && !stored) return <MissingRun runId={search.run} />;
+  return <RunReport run={stored ?? SAMPLE_RUN} sample={stored === undefined} />;
+}
 
+/** A stored run is gone — almost always because the page was hard-reloaded. */
+function MissingRun({ runId }: { runId: string }) {
   return (
     <AppShell active="results">
-      <PageHeading eyebrow="SAMPLE REPORT · DEC 10, 2026" title="Scan results" description="An interactive example of the report MIRROR is designed to produce. No live scan was run." action={<div className="flex items-center gap-2 rounded-lg border border-success/20 bg-success/5 px-3 py-2 text-xs"><span className="status-dot bg-success" /><span className="font-medium text-success">Sample complete</span><span className="hidden font-mono text-[10px] text-muted-foreground sm:inline">· 2m 18s</span></div>} />
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/50 px-3.5 py-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2"><span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><FileCode2 className="size-3.5" /></span><span className="truncate text-sm font-medium">{site}</span><span className="hidden rounded border border-border bg-background px-2 py-0.5 font-mono text-[9px] text-muted-foreground sm:inline">SAMPLE</span></div>
-        <div className="flex items-center gap-3 text-[10px] text-muted-foreground"><span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-success" /> Desktop</span><span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-primary" /> 5 pages mapped</span><span className="hidden font-mono sm:inline">Standard depth</span></div>
-      </div>
-
-      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <SummaryCard label="Pages explored" value="5" note="sample" icon={<GitBranch className="size-4" />} />
-        <SummaryCard label="Findings" value="3" note="sample" icon={<ShieldAlert className="size-4" />} tone="warning" />
-        <SummaryCard label="High severity" value="1" note="needs attention" icon={<CircleAlert className="size-4" />} tone="critical" />
-        <SummaryCard label="Generated tests" value="3" note="Playwright preview" icon={<Code2 className="size-4" />} tone="success" />
-      </section>
-
-      <section className="mt-6 grid items-start gap-4 2xl:grid-cols-[1.15fr_0.85fr]">
-        <article className="min-w-0 rounded-xl border border-border bg-card/60 p-4 sm:p-5">
-          <SectionLabel trailing={<span className="flex items-center gap-1.5 font-mono text-[9px] text-muted-foreground"><MousePointer2 className="size-3" /> SELECT A NODE</span>}>Navigation graph</SectionLabel>
-          <div className="relative h-[235px] overflow-hidden rounded-lg border border-border/75 bg-background/75 sm:h-[270px]">
-            <div className="absolute inset-0 opacity-60" style={{ backgroundImage: "radial-gradient(var(--border) 0.8px, transparent 0.8px)", backgroundSize: "18px 18px" }} />
-            <svg className="absolute inset-0 size-full" viewBox="0 0 700 260" preserveAspectRatio="none" fill="none" aria-hidden="true">
-              <path d="M93 130 C150 130 173 53 239 53 M93 130 C150 130 173 207 239 207 M314 53 C383 53 391 130 462 130 M314 207 C383 207 391 130 462 130 M538 130 C574 130 595 130 630 130" stroke="var(--border)" strokeWidth="1.5" strokeDasharray="4 5" />
-              <path d="M314 207 C383 207 391 130 462 130 M538 130 C574 130 595 130 630 130" stroke="var(--critical)" strokeWidth="1.8" strokeDasharray="5 5" />
-            </svg>
-            {journeyNodes.map((node) => {
-              const active = selectedId === node.issueId;
-              const blocked = node.state === "Blocked";
-              return <button key={node.id} type="button" aria-label={`${node.title} ${node.route}, ${node.state}`} onClick={() => setSelectedId(node.issueId)} style={{ left: `${node.x}%`, top: `${node.y}%` }} className={`absolute z-10 w-[94px] -translate-x-1/2 -translate-y-1/2 rounded-lg border px-2.5 py-2 text-left shadow-md transition sm:w-[118px] ${blocked ? "border-critical/40 bg-critical/10" : active ? "border-primary/45 bg-card" : "border-border bg-card/95 hover:border-primary/35"}`}>
-                <span className="flex items-center gap-1.5"><span className={`size-1.5 shrink-0 rounded-full ${blocked ? "bg-critical" : node.state === "Friction" ? "bg-warning" : "bg-success"}`} /><span className="truncate text-[9px] font-semibold sm:text-[10px]">{node.title}</span></span>
-                <span className="mt-1 block truncate font-mono text-[8px] text-muted-foreground sm:text-[9px]">{node.route}</span>
-                <span className={`mt-1.5 block text-[8px] sm:text-[9px] ${blocked ? "text-critical" : node.state === "Friction" ? "text-warning" : "text-muted-foreground"}`}>{node.state}</span>
-              </button>;
-            })}
-            <div className="absolute bottom-2.5 left-3 flex items-center gap-3 rounded-md border border-border bg-card/90 px-2.5 py-1.5 text-[8px] text-muted-foreground sm:text-[9px]"><span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-success" /> Visited</span><span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-warning" /> Friction</span><span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-critical" /> Blocked</span></div>
+      <PageHeading eyebrow="RUN NOT AVAILABLE" title="Scan results" />
+      <EmptyState
+        icon={<CircleHelp className="size-5" />}
+        title="This run is no longer in memory"
+        description="MIRROR keeps a completed run in memory for the current session only, and it deliberately stores no screenshots or page content on disk. A hard reload, or opening this link in a new tab, clears it. Start a new scan — or explore the labelled demo report below."
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Link
+              to="/scan/new"
+              search={{ url: undefined }}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition hover:brightness-110"
+            >
+              <ScanLine className="size-3.5" /> New scan
+            </Link>
+            <Link to="/results" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3.5 text-xs text-muted-foreground transition hover:text-foreground">
+              Open the demo report <ArrowRight className="size-3.5" />
+            </Link>
           </div>
-          <p className="mt-2 text-[9px] text-muted-foreground">Illustrative navigation map · nodes open their related sample finding.</p>
-        </article>
-
-        <article className="min-w-0 rounded-xl border border-border bg-card/60">
-          <div className="flex items-center justify-between border-b border-border px-4 py-4 sm:px-5"><div><h2 className="text-sm font-semibold">Report details</h2><p className="mt-1 text-[10px] text-muted-foreground">Sample issues and browser output</p></div><div className="flex rounded-md border border-border bg-background p-0.5"><button type="button" onClick={() => setActiveTab("findings")} className={`rounded px-2.5 py-1.5 text-[10px] ${activeTab === "findings" ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>Findings</button><button type="button" onClick={() => setActiveTab("console")} className={`rounded px-2.5 py-1.5 text-[10px] ${activeTab === "console" ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>Console <span className="ml-1 font-mono text-critical">3</span></button></div></div>
-          {activeTab === "findings" ? <div className="divide-y divide-border/70">
-            {sampleIssues.map((entry) => <button key={entry.id} type="button" onClick={() => setSelectedId(entry.id)} className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-left transition hover:bg-secondary/25 sm:px-5 ${selectedId === entry.id ? "bg-primary/[0.045]" : ""}`}><span className={`rounded border px-1.5 py-1 font-mono text-[8px] font-medium ${entry.severity === "High" ? "border-critical/20 bg-critical/10 text-critical" : entry.severity === "Medium" ? "border-warning/20 bg-warning/10 text-warning" : "border-primary/20 bg-primary/10 text-primary"}`}>{entry.severity.toUpperCase()}</span><span className="min-w-0"><span className="block truncate text-[11px] font-medium">{entry.title}</span><span className="mt-1 block font-mono text-[9px] text-muted-foreground">{entry.route}</span></span><ChevronDown className="size-3.5 -rotate-90 text-muted-foreground" /></button>)}
-          </div> : <div className="space-y-2 p-4 sm:p-5">{consoleMessages.map((message) => <div key={message.source} className="rounded-lg border border-border bg-background/70 p-3"><div className="flex items-start gap-2"><span className={message.type === "error" ? "mt-0.5 text-critical" : "mt-0.5 text-warning"}>{message.type === "error" ? <CircleAlert className="size-3.5" /> : <AlertTriangle className="size-3.5" />}</span><div className="min-w-0"><p className="break-words font-mono text-[9px] leading-4">{message.text}</p><p className="mt-1 font-mono text-[8px] text-muted-foreground">{message.source}</p></div></div></div>)}<p className="pt-1 text-[9px] text-muted-foreground">Console messages shown are illustrative demo output.</p></div>}
-        </article>
-      </section>
-
-      <section className="mt-6 grid items-start gap-4 xl:grid-cols-[1fr_1fr]">
-        <article className="min-w-0 rounded-xl border border-border bg-card/60 p-4 sm:p-5">
-          <SectionLabel trailing={<span className="font-mono text-[9px] text-muted-foreground">SCREENSHOT · SAMPLE RECONSTRUCTION</span>}>Selected finding</SectionLabel>
-          <div className="overflow-hidden rounded-lg border border-border bg-background">
-            <div className="flex h-8 items-center gap-1.5 border-b border-border bg-secondary/35 px-3"><span className="size-1.5 rounded-full bg-critical/70" /><span className="size-1.5 rounded-full bg-warning/70" /><span className="size-1.5 rounded-full bg-success/70" /><div className="ml-2 flex h-5 min-w-0 flex-1 items-center rounded border border-border bg-background px-2 font-mono text-[8px] text-muted-foreground">{site}{issue.route}</div><ExternalLink className="ml-1 size-3 text-muted-foreground" /></div>
-            <div className="grid min-h-[185px] grid-cols-[1fr_0.72fr] bg-card/50 p-4 sm:min-h-[200px] sm:p-5">
-              <div className="flex flex-col justify-center border-r border-border pr-4">
-                <span className="font-mono text-[8px] uppercase tracking-[0.12em] text-muted-foreground">Northstar · Cart</span><h3 className="mt-2 text-sm font-semibold sm:text-base">Your order</h3>
-                <div className="mt-4 flex items-center gap-2"><div className="size-9 rounded-md bg-secondary" /><div><p className="text-[9px] font-medium">Everyday crew tee</p><p className="mt-1 text-[8px] text-muted-foreground">Natural / M</p></div><span className="ml-auto text-[9px]">$32.00</span></div>
-                <div className="mt-4 flex justify-between border-t border-border pt-3 text-[9px]"><span className="text-muted-foreground">Total</span><span className="font-semibold">$32.00</span></div>
-                <div className="relative mt-3"><button className="h-8 w-full rounded-md bg-primary text-[9px] font-semibold text-primary-foreground">Continue to checkout</button>{issue.id === 1 && <span className="absolute -bottom-1 left-[12%] right-[4%] h-3 rounded bg-warning/50 ring-2 ring-critical" />}</div>
-              </div>
-              <div className="flex flex-col items-center justify-center gap-3 px-3 text-center"><div className={`flex size-9 items-center justify-center rounded-full ${issue.severity === "High" ? "bg-critical/10 text-critical" : issue.severity === "Medium" ? "bg-warning/10 text-warning" : "bg-primary/10 text-primary"}`}>{issue.severity === "High" ? <ShieldAlert className="size-4" /> : issue.severity === "Medium" ? <AlertTriangle className="size-4" /> : <Info className="size-4" />}</div><span className="font-mono text-[8px] uppercase tracking-[0.1em] text-muted-foreground">{issue.severity} severity</span><span className="text-[9px] leading-4 text-muted-foreground">{issue.title}</span></div>
-            </div>
-          </div>
-          <div className="mt-4 rounded-lg border border-border bg-background/60 p-3.5"><div className="flex items-start gap-2"><span className={`mt-0.5 ${issue.severity === "High" ? "text-critical" : issue.severity === "Medium" ? "text-warning" : "text-primary"}`}><Info className="size-3.5" /></span><div><p className="text-xs font-semibold">{issue.title}</p><p className="mt-1.5 text-[10px] leading-5 text-muted-foreground">{issue.summary}</p></div></div><div className="mt-3 border-t border-border pt-3"><p className="mb-2 text-[10px] font-medium">Reproduction steps</p><ol className="space-y-1.5">{issue.steps.map((step, index) => <li key={step} className="flex items-start gap-2 text-[10px] leading-4 text-muted-foreground"><span className="font-mono text-[9px] text-primary">0{index + 1}</span>{step}</li>)}</ol></div></div>
-        </article>
-
-        <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-card/60">
-          <div className="flex items-center justify-between border-b border-border px-4 py-4 sm:px-5"><div><div className="flex items-center gap-2"><span className="flex size-7 items-center justify-center rounded-md bg-primary/10 text-primary"><TerminalSquare className="size-3.5" /></span><h2 className="text-sm font-semibold">Generated Playwright test</h2></div><p className="mt-1.5 text-[10px] text-muted-foreground">A preview for your future test suite</p></div><button type="button" onClick={() => void copyTest()} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[10px] text-muted-foreground transition hover:text-foreground">{copied ? <Check className="size-3.5 text-success" /> : <Clipboard className="size-3.5" />}{copied ? "Copied" : "Copy"}</button></div>
-          <div className="overflow-x-auto bg-[#0c0d12] p-4 sm:p-5"><div className="mb-3 flex items-center justify-between font-mono text-[9px] text-muted-foreground"><span>checkout.spec.ts</span><span>TypeScript · demo</span></div><pre className="min-w-[420px] whitespace-pre-wrap font-mono text-[10px] leading-6 text-foreground/85 sm:text-[11px]"><code>{issue.code}</code></pre></div>
-          <div className="flex items-start gap-2 border-t border-border bg-primary/[0.035] px-4 py-3 sm:px-5"><Info className="mt-0.5 size-3.5 shrink-0 text-primary" /><p className="text-[10px] leading-4 text-muted-foreground">Illustrative test code only. It has not been executed against a website.</p></div>
-          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5"><span className="text-[10px] text-muted-foreground">Want to configure your own sample?</span><a href="/scan/new" className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-primary">New scan <ArrowRight className="size-3" /></a></div>
-        </article>
-      </section>
-      <div className="mt-6 flex items-start gap-2 rounded-lg border border-warning/20 bg-warning/5 px-3.5 py-3 text-[10px] leading-5 text-muted-foreground"><Info className="mt-0.5 size-3.5 shrink-0 text-warning" /><p>All findings, durations, screenshots, browser messages, and test code on this page are mock content. No website was visited. <span className="font-medium text-foreground">Use this screen to explore the intended report experience.</span></p><ArrowDown className="ml-auto mt-0.5 hidden size-3.5 shrink-0 text-muted-foreground sm:block" /></div>
+        }
+      />
+      <p className="mt-4 text-center font-mono text-[10px] text-muted-foreground">requested run · {runId}</p>
     </AppShell>
   );
 }
 
-function SummaryCard({ label, value, note, icon, tone = "primary" }: { label: string; value: string; note: string; icon: React.ReactNode; tone?: "primary" | "warning" | "critical" | "success" }) {
-  const toneClass = tone === "warning" ? "bg-warning/10 text-warning" : tone === "critical" ? "bg-critical/10 text-critical" : tone === "success" ? "bg-success/10 text-success" : "bg-primary/10 text-primary";
-  return <div className="rounded-xl border border-border bg-card/60 p-4"><div className="flex items-center justify-between gap-2"><p className="text-[10px] text-muted-foreground sm:text-xs">{label}</p><span className={`flex size-7 items-center justify-center rounded-md ${toneClass}`}>{icon}</span></div><div className="mt-3 flex items-baseline gap-2"><span className="font-mono text-2xl font-medium">{value}</span><span className="text-[9px] text-muted-foreground">{note}</span></div></div>;
+type SortKey = "severity" | "category" | "title" | "url";
+type VerificationFilter = "all" | "confirmed" | "suspected";
+type SeverityFilter = "all" | Severity;
+
+/** Deterministic UTC stamp, so server and client render the same string. */
+function stamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())} UTC`;
+}
+
+function RunReport({ run, sample }: { run: ScanRun; sample: boolean }) {
+  const bugs = useMemo(() => runBugs(run), [run]);
+  const counts = useMemo(() => countFindings(bugs), [bugs]);
+  const pages = useMemo<PageObservation[]>(() => {
+    const fromSimulation = (run.simulation?.pages ?? []).map((visit) => visit.observation);
+    const known = new Set(run.crawl.pages.map((page) => page.url));
+    return [...run.crawl.pages, ...fromSimulation.filter((page) => !known.has(page.url))];
+  }, [run]);
+  const javascriptErrors = useMemo(() => collectJavascriptErrors(pages), [pages]);
+  const failedRequests = useMemo(() => collectFailedRequests(pages), [pages]);
+  const countsByUrl = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const bug of bugs) map[bug.url] = (map[bug.url] ?? 0) + 1;
+    return map;
+  }, [bugs]);
+
+  const [query, setQuery] = useState("");
+  const [severity, setSeverity] = useState<SeverityFilter>("all");
+  const [verification, setVerification] = useState<VerificationFilter>("all");
+  const [sort, setSort] = useState<SortKey>("severity");
+  const [selectedFingerprint, setSelectedFingerprint] = useState<string | null>(bugs[0]?.fingerprint ?? null);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const filtered = bugs.filter((bug) => {
+      if (severity !== "all" && bug.severity !== severity) return false;
+      if (verification !== "all" && bug.verification !== verification) return false;
+      if (!needle) return true;
+      return (
+        bug.title.toLowerCase().includes(needle) ||
+        bug.description.toLowerCase().includes(needle) ||
+        bug.url.toLowerCase().includes(needle) ||
+        categoryLabel(bug.category).toLowerCase().includes(needle)
+      );
+    });
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (sort === "severity") return severityRank(a.severity) - severityRank(b.severity) || a.title.localeCompare(b.title);
+      if (sort === "category") return categoryLabel(a.category).localeCompare(categoryLabel(b.category)) || a.title.localeCompare(b.title);
+      if (sort === "url") return a.url.localeCompare(b.url) || a.title.localeCompare(b.title);
+      return a.title.localeCompare(b.title);
+    });
+    return sorted;
+  }, [bugs, query, severity, sort, verification]);
+
+  const selected = visible.find((bug) => bug.fingerprint === selectedFingerprint) ?? visible[0] ?? null;
+  const selectedPage = selected ? pages.find((page) => page.url === selected.url) : undefined;
+  const pageByUrl = useMemo(() => new Map(pages.map((page) => [page.url, page])), [pages]);
+
+  const limitsReached = run.crawl.limits_reached;
+  const unreachable = run.crawl.graph.nodes.filter((node) => node.state === "failed" || node.state === "blocked");
+  const unsupportedTests = (run.suite?.tests ?? []).filter((test) => test.generation_status === "unsupported");
+  const isLive = run.kind === "live";
+
+  return (
+    <AppShell active="results">
+      <PageHeading
+        eyebrow={sample ? "DEMO REPORT · SAMPLE DATA" : `${isLive ? "LIVE" : "DEMONSTRATION"} RUN · ${stamp(run.startedAt)}`}
+        title="Scan results"
+        description={
+          sample
+            ? "A labelled preview of the report MIRROR produces, shaped exactly like a stored run. No scan produced these numbers."
+            : run.label
+        }
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {sample ? <DemoDataBadge /> : <LiveBadge label={isLive ? "Live scan" : "Reviewed fixture"} />}
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card/60 px-3 py-2 text-[10px] text-muted-foreground">
+              <Clock3 className="size-3" /> {formatDuration(run.durationMs)}
+            </span>
+          </div>
+        }
+      />
+
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/50 px-3.5 py-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+            <Globe2 className="size-3.5" />
+          </span>
+          <span className="truncate text-sm font-medium" title={run.targetUrl}>
+            {hostLabel(run.targetUrl)}
+          </span>
+          <span className="hidden truncate font-mono text-[10px] text-muted-foreground sm:inline">{run.targetUrl}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full bg-primary" /> {run.crawl.graph.nodes.length} pages mapped
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full bg-primary/60" /> {run.crawl.graph.edges.length} navigation edges
+          </span>
+          <span className="font-mono">
+            {run.crawl.requests_used} requests · {Math.round(run.crawl.response_bytes / 1024)} KiB
+          </span>
+        </div>
+      </div>
+
+      {!sample && (
+        <p className="mb-5 flex items-start gap-2 rounded-lg border border-border bg-card/40 px-3.5 py-2.5 text-[10px] leading-5 text-muted-foreground">
+          <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
+          Run detail lives in memory for this session only, and no screenshot or page content is written to disk. Reloading the page clears it; the dashboard keeps only a metadata row.
+        </p>
+      )}
+
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Run summary">
+        <SummaryCard label="Pages explored" value={String(pages.length)} note={`${run.crawl.graph.nodes.length} in the graph`} icon={<GitBranch className="size-4" />} />
+        <SummaryCard label="Issues detected" value={String(counts.total)} note={sample ? "sample" : "from this run"} tone="warning" icon={<ShieldAlert className="size-4" />} />
+        <SummaryCard label="Confirmed" value={String(counts.confirmed)} note="proven from evidence" tone="critical" icon={<Bug className="size-4" />} />
+        <SummaryCard label="Suspected" value={String(counts.suspected)} note="low confidence" icon={<CircleHelp className="size-4" />} />
+      </section>
+
+      {(limitsReached.length > 0 || unreachable.length > 0) && (
+        <div className="mt-5 flex flex-wrap items-start gap-3 rounded-lg border border-warning/25 bg-warning/5 px-3.5 py-3 text-[10px] leading-5 text-muted-foreground">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">This scan did not cover everything</p>
+            {limitsReached.length > 0 && (
+              <p className="mt-1">
+                The crawler stopped on {limitsReached.map((limit) => limit.replace(/_/g, " ")).join(", ")}. Everything below is what it did reach — nothing beyond the limit was guessed.
+              </p>
+            )}
+            {unreachable.length > 0 && (
+              <p className="mt-1">
+                {unreachable.length} {unreachable.length === 1 ? "page" : "pages"} could not be loaded:{" "}
+                <span className="font-mono">{unreachable.map((node) => node.url).join(", ")}</span>
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      <section className="mt-6 grid items-start gap-4 2xl:grid-cols-[1.1fr_0.9fr]">
+        <SectionCard className="p-4 sm:p-5">
+          <SectionLabel
+            trailing={
+              <span className="flex items-center gap-1.5 font-mono text-[9px] text-muted-foreground">
+                <Activity className="size-3" /> SELECT A NODE
+              </span>
+            }
+          >
+            Navigation graph
+          </SectionLabel>
+          <NavGraph
+            graph={run.crawl.graph}
+            countsByUrl={countsByUrl}
+            selectedUrl={selected?.url ?? null}
+            onSelect={(url) => {
+              const first = bugs.find((bug) => bug.url === url);
+              if (first) setSelectedFingerprint(first.fingerprint);
+            }}
+          />
+          <p className="mt-2.5 text-[9px] text-muted-foreground">
+            Real crawler output: nodes are pages the traversal reached, edges are the links it followed. Selecting a node opens its first related finding.
+          </p>
+        </SectionCard>
+
+        <SectionCard className="p-4 sm:p-5">
+          <SectionLabel
+            trailing={
+              <span className="font-mono text-[9px] text-muted-foreground">
+                {counts.total} {counts.total === 1 ? "ISSUE" : "ISSUES"}
+              </span>
+            }
+          >
+            Severity and confidence
+          </SectionLabel>
+
+          {counts.total === 0 ? (
+            <p className="text-[11px] leading-5 text-muted-foreground">
+              The detection engine reported no issues for this run. That is a real result, not missing data.
+            </p>
+          ) : (
+            <>
+              <SeverityBar bySeverity={counts.bySeverity} total={counts.total} />
+
+              <div className="mt-5 space-y-2">
+                {SEVERITY_ORDER.filter((entry) => counts.bySeverity[entry] > 0).map((entry) => (
+                  <div key={entry} className="flex items-center gap-2.5 text-xs">
+                    <span className={`size-2 rounded-full ${severityDot(entry)}`} />
+                    <span className="flex-1 text-muted-foreground">{severityLabel(entry)}</span>
+                    <span className="font-mono">{counts.bySeverity[entry]}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-5 border-t border-border pt-4">
+                <p className="mb-3 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Confidence classification</p>
+                <ConfidenceRows bugs={bugs} />
+                <p className="mt-3 text-[10px] leading-5 text-muted-foreground">
+                  The engine only claims a bug it can prove from evidence, so a low-confidence finding is always labelled <span className="font-medium text-foreground">Suspected</span> rather than Confirmed.
+                </p>
+              </div>
+
+              {counts.categories.length > 0 && (
+                <div className="mt-5 border-t border-border pt-4">
+                  <p className="mb-3 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Detector categories</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {counts.categories.map((entry) => (
+                      <span key={entry.category} className="inline-flex items-center gap-1.5 rounded border border-border bg-background/60 px-2 py-1 text-[10px]">
+                        {categoryLabel(entry.category)}
+                        <span className="font-mono text-muted-foreground">{entry.count}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(counts.personas.length > 0 || run.simulation) && (
+                <div className="mt-5 border-t border-border pt-4">
+                  <p className="mb-3 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                    <UserRound className="size-3" /> Affected personas
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {counts.personas.map((persona) => (
+                      <span key={persona} className="rounded border border-border bg-background/60 px-2 py-1 font-mono text-[10px]">
+                        {persona}
+                      </span>
+                    ))}
+                  </div>
+                  {run.simulation && (
+                    <p className="mt-3 text-[10px] leading-5 text-muted-foreground">
+                      Persona run: <span className="font-mono text-foreground/80">{run.simulation.persona}</span> · seed{" "}
+                      <span className="font-mono text-foreground/80">{run.simulation.seed}</span> ·{" "}
+                      {run.simulation.actions.length} recorded {run.simulation.actions.length === 1 ? "action" : "actions"} ·{" "}
+                      {formatDuration(run.simulation.latency_ms)}
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </SectionCard>
+      </section>
+
+      <section className="mt-6 grid items-start gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+        <SectionCard className="overflow-hidden">
+          <div className="border-b border-border p-4 sm:p-5">
+            <SectionLabel trailing={<span className="font-mono text-[9px] text-muted-foreground">{visible.length} SHOWN</span>}>Issues</SectionLabel>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="relative sm:col-span-2">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search a title, page or detector"
+                  aria-label="Search issues"
+                  className="h-10 w-full rounded-lg border border-input bg-background pl-9 pr-3 text-xs outline-hidden focus:border-primary/60 focus:ring-2 focus:ring-primary/10"
+                />
+              </div>
+              <label className="block">
+                <span className="mb-1.5 block text-[10px] text-muted-foreground">Severity</span>
+                <select
+                  value={severity}
+                  onChange={(event) => setSeverity(event.target.value as SeverityFilter)}
+                  className="h-9 w-full appearance-none rounded-lg border border-input bg-background px-2.5 text-xs outline-hidden focus:border-primary/60"
+                >
+                  <option value="all">All severities</option>
+                  {SEVERITY_ORDER.map((entry) => (
+                    <option key={entry} value={entry}>
+                      {severityLabel(entry)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-[10px] text-muted-foreground">Verification</span>
+                <select
+                  value={verification}
+                  onChange={(event) => setVerification(event.target.value as VerificationFilter)}
+                  className="h-9 w-full appearance-none rounded-lg border border-input bg-background px-2.5 text-xs outline-hidden focus:border-primary/60"
+                >
+                  <option value="all">Confirmed and suspected</option>
+                  <option value="confirmed">Confirmed only</option>
+                  <option value="suspected">Suspected only</option>
+                </select>
+              </label>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-muted-foreground">Sort</span>
+              {(["severity", "category", "title", "url"] as SortKey[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={sort === key}
+                  onClick={() => setSort(key)}
+                  className={`rounded-md border px-2.5 py-1 text-[10px] capitalize transition ${sort === key ? "border-primary/45 bg-primary/10 text-foreground" : "border-border bg-background/60 text-muted-foreground hover:text-foreground"}`}
+                >
+                  {key === "url" ? "page" : key}
+                </button>
+              ))}
+              {(query || severity !== "all" || verification !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setSeverity("all");
+                    setVerification("all");
+                  }}
+                  className="ml-auto inline-flex items-center gap-1 text-[10px] text-muted-foreground transition hover:text-foreground"
+                >
+                  <RotateCcw className="size-3" /> Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          {visible.length === 0 ? (
+            <p className="px-4 py-8 text-center text-[11px] leading-5 text-muted-foreground sm:px-5">
+              {counts.total === 0
+                ? "The detection engine found nothing to report for this run."
+                : "No issue matches the current filters. Widen or reset them to see the rest of the run."}
+            </p>
+          ) : (
+            <ul className="max-h-[560px] divide-y divide-border/70 overflow-y-auto" aria-label="Detected issues">
+              {visible.map((bug) => {
+                const active = selected?.fingerprint === bug.fingerprint;
+                return (
+                  <li key={bug.fingerprint}>
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSelectedFingerprint(bug.fingerprint)}
+                      className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3 text-left transition hover:bg-secondary/25 sm:px-5 ${active ? "bg-primary/[0.045]" : ""}`}
+                    >
+                      <SeverityBadge severity={bug.severity} />
+                      <span className="min-w-0">
+                        <span className="block text-[11px] font-medium leading-4">{bug.title}</span>
+                        <span className="mt-1 block truncate font-mono text-[9px] text-muted-foreground">{bug.url}</span>
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[9px] text-muted-foreground">{categoryLabel(bug.category)}</span>
+                          <span className={`font-mono text-[9px] ${bug.verification === "confirmed" ? "text-success" : "text-warning"}`}>
+                            {bug.verification}
+                          </span>
+                          <span className="font-mono text-[9px] text-muted-foreground">{bug.device}</span>
+                        </span>
+                      </span>
+                      <ArrowRight className="mt-1 size-3.5 text-muted-foreground" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </SectionCard>
+
+        <SectionCard className="p-4 sm:p-5">
+          <SectionLabel
+            trailing={
+              <span className="font-mono text-[9px] text-muted-foreground">
+                {selected ? categoryLabel(selected.category).toUpperCase() : "NO SELECTION"}
+              </span>
+            }
+          >
+            Issue detail
+          </SectionLabel>
+          {selected ? (
+            <FindingDetail
+              bug={selected}
+              page={selectedPage ?? pageByUrl.get(run.crawl.start_url)}
+              screenshot={screenshotFor(run, selected)}
+              screenshotCaption={
+                run.simulation?.pages.some((visit) => visit.observation.url === selected.url)
+                  ? "Captured by the persona simulation during this run."
+                  : "Captured by the scanner during this run."
+              }
+            />
+          ) : (
+            <p className="py-8 text-center text-[11px] text-muted-foreground">Select an issue to inspect its evidence.</p>
+          )}
+        </SectionCard>
+      </section>
+
+      <section className="mt-6 grid items-start gap-4 xl:grid-cols-2">
+        <SectionCard className="p-4 sm:p-5">
+          <SectionLabel
+            trailing={<span className="font-mono text-[9px] text-muted-foreground">{javascriptErrors.length} OBSERVED</span>}
+          >
+            <span className="flex items-center gap-2">
+              <TerminalSquare className="size-4 text-critical" /> JavaScript errors
+            </span>
+          </SectionLabel>
+          {javascriptErrors.length === 0 ? (
+            <p className="text-[11px] leading-5 text-muted-foreground">No uncaught JavaScript error was reported while this run was loading pages.</p>
+          ) : (
+            <ul className="space-y-2">
+              {javascriptErrors.map((entry) => (
+                <li key={entry.message} className="rounded-lg border border-border bg-[#0c0d12] px-3 py-2.5">
+                  <p className="break-words font-mono text-[9px] leading-5 text-critical">{entry.message}</p>
+                  <p className="mt-1 break-all font-mono text-[8px] text-muted-foreground">{entry.url}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SectionCard>
+
+        <SectionCard className="p-4 sm:p-5">
+          <SectionLabel trailing={<span className="font-mono text-[9px] text-muted-foreground">{failedRequests.length} OBSERVED</span>}>
+            <span className="flex items-center gap-2">
+              <Network className="size-4 text-warning" /> Network failures
+            </span>
+          </SectionLabel>
+          {failedRequests.length === 0 ? (
+            <p className="text-[11px] leading-5 text-muted-foreground">Every request this run observed completed.</p>
+          ) : (
+            <ul className="space-y-2">
+              {failedRequests.map((request) => (
+                <li key={`${request.method}-${request.url}`} className="rounded-lg border border-border bg-background/60 px-3 py-2.5">
+                  <p className="break-all font-mono text-[9px] leading-5">
+                    <span className="text-critical">{request.status_code ?? request.error ?? "failed"}</span> {request.method} {request.url}
+                  </p>
+                  <p className="mt-1 break-all font-mono text-[8px] text-muted-foreground">on {request.page}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SectionCard>
+      </section>
+
+      <section className="mt-6">
+        <SectionCard className="overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <FlaskConical className="size-4 text-primary" /> Regression tests
+              </h2>
+              <p className="mt-1.5 text-[10px] text-muted-foreground">
+                {run.suite
+                  ? `${run.suite.generated} generated · ${run.suite.unsupported} unsupported · built in ${formatDuration(run.suite.duration_ms)}`
+                  : "No suite was generated for this run."}
+              </p>
+            </div>
+            {run.suite && (
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <CopyButton text={run.suite.playwright_source} label="Copy full spec" />
+                <DownloadButton filename="mirror-suite.json" content={JSON.stringify(run.suite, null, 2)} mime="application/json" label="Suite JSON" />
+              </div>
+            )}
+          </div>
+
+          <div className="p-4 sm:p-5">
+            {run.suite ? (
+              <RegressionWorkspace run={run} bugs={bugs} />
+            ) : (
+              <EmptyState
+                icon={<FlaskConical className="size-5" />}
+                title="No regression suite for this run"
+                description="This run was configured as crawl-only, or the generator had nothing it could assert on. MIRROR never invents selectors or steps to fill the gap."
+                action={
+                  <Link to="/scan/new" search={{ url: undefined }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3.5 text-xs text-muted-foreground transition hover:text-foreground">
+                    Configure a run with tests <ArrowRight className="size-3.5" />
+                  </Link>
+                }
+              />
+            )}
+          </div>
+        </SectionCard>
+      </section>
+
+      {unsupportedTests.length > 0 && (
+        <div className="mt-4 rounded-lg border border-warning/25 bg-warning/5 px-3.5 py-3 text-[10px] leading-5 text-muted-foreground">
+          <p className="flex items-center gap-1.5 font-medium text-warning">
+            <AlertTriangle className="size-3.5" /> {unsupportedTests.length} finding{unsupportedTests.length === 1 ? "" : "s"} could not be turned into a test
+          </p>
+          <p className="mt-1.5">
+            Every unsupported entry names the condition that blocked generation. The detector still reported the finding — it is the assertion, not the bug, that MIRROR refuses to guess.
+          </p>
+        </div>
+      )}
+
+      {run.simulation && run.simulation.actions.length > 0 && (
+        <section className="mt-6">
+          <SectionCard className="p-4 sm:p-5">
+            <SectionLabel trailing={<span className="font-mono text-[9px] text-muted-foreground">{run.simulation.actions.length} ACTIONS</span>}>
+              <span className="flex items-center gap-2">
+                <UserRound className="size-4 text-primary" /> Persona journey · {run.simulation.persona}
+              </span>
+            </SectionLabel>
+            <ol className="space-y-2">
+              {run.simulation.actions.map((action) => (
+                <li key={action.step} className="rounded-lg border border-border bg-background/60 px-3.5 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[9px] text-primary">#{String(action.step).padStart(2, "0")}</span>
+                    <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[9px]">{action.kind}</span>
+                    <span className="min-w-0 truncate text-[11px]">{action.target || action.url}</span>
+                  </div>
+                  {action.value !== null && action.value !== "" && <p className="mt-1.5 break-words font-mono text-[9px] text-muted-foreground">value · {action.value}</p>}
+                  {action.checks.length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {action.checks.map((check) => (
+                        <li key={`${action.step}-${check.name}`} className="flex flex-wrap items-baseline gap-1.5 text-[10px]">
+                          <span className={check.passed ? "text-success" : "text-critical"}>{check.passed ? "✓" : "✕"}</span>
+                          <span className="font-medium">{check.name}</span>
+                          <span className="text-muted-foreground">expected {check.expected} · actual {check.actual}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ol>
+            <p className="mt-3 text-[10px] leading-5 text-muted-foreground">
+              {run.simulation.limits_reached.length > 0
+                ? `The persona run stopped on ${run.simulation.limits_reached.map((entry) => entry.replace(/_/g, " ")).join(", ")}.`
+                : "The persona completed its journey within the backend's action budget."}
+            </p>
+          </SectionCard>
+        </section>
+      )}
+
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <Link to="/scan/new" search={{ url: undefined }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3.5 text-xs text-muted-foreground transition hover:text-foreground">
+          <ScanLine className="size-3.5" /> Run another scan
+        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/dashboard" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3.5 text-xs text-muted-foreground transition hover:text-foreground">
+            <Layers className="size-3.5" /> Session overview
+          </Link>
+          {sample && (
+            <span className="inline-flex items-center gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2 font-mono text-[10px] text-primary">
+              <FileCode2 className="size-3.5" /> sample report
+            </span>
+          )}
+        </div>
+      </div>
+    </AppShell>
+  );
+}
+
+/** The generated suite, plus the replay control when a replay is possible. */
+function RegressionWorkspace({ run, bugs }: { run: ScanRun; bugs: readonly BugFinding[] }) {
+  const [replay, setReplay] = useState(run.replay);
+  const [state, setState] = useState<"idle" | "running">("idle");
+  const [error, setError] = useState<ApiError | null>(null);
+
+  async function startReplay() {
+    if (!run.demoRequest) return;
+    setState("running");
+    setError(null);
+    const outcome = await replayDemoSuite({ data: run.demoRequest });
+    if (outcome.ok) {
+      setReplay(outcome.data);
+      saveRun({ ...run, replay: outcome.data });
+      toast.success("Replay finished", {
+        description: `${outcome.data.entries.length} tests ran against both reviewed fixture trees.`,
+      });
+    } else {
+      setError(outcome.error);
+      toast.error("Replay did not run", { description: outcome.error.message });
+    }
+    setState("idle");
+  }
+
+  return (
+    <div className="space-y-4">
+      {run.demoRequest && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-3.5 py-3">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium">
+              <Code2 className="size-3.5 text-primary" /> Controlled replay
+            </p>
+            <p className="mt-1 text-[10px] leading-5 text-muted-foreground">
+              Runs every generated test against the buggy and the corrected reviewed tree. This is the only way MIRROR reports a test as executed.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void startReplay()}
+            disabled={state === "running"}
+            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {state === "running" ? <Loader2 className="size-3.5 animate-spin" /> : <FlaskConical className="size-3.5" />}
+            {state === "running" ? "Replaying…" : replay ? "Replay again" : "Run the replay"}
+          </button>
+        </div>
+      )}
+
+      {error && <ErrorNotice error={error} className="mb-1" />}
+      {replay && <ReplaySummary replay={replay} />}
+
+      {run.suite && <RegressionPanel suite={run.suite} replay={replay} bugs={bugs} replaying={state === "running"} />}
+    </div>
+  );
+}
+
+function SeverityBar({ bySeverity, total }: { bySeverity: Record<Severity, number>; total: number }) {
+  if (total === 0) return null;
+  return (
+    <div className="flex h-2.5 overflow-hidden rounded-full border border-border bg-background" role="img" aria-label="Severity breakdown">
+      {SEVERITY_ORDER.filter((entry) => bySeverity[entry] > 0).map((entry) => (
+        <span key={entry} className={severityDot(entry)} style={{ width: `${(bySeverity[entry] / total) * 100}%` }} title={`${severityLabel(entry)}: ${bySeverity[entry]}`} />
+      ))}
+    </div>
+  );
+}
+
+function ConfidenceRows({ bugs }: { bugs: readonly BugFinding[] }) {
+  const order: Confidence[] = ["high", "medium", "low"];
+  const counts = order.map((level) => ({ level, count: bugs.filter((bug) => bug.confidence === level).length }));
+  return (
+    <div className="space-y-2">
+      {counts.map((entry) => (
+        <div key={entry.level} className="flex items-center gap-2.5 text-xs">
+          <span className={`size-2 rounded-full ${entry.level === "high" ? "bg-success" : entry.level === "medium" ? "bg-warning" : "bg-critical"}`} />
+          <span className="flex-1 text-muted-foreground">{confidenceLabel(entry.level)}</span>
+          <span className="font-mono">{entry.count}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The only screenshot that genuinely belongs to a finding: one captured by the
+ * persona run on the same URL, or the single-page capture when the finding is
+ * on the crawl's start page. Otherwise there is no image, and the detail panel
+ * says so.
+ */
+function screenshotFor(run: ScanRun, bug: BugFinding): string | null {
+  const fromSimulation = run.simulation?.pages.find((visit) => visit.observation.url === bug.url)?.screenshot_base64;
+  if (fromSimulation) return fromSimulation;
+  return bug.url === run.crawl.start_url ? run.screenshot : null;
+}
+
+function SummaryCard({
+  label,
+  value,
+  note,
+  icon,
+  tone = "primary",
+}: {
+  label: string;
+  value: string;
+  note: string;
+  icon: React.ReactNode;
+  tone?: "primary" | "warning" | "critical" | "success";
+}) {
+  const toneClass =
+    tone === "warning" ? "bg-warning/10 text-warning" : tone === "critical" ? "bg-critical/10 text-critical" : tone === "success" ? "bg-success/10 text-success" : "bg-primary/10 text-primary";
+  return (
+    <div className="rounded-xl border border-border bg-card/60 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[10px] text-muted-foreground sm:text-xs">{label}</p>
+        <span className={`flex size-7 items-center justify-center rounded-md ${toneClass}`}>{icon}</span>
+      </div>
+      <div className="mt-3 flex items-baseline gap-2">
+        <span className="font-mono text-2xl font-medium">{value}</span>
+        <span className="text-[9px] text-muted-foreground">{note}</span>
+      </div>
+    </div>
+  );
 }
