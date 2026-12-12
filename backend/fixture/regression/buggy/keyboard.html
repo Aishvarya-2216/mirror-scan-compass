@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Keyboard navigation fixture (buggy)</title>
+  </head>
+  <body>
+    <h1>Keyboard navigation fixture</h1>
+    <!-- Bug: the control is removed from the tab order but looks interactive. -->
+    <div
+      id="kb"
+      role="button"
+      data-testid="kb"
+      tabindex="-1"
+      style="width: 120px; height: 40px; background: #eee; line-height: 40px"
+    >
+      Action
+    </div>
+  </body>
+</html>

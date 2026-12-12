@@ -63,8 +63,10 @@ class MissingAccessibleNameDetector(Detector):
                             summary="No accessible name could be computed",
                             data={
                                 "locator": element.locator,
+                                "test_id": element.test_id,
                                 "tag": element.tag,
                                 "role": element.role,
+                                "accessible_name": element.accessible_name,
                             },
                         )
                     ],
@@ -119,6 +121,7 @@ class KeyboardNavigationDetector(Detector):
                             summary="Element is outside the tab order",
                             data={
                                 "locator": element.locator,
+                                "test_id": element.test_id,
                                 "tab_index": element.tab_index,
                                 "tag": element.tag,
                                 "role": element.role,
@@ -187,7 +190,7 @@ class InvisibleFocusDetector(Detector):
                         Evidence(
                             kind="focus",
                             summary="No computed outline or box-shadow when focused",
-                            data={"locator": element.locator, "tag": element.tag},
+                            data={"locator": element.locator, "test_id": element.test_id, "tag": element.tag},
                         )
                     ],
                     observations=[f"{element.locator} has no focus-visible styling"],
