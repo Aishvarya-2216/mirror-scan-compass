@@ -28,7 +28,7 @@ vi.mock("@/lib/mirror-api", () => api);
 import { ScanWorkbench } from "@/components/scan-workbench";
 import type { ScannerConfig } from "@/lib/mirror-backend";
 import { clearHistory, lastRunId } from "@/lib/scan-history";
-import { TARGET, makeCrawl, makeSuite } from "./mirror-fixtures";
+import { TARGET, makeBug, makeCrawl, makeSuite } from "./mirror-fixtures";
 
 const FIXTURES = {
   fixtures: ["buggy", "corrected"] as const,
@@ -47,7 +47,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.fetchDemoFixtures.mockResolvedValue({ ok: true, data: FIXTURES });
   api.fetchScannerConfig.mockResolvedValue({ ok: true, data: config() });
-  api.startDemoScan.mockResolvedValue({ ok: true, data: { fixture: "buggy", crawl: makeCrawl(), suite: makeSuite(), screenshot_base64: "", duration_ms: 900 } });
+  api.startDemoScan.mockResolvedValue({ ok: true, data: { fixture: "buggy", crawl: makeCrawl(), screenshot_base64: "", duration_ms: 900 } });
+  api.startDemoRegression.mockResolvedValue({ ok: true, data: { fixture: "buggy", start_url: TARGET, bugs: [makeBug()], suite: makeSuite(), duration_ms: 12 } });
   api.startLiveCrawl.mockResolvedValue({ ok: true, data: makeCrawl() });
   api.startLiveRegression.mockResolvedValue({ ok: true, data: makeSuite() });
 });
@@ -64,7 +65,7 @@ describe("ScanWorkbench — demonstration mode", () => {
 
     const body = { fixture: "buggy", path: "/broken-link.html", max_depth: 2, max_pages: 10, include_screenshot: true };
     expect(api.startDemoScan).toHaveBeenCalledWith({ data: body });
-    expect(api.startDemoRegression).not.toHaveBeenCalled();
+    expect(api.startDemoRegression).toHaveBeenCalledWith({ data: body });
     expect(api.startLiveCrawl).not.toHaveBeenCalled();
     expect(api.startLiveRegression).not.toHaveBeenCalled();
     expect(api.startLiveSimulation).not.toHaveBeenCalled();

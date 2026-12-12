@@ -31,7 +31,7 @@ in `src/lib/mirror-backend.ts`.
 | `fetchHealth` | `GET /health` | Drives the workspace status chip. |
 | `fetchScannerConfig` | *(none)* | Local computation: whether live scanning is possible, the approved origins and the limits. No probe is sent. |
 | `fetchDemoFixtures` | `GET /api/v1/demo/fixtures` | The reviewed cases the demonstration can reproduce. |
-| `startDemoScan` | `POST /api/v1/demo/scan` | Crawl one reviewed tree and generate a suite from that same crawl. |
+| `startDemoScan` | `POST /api/v1/demo/scan` | Crawl one reviewed tree. |
 | `startDemoRegression` | `POST /api/v1/demo/regression` | Generate Playwright tests from a reviewed tree. |
 | `replayDemoSuite` | `POST /api/v1/demo/replay` | The only route that reports a test as *executed*. |
 | `startLiveScan` | `POST /api/v1/scan` | One approved page, one screenshot. |
@@ -93,10 +93,8 @@ timed out`, `Not permitted`, …) rather than a generic error.
 * **Demonstration** scans the reviewed fixture trees served by the backend's own
   loopback fixture server. The caller chooses only *which* reviewed tree
   (`buggy` / `corrected`), *which* reviewed path, and how far — there is no host
-  to supply. The crawl findings and generated suite are returned together from
-  one backend operation, so they cannot refer to different fixtures. The device
-  comes from the reviewed case, so the UI cannot ask for a mobile measurement
-  of a desktop page.
+  to supply. The device comes from the reviewed case, so the UI cannot ask for a
+  mobile measurement of a desktop page.
 * **Live** scans an origin the operator approved. The crawl endpoint takes a URL,
   a permission flag and depth/page bounds; it has **no device parameter**, so the
   UI says the desktop viewport always applies and that a mobile viewport is

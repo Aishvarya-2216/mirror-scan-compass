@@ -46,6 +46,7 @@ import { ScanProgress } from "./scan-progress";
 import {
   fetchDemoFixtures,
   fetchScannerConfig,
+  startDemoRegression,
   startDemoScan,
   startLiveCrawl,
   startLiveRegression,
@@ -54,7 +55,7 @@ import {
 import { useScanRunner } from "@/lib/mirror-hooks";
 import type { ApiError } from "@/lib/mirror-backend";
 import type { ScannerConfig } from "@/lib/mirror-backend";
-import { MAX_DEPTH, MAX_PAGES, type CrawlResult, type DemoFixtureList, type DemoScanResult, type PersonaName, type RegressionSuite, type SimulationResult } from "@/lib/mirror-contracts";
+import { MAX_DEPTH, MAX_PAGES, type CrawlResult, type DemoFixtureList, type PersonaName, type RegressionSuite, type SimulationResult } from "@/lib/mirror-contracts";
 import { newRunId, saveRun } from "@/lib/scan-history";
 import { isValidSiteUrl, normalizeSiteUrl } from "@/lib/scan-validation";
 
@@ -176,38 +177,37 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
           max_pages: maxPages,
           include_screenshot: includeScreenshot,
         };
-        const outcome = await runner.run<DemoScanResult>(
+        const outcome = await runner.run<{ scan: Awaited<ReturnType<typeof startDemoScan>> extends { ok: true; data: infer D } ? D : never; regression: (Awaited<ReturnType<typeof startDemoRegression>> extends { ok: true; data: infer D } ? D : never) | null } | null>(
           async (progress) => {
             progress("requesting");
             const pendingScan = startDemoScan({ data: body });
             progress("scanning");
             const scan = await pendingScan;
             if (!scan.ok) return scan;
-            return { ok: true, data: scan.data };
+            const regression = await startDemoRegression({ data: body });
+            return { ok: true, data: { scan: scan.data, regression: regression.ok ? regression.data : null } };
           },
         );
         if (!outcome) return;
+        const regression = outcome.regression;
         const id = newRunId("demo");
         saveRun({
           id,
           kind: "demo",
           label: `Demonstration · ${fixture} · ${demoPath}`,
-          targetUrl: outcome.crawl.start_url,
+          targetUrl: outcome.scan.crawl.start_url,
           startedAt,
           durationMs: Date.now() - started,
-          crawl: outcome.crawl,
-          screenshot: outcome.screenshot_base64 || null,
-          suite: outcome.suite,
+          crawl: outcome.scan.crawl,
+          screenshot: outcome.scan.screenshot_base64 || null,
+          suite: regression?.suite ?? null,
           replay: null,
           simulation: null,
           fixture,
           demoRequest: body,
         });
         toast.success("Demonstration scan complete", {
-          description:
-            outcome.suite.generated > 0
-              ? `Reviewed fixture crawled and ${outcome.suite.generated} regression ${outcome.suite.generated === 1 ? "test was" : "tests were"} generated.`
-              : "Reviewed fixture crawled. The scanner did not generate a supported regression test for it.",
+          description: regression ? "Reviewed fixture crawled and regression tests generated." : "Reviewed fixture crawled. No tests were generated for it.",
         });
         onCompleted(id);
         return;

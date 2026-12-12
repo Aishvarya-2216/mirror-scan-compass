@@ -97,7 +97,7 @@ function LandingPage() {
               </button>
             </form>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1.5"><ShieldCheck className="size-3.5 text-success" /> Runs with the local scanner</span>
+              <span className="flex items-center gap-1.5"><ShieldCheck className="size-3.5 text-success" /> No setup required</span>
               <span className="flex items-center gap-1.5"><CircleHelp className="size-3.5" /> Runs locally on reviewed fixtures or an approved target</span>
             </div>
             <div className="mt-12 flex items-center gap-4 border-t border-border/70 pt-6">

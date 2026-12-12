@@ -375,7 +375,6 @@ export const demoFixtureListSchema = z.object({
 export const demoScanResultSchema = z.object({
   fixture: demoFixtureNameSchema,
   crawl: crawlResultSchema,
-  suite: regressionSuiteSchema,
   screenshot_base64: z.string().default(""),
   duration_ms: z.number().int().nonnegative(),
 });

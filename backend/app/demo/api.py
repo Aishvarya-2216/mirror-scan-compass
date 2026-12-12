@@ -126,7 +126,6 @@ class DemoScanResult(BaseModel):
 
     fixture: DemoFixture
     crawl: CrawlResult
-    suite: RegressionSuite
     screenshot_base64: str = ""
     duration_ms: int
 
@@ -214,7 +213,6 @@ async def demo_scan(body: DemoRunRequest) -> DemoScanResult:
     return DemoScanResult(
         fixture=body.fixture,
         crawl=result,
-        suite=build_suite(result.bugs, result.start_url),
         screenshot_base64=screenshot,
         duration_ms=int((perf_counter() - started) * 1000),
     )

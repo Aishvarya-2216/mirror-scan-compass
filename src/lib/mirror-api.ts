@@ -35,9 +35,9 @@ export const fetchScannerConfig = createServerFn({ method: "GET", strict: false 
 );
 
 /**
- * `POST /api/v1/demo/scan` — crawl one reviewed fixture tree and generate a
- * suite from that same crawl. The caller chooses only which reviewed tree,
- * which reviewed path, and how far; there is no host to supply.
+ * `POST /api/v1/demo/scan` — crawl one reviewed fixture tree at the device its
+ * case declares. The caller chooses only which reviewed tree, which reviewed
+ * path, and how far; there is no host to supply.
  */
 export const startDemoScan = createServerFn({ method: "POST", strict: false })
   .validator(backend.demoRunRequestSchema)

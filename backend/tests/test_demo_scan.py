@@ -51,10 +51,6 @@ async def test_demo_scan_reports_the_real_bug_categories(client, case):
     assert set(case.expected) <= detected, (
         f"{case.name}: expected {case.expected}, detected {detected}"
     )
-    assert payload["suite"]["target_url"] == crawl["start_url"]
-    assert payload["suite"]["generated"] + payload["suite"]["unsupported"] == len(
-        payload["suite"]["tests"]
-    )
     assert payload["duration_ms"] >= 0
 
 

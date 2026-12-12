@@ -327,7 +327,6 @@ describe("request plumbing", () => {
           response_bytes: 10,
           bugs: [],
         },
-        suite: {},
         screenshot_base64: "",
         duration_ms: 250,
       }),
