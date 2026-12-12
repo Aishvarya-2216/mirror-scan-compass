@@ -12,8 +12,8 @@ surface or its resource budget.
 
 from __future__ import annotations
 
-from playwright.async_api import Page
 from playwright.async_api import Error as BrowserError
+from playwright.async_api import Page
 
 from .models import (
     ElementSignal,
@@ -34,15 +34,27 @@ CAPTURE_SELECTOR = (
     "[tabindex], [contenteditable=\"true\"]"
 )
 
+# A bounded approximation shared with structured replay. Typed text and
+# password values are private data and never a control's accessible name.
+ACCESSIBLE_NAME = r"""
+(el) => {
+    const ids = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).slice(0, 16);
+    const referred = ids.map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
+    const buttonValue = el.localName === 'input' && ['submit', 'reset', 'button'].includes(el.type)
+        ? el.value : '';
+    const text = ['select', 'input', 'textarea'].includes(el.localName) ? '' : el.innerText;
+    return (referred || el.getAttribute('aria-label')?.trim() ||
+        el.labels?.[0]?.innerText?.trim() || text?.trim() ||
+        el.getAttribute('alt') || el.querySelector('img[alt]')?.alt ||
+        el.getAttribute('title') || buttonValue || '').trim();
+}
+"""
+
 CAPTURE_SCRIPT = """
-({selector, maxElements}) => {
+({selector, maxElements, probeFocus}) => {
     const elements = [];
     const nodes = [...document.querySelectorAll(selector)];
-    const nameOf = (el) => (
-        el.getAttribute('aria-label') ||
-        (el.labels && el.labels[0] && el.labels[0].innerText) ||
-        el.innerText || el.getAttribute('title') || el.value || ''
-    ).trim();
+    const nameOf = """ + ACCESSIBLE_NAME + """;
 
     for (let i = 0; i < nodes.length && elements.length < maxElements; i++) {
         const el = nodes[i];
@@ -78,18 +90,24 @@ CAPTURE_SCRIPT = """
     // Second pass: focus styling. Only elements actually reachable by keyboard
     // are measured, because a control outside the tab order is a separate issue.
     const focusOrder = [];
-    for (const record of elements) {
+    const original = document.activeElement;
+    for (const record of probeFocus ? elements : []) {
         if (!record.in_tab_order) continue;
         const el = nodes[record.index];
         let indicator = true;
         try {
+            // ComputedStyle is live. Snapshot values before moving focus.
+            const before = getComputedStyle(el);
+            const colors = [before.backgroundColor, before.color, before.borderColor];
             el.focus({preventScroll: true});
             if (document.activeElement === el) {
                 const fs = getComputedStyle(el);
                 const outline = !['none', 'hidden'].includes(fs.outlineStyle) &&
                     parseFloat(fs.outlineWidth) > 0 &&
                     fs.outlineColor !== 'rgba(0, 0, 0, 0)';
-                indicator = outline || fs.boxShadow !== 'none';
+                indicator = outline || fs.boxShadow !== 'none' ||
+                    fs.backgroundColor !== colors[0] || fs.color !== colors[1] ||
+                    fs.borderColor !== colors[2];
                 focusOrder.push(record.index);
             }
         } catch (error) {
@@ -97,7 +115,10 @@ CAPTURE_SCRIPT = """
         }
         record.has_focus_style = indicator;
     }
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (probeFocus && document.activeElement !== original) {
+        document.activeElement?.blur();
+        original?.focus({preventScroll: true});
+    }
 
     const overflow = Math.max(
         0,
@@ -110,6 +131,7 @@ CAPTURE_SCRIPT = """
     const busy = [...document.querySelectorAll(busySelectors)].some((el) => {
         const r = el.getBoundingClientRect();
         const s = getComputedStyle(el);
+        if (el.localName === 'progress' && el.position === 1) return false;
         return !!(r.width && r.height) && s.visibility !== 'hidden' && s.display !== 'none';
     });
 
@@ -152,7 +174,7 @@ def failed_request_signal(request) -> FailedRequestSignal:
 
 
 async def capture_signals(
-    page: Page, observation, *, device: str = "desktop"
+    page: Page, observation, *, device: str = "desktop", probe_focus: bool = False
 ) -> PageSignals:
     """Return detector signals for the current page state.
 
@@ -176,7 +198,7 @@ async def capture_signals(
 
     try:
         raw = await page.evaluate(
-            CAPTURE_SCRIPT, {"selector": CAPTURE_SELECTOR, "maxElements": MAX_ELEMENTS}
+            CAPTURE_SCRIPT, {"selector": CAPTURE_SELECTOR, "maxElements": MAX_ELEMENTS, "probeFocus": probe_focus}
         )
     except BrowserError:
         return signals
@@ -187,7 +209,7 @@ async def capture_signals(
     }
     signals.horizontal_overflow_px = int(raw.get("horizontal_overflow_px", 0))
     signals.focus_order = [int(index) for index in raw.get("focus_order", [])]
-    signals.focus_observed = True
+    signals.focus_observed = probe_focus
     signals.elements = [
         ElementSignal(
             index=row["index"],

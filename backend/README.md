@@ -1,4 +1,9 @@
-# MIRROR backend · Phase 5
+# MIRROR backend
+
+Start with the [current quickstart](../README.md) for the integrated demo, then
+see the [validation report](../docs/phase7-validation.md) for the combined
+crawl and test response, practice personas, current limits and audit results.
+The standalone examples below use a separate fixture port.
 
 This local FastAPI service uses headless Chromium to test an approved site.
 `POST /api/v1/scan` checks one page and returns a screenshot.
@@ -6,7 +11,7 @@ This local FastAPI service uses headless Chromium to test an approved site.
 `POST /api/v1/simulate` runs one user persona and records its actions and evidence.
 `POST /api/v1/regression` crawls the site, then turns the detected bugs into
 downloadable Playwright regression tests — deterministically, with no AI service.
-The existing React demo stays separate. There is no database, paid service or API key.
+The React workbench calls this service through TanStack server functions. There is no database, paid service or API key.
 
 ## Install
 
@@ -327,7 +332,8 @@ completely unchanged against the corrected build.
 ## Safety and current limits
 
 - The server **denies all targets by default**. `MIRROR_FIXTURE_PORT` is the
-  only loopback exception. Use it exclusively with the trusted local fixture.
+  only operator-configured loopback exception. Use it exclusively with the trusted local fixture.
+  The separate demo API uses an internally owned loopback server.
   For other approved sites, an operator can set `MIRROR_ALLOWED_ORIGINS` to a
   comma-separated list of bare HTTP(S) origins, such as `https://staging.example.invalid`.
   Wildcards, credentials and IPv6 literals are unsupported. Restart after changing
@@ -338,14 +344,17 @@ completely unchanged against the corrected build.
   Third-party assets and some apps that detect offline mode may render differently.
   Late activity after capture can be missed.
 - Requests must come from loopback. Browser submissions are disabled. Use one
-  worker for the shared limit of one active job and five attempts per rolling
+  worker for one shared slot, five live starts and twelve demo starts per rolling
   minute. The JSON body is limited to 4 KiB and the URL to 2,048 characters.
-- A single API call allows 40 HTTP requests, 2 MiB per resource and 8 MiB
+- A single crawl, scan or persona allows 40 HTTP requests, 2 MiB per resource and 8 MiB
   of response bodies in total. These limits include page assets and do not
   reset between pages. A crawl can return a partial graph when a limit is hit.
   HTTP operations time out after 5 seconds of inactivity. Browser operations
   default to 10 seconds. One 15-second deadline covers approval, browser startup
-  and all visits. If it expires, the API cleans up and returns 504 without a report.
+  and all visits of a live run. The demo uses a 180-second deadline for a
+  complete request and 15 seconds for a practice persona. Its full replay is
+  a fixed batch of separate bounded crawls and test executions. If the deadline
+  expires, the API cleans up and returns 504 without a report.
 - Non-fixture scans require Chromium's process sandbox. The trusted fixture uses
   Playwright's default sandbox setting for compatibility with development containers.
   Permission confirmation is an attestation. This local tool has no user

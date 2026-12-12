@@ -177,6 +177,9 @@ export function targetDecision(url: string, allowed: readonly string[] = allowed
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return { allowed: false, origin: "", reason: "Only http and https websites can be scanned." };
     }
+    if (parsed.username || parsed.password || /[\x00-\x20\\\x7f]/.test(url)) {
+      return { allowed: false, origin: "", reason: "Use a URL without credentials, whitespace or backslashes." };
+    }
     origin = `${parsed.protocol}//${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}`;
   } catch {
     return { allowed: false, origin: "", reason: "That is not a valid website address." };
@@ -308,6 +311,33 @@ interface RequestSpec {
   maxBodyBytes?: number;
 }
 
+// Bound decoded data too, even when no Content-Length is supplied.
+const MAX_REPORT_BYTES = 16 * 1024 * 1024;
+
+async function readReport(response: Response): Promise<unknown> {
+  if (!response.body) return response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_REPORT_BYTES) {
+        await reader.cancel();
+        throw new RangeError("Report too large.");
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return JSON.parse(parts.join(""));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function bodySize(json: string): number {
   return typeof TextEncoder === "undefined" ? json.length : new TextEncoder().encode(json).length;
 }
@@ -342,7 +372,8 @@ async function request<T>(
 
   const linked = linkedSignal(options.signal, spec.timeoutMs);
   const doFetch = options.fetchImpl ?? fetch;
-  let response: Response;
+  let response: Response | undefined;
+  let json: unknown;
   try {
     response = await doFetch(`${origin}${spec.path}`, {
       method: spec.method,
@@ -351,7 +382,13 @@ async function request<T>(
       signal: linked.signal,
       // Never follow a redirect off the fixed destination.
       redirect: "error",
+      cache: "no-store",
     });
+    json = await readReport(response).catch((error: unknown) => {
+      if (response?.ok) throw error;
+      return null;
+    });
+    linked.signal.throwIfAborted();
   } catch {
     if (linked.timedOut()) {
       return fail("timeout", 504, "The scanner did not respond in time.");
@@ -359,30 +396,21 @@ async function request<T>(
     if (options.signal?.aborted) {
       return fail("cancelled", 499, "The request was cancelled.");
     }
+    if (response) {
+      return fail("invalid", response.status, "The scanner returned a response MIRROR could not read.");
+    }
     return fail("offline", 0, "The MIRROR backend is unreachable. Start it on 127.0.0.1:8000.");
   } finally {
     linked.cleanup();
   }
 
   if (!response.ok) {
-    let detail = "";
-    try {
-      const parsed = apiErrorSchema.safeParse(await response.json());
-      if (parsed.success) detail = parsed.data.detail;
-    } catch {
-      detail = "";
-    }
+    const parsed = apiErrorSchema.safeParse(json);
+    const detail = parsed.success ? parsed.data.detail : "";
     const status = response.status;
     const kind: ApiFailureKind =
       status === 429 ? "busy" : status === 403 ? "rejected" : status === 504 ? "timeout" : status >= 500 ? "error" : "invalid";
     return fail(kind, status, detail || `The scanner refused the request (HTTP ${status}).`);
-  }
-
-  let json: unknown;
-  try {
-    json = await response.json();
-  } catch {
-    return fail("invalid", response.status, "The scanner returned a response MIRROR could not read.");
   }
 
   const parsed = schema.safeParse(json);
@@ -426,6 +454,7 @@ export const liveScanRequestSchema = z.strictObject({
 
 /** `CrawlRequest` and `RegressionRequest`. */
 export const liveCrawlRequestSchema = z.strictObject({
+  include_regression: z.boolean().optional(),
   url: urlField,
   permission_confirmed: permissionField,
   max_depth: depthField,
@@ -442,7 +471,9 @@ export const liveSimulateRequestSchema = z.strictObject({
 });
 
 /** `DemoRunRequest` — no host, no origin, only a reviewed path. */
+export const demoPersonaSchema = liveSimulateRequestSchema.pick({ persona: true });
 export const demoRunRequestSchema = z.strictObject({
+  include_regression: z.boolean().optional(),
   fixture: z.enum(["buggy", "corrected"]),
   path: z
     .string()
@@ -526,6 +557,12 @@ export async function demoScan(input: DemoRunRequest, options: CallOptions = {})
 }
 
 /** `POST /api/v1/demo/regression` — generate tests from a reviewed fixture bug. */
+export async function demoPersona(input: z.infer<typeof demoPersonaSchema>, options: CallOptions = {}) {
+  return guarded("demo", options, false, () =>
+    request(simulationResultSchema, { path: "/api/v1/demo/simulate", method: "POST", body: input, timeoutMs: LIVE_TIMEOUT_MS }, options),
+  );
+}
+
 export async function demoRegression(
   input: DemoRunRequest,
   options: CallOptions = {},
@@ -563,11 +600,11 @@ export async function liveScan(input: LiveScanRequest, options: CallOptions = {}
 }
 
 /** `POST /api/v1/crawl` — bounded BFS over an approved origin. */
-export async function liveCrawl(input: LiveCrawlRequest, options: CallOptions = {}): Promise<ApiResult<CrawlResult>> {
+export async function liveCrawl(input: LiveCrawlRequest, options: CallOptions = {}): Promise<ApiResult<CrawlResult & { suite?: RegressionSuite | undefined }>> {
   const decision = targetDecision(input.url, allowedFor(options));
   if (!decision.allowed) return fail("rejected", 403, decision.reason ?? "Target not approved.");
   return guarded("live-scan", options, true, () =>
-    request(crawlResultSchema, { path: "/api/v1/crawl", method: "POST", body: input, timeoutMs: LIVE_TIMEOUT_MS }, options),
+    request(crawlResultSchema.extend({ suite: regressionSuiteSchema.optional() }), { path: "/api/v1/crawl", method: "POST", body: input, timeoutMs: LIVE_TIMEOUT_MS }, options),
   );
 }
 

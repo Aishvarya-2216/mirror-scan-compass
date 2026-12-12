@@ -19,11 +19,11 @@ understands the action and assertion kinds defined here.
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..detection.models import BugCategory, Confidence, Severity, VerificationStatus
-
 
 # --------------------------------------------------------------------------- #
 # Locators
@@ -130,7 +130,7 @@ class RegressionAction(BaseModel):
     #: value for ``fill``/``press``
     value: str = ""
     #: state for ``wait_for``
-    state: str = ""
+    state: Literal["", "visible", "attached", "hidden", "detached"] = ""
     timeout_ms: int = 5000
     description: str = ""
 

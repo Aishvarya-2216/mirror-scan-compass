@@ -1,12 +1,12 @@
 """Typed contracts and orchestration for MIRROR's demonstration endpoints.
 
 Phase 6 adds exactly one new backend surface: a demonstration API that operates
-**only** on the two reviewed fixture trees shipped with the repository. It never
+**only** on the reviewed regression trees and the separate trail library. It never
 accepts a caller-supplied host or origin — the fixture server's loopback origin
 is the only target it can build — so the demo cannot be repurposed into a
 scanner for arbitrary websites.
 
-Everything else is reused unchanged from earlier phases:
+The demo reuses the same engines as other scans.
 
 * :func:`app.crawler.crawl` performs the bounded traversal and detection,
 * :func:`app.regression.api.build_suite` turns the detected bugs into tests,
@@ -25,8 +25,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..crawler import crawl
 from ..detection.models import BugFinding
-from ..models import MAX_DEPTH, MAX_PAGES, CrawlResult, ScanResult
-from ..policy import Policy, parse_url
+from ..models import MAX_DEPTH, MAX_PAGES, CrawlResult
+from ..personas.engine import simulate
+from ..personas.models import (
+    MAX_ACTIONS,
+    PersonaName,
+    SimulationRequest,
+    SimulationResult,
+)
+from ..policy import Policy, Target, parse_url
 from ..regression import (
     GeneratedTest,
     ReplayExecutor,
@@ -35,8 +42,7 @@ from ..regression import (
     load_cases,
 )
 from ..regression.api import RegressionSuite, build_suite
-from ..scanner import scan
-from .fixtures import FIXTURE_ROOT, FIXTURE_NAMES, site
+from .fixtures import FIXTURE_NAMES, FIXTURE_ROOT, site
 
 CASES_FILE = FIXTURE_ROOT / "cases.json"
 
@@ -97,6 +103,7 @@ class DemoRunRequest(BaseModel):
     max_depth: int = Field(default=1, ge=0, le=MAX_DEPTH)
     max_pages: int = Field(default=10, ge=1, le=MAX_PAGES)
     include_screenshot: bool = False
+    include_regression: bool = False
 
     @field_validator("fixture", mode="before")
     @classmethod
@@ -127,6 +134,7 @@ class DemoScanResult(BaseModel):
     fixture: DemoFixture
     crawl: CrawlResult
     screenshot_base64: str = ""
+    suite: RegressionSuite | None = None
     duration_ms: int
 
 
@@ -183,7 +191,7 @@ def _fixture_root(name: DemoFixture) -> str:
     return live.origin
 
 
-async def _approve(root: str, path: str):
+async def _approve(root: str, path: str) -> Target:
     """Approve one reviewed fixture path through the normal policy pathway.
 
     The origin is fed to the policy as the trusted fixture origin, so the
@@ -194,26 +202,45 @@ async def _approve(root: str, path: str):
     return await policy.approve(parse_url(root + path))
 
 
+class DemoPersonaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    persona: PersonaName
+
+
+async def demo_persona(body: DemoPersonaRequest) -> SimulationResult:
+    """The same reviewed trail library for both trees. No URL or action input."""
+    target = await _approve(site().origin, "/personas/")
+    options = SimulationRequest(
+        url=str(target.url),
+        permission_confirmed=True,
+        persona=body.persona,
+        seed=7,
+        max_actions=MAX_ACTIONS,
+    )
+    return await simulate(target, options)
+
+
 async def demo_scan(body: DemoRunRequest) -> DemoScanResult:
     started = perf_counter()
     root = _fixture_root(body.fixture)
     target = await _approve(root, body.path)
+    screenshots: list[str] = []
     result = await crawl(
         target,
         max_depth=body.max_depth,
         max_pages=body.max_pages,
         mobile=_device(body.path) == "mobile",
+        probe_focus=True,
+        on_start_screenshot=screenshots.append if body.include_screenshot else None,
     )
-
-    screenshot = ""
-    if body.include_screenshot:
-        single: ScanResult = await scan(target)
-        screenshot = single.screenshot_base64
 
     return DemoScanResult(
         fixture=body.fixture,
         crawl=result,
-        screenshot_base64=screenshot,
+        screenshot_base64=screenshots[0] if screenshots else "",
+        suite=build_suite(result.bugs, result.start_url)
+        if body.include_regression
+        else None,
         duration_ms=int((perf_counter() - started) * 1000),
     )
 
@@ -227,6 +254,7 @@ async def demo_regression(body: DemoRunRequest) -> DemoRegressionResult:
         max_depth=body.max_depth,
         max_pages=body.max_pages,
         mobile=_device(body.path) == "mobile",
+        probe_focus=True,
     )
     return DemoRegressionResult(
         fixture=body.fixture,
@@ -238,6 +266,13 @@ async def demo_regression(body: DemoRunRequest) -> DemoRegressionResult:
 
 
 async def demo_replay(max_pages: int = MAX_PAGES) -> DemoReplayResult:
+    try:
+        return await _replay_cases(max_pages)
+    finally:
+        site().use(DemoFixture.buggy.value)
+
+
+async def _replay_cases(max_pages: int) -> DemoReplayResult:
     """Generate tests from the buggy tree, then replay each on both trees.
 
     The traversal mirrors the Phase 5 evidence exactly: each reviewed case is
@@ -260,6 +295,7 @@ async def demo_replay(max_pages: int = MAX_PAGES) -> DemoReplayResult:
             max_depth=case.depth,
             max_pages=max_pages,
             mobile=case.device == "mobile",
+            probe_focus=True,
         )
         target_url = result.start_url or live.origin
         findings = [bug for bug in result.bugs if bug.category in case.expected]
@@ -271,6 +307,7 @@ async def demo_replay(max_pages: int = MAX_PAGES) -> DemoReplayResult:
                     generated += 1
                 else:
                     unsupported += 1
+                live.use(DemoFixture.buggy.value)
                 buggy = await executor.run(test)
                 live.use(DemoFixture.corrected.value)
                 corrected = await executor.run(test)
@@ -278,7 +315,6 @@ async def demo_replay(max_pages: int = MAX_PAGES) -> DemoReplayResult:
                     DemoReplayEntry(test=test, buggy=buggy, corrected=corrected)
                 )
 
-    live.use(DemoFixture.buggy.value)
     return DemoReplayResult(
         target_url=target_url,
         generated=generated,

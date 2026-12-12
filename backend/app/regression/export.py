@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from urllib.parse import urlsplit, urlunsplit
 
+from .locators import id_selector
 from .models import (
     ActionKind,
     AssertionKind,
@@ -71,8 +72,10 @@ def safe_url(url: str) -> str:
     return urlunsplit((parts.scheme, host, parts.path, parts.query, parts.fragment))
 
 
-def _locator_expr(locator: Locator) -> str:
+def _locator_expr(locator: Locator | None) -> str:
     """Return the TypeScript ``page`` expression for ``locator``."""
+    if locator is None:
+        raise ValueError("A locator is required for this assertion.")
     if locator.strategy is LocatorStrategy.test_id:
         return f"page.getByTestId({js_string(locator.value)})"
     if locator.strategy is LocatorStrategy.role_name:
@@ -85,21 +88,9 @@ def _locator_expr(locator: Locator) -> str:
     if locator.strategy is LocatorStrategy.label:
         return f"page.getByLabel({js_string(locator.value)})"
     if locator.strategy is LocatorStrategy.element_id:
-        selector = (
-            f"#{locator.value}"
-            if _is_simple_id(locator.value)
-            else f"[id={js_string(locator.value)}]"
-        )
+        selector = id_selector(locator.value)
         return f"page.locator({js_string(selector)})"
     return f"page.locator({js_string(locator.value)})"
-
-
-def _is_simple_id(value: str) -> bool:
-    return value.isidentifier() or (
-        value
-        and all(ch.isalnum() or ch in "_-." for ch in value)
-        and not value[0].isdigit()
-    )
 
 
 def _collector_lines(test: GeneratedTest) -> list[str]:
@@ -258,7 +249,7 @@ def render_playwright_test(test: GeneratedTest) -> str:
     if not test.supported:
         return (
             "// MIRROR: this finding could not be turned into a regression test.\n"
-            + "\n".join(f"// - {reason}" for reason in test.unsupported_conditions)
+            + "\n".join(f"// - {js_string(reason)}" for reason in test.unsupported_conditions)
             + "\n"
         )
 

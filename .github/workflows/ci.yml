@@ -39,6 +39,11 @@ jobs:
       - name: Install backend dependencies
         run: python -m pip install -r requirements.txt
 
+      - name: Check application and validation types
+        run: |
+          python -m pip install mypy==2.4.1
+          python -m mypy --check-untyped-defs app validation
+
       - name: Install headless Chromium and system dependencies
         run: python -m playwright install --with-deps --only-shell chromium
 
@@ -81,6 +86,24 @@ jobs:
           MIRROR_TS_RUNNER_DIR: ${{ github.workspace }}/backend/.ts-runner
         run: python -m pytest -q -W error tests/test_demo_scan.py -v
 
+      - name: Repeat exported tests on both reviewed trees
+        env:
+          MIRROR_TS_RUNNER_DIR: ${{ github.workspace }}/backend/.ts-runner
+          MIRROR_ALLOWED_ORIGINS: ""
+          MIRROR_FIXTURE_PORT: ""
+        run: python -m validation.repeat
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install the locked UI for integration testing
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Verify the entire local workflow on desktop and mobile
+        run: python -m validation.workflow
+
       - name: Show the measured regression benchmark
         run: cat benchmark-results.json
 
@@ -110,6 +133,9 @@ jobs:
 
       - name: Install locked frontend dependencies
         run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Check frontend types
+        run: node_modules/.bin/tsc --noEmit
 
       - name: Run frontend tests
         run: npm test

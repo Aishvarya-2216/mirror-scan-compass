@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { takeDraft } from "@/lib/scan-validation";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 
@@ -31,6 +33,11 @@ export const Route = createFileRoute("/scan/new")({
 
 function NewScanPage() {
   const search = Route.useSearch();
+  const [draft, setDraft] = useState<string>();
+  useEffect(() => {
+    const value = takeDraft();
+    if (value) setDraft(value);
+  }, []);
   const navigate = useNavigate();
 
   return (
@@ -41,7 +48,8 @@ function NewScanPage() {
         description="Every request below goes through a server function to the local scanner. Nothing in the browser ever talks to the backend directly."
       />
       <ScanWorkbench
-        initialUrl={search.url}
+        key={draft ? "draft" : "url"}
+        initialUrl={search.url ?? draft}
         onCompleted={(runId) => void navigate({ to: "/results", search: { run: runId } })}
       />
     </AppShell>

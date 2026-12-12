@@ -373,6 +373,7 @@ export const demoFixtureListSchema = z.object({
 });
 
 export const demoScanResultSchema = z.object({
+  suite: regressionSuiteSchema.nullish(),
   fixture: demoFixtureNameSchema,
   crawl: crawlResultSchema,
   screenshot_base64: z.string().default(""),

@@ -1,5 +1,8 @@
 # Phase 6 — Frontend/Backend Integration
 
+This is the original integration design. [Phase 7](phase7-validation.md) updates
+the request flow, demo personas, rate limits, cancellation and evidence handling.
+
 This document explains the design of the Phase 6 integration: how the React
 frontend reaches the local FastAPI scanner, why it does so the way it does, and
 which decisions were taken deliberately so the interface cannot present invented

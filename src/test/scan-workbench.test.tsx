@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   fetchDemoFixtures: vi.fn(),
   fetchScannerConfig: vi.fn(),
   startDemoScan: vi.fn(),
+  startDemoPersona: vi.fn(),
   startDemoRegression: vi.fn(),
   replayDemoSuite: vi.fn(),
   startLiveScan: vi.fn(),
@@ -64,8 +65,8 @@ describe("ScanWorkbench — demonstration mode", () => {
     await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
 
     const body = { fixture: "buggy", path: "/broken-link.html", max_depth: 2, max_pages: 10, include_screenshot: true };
-    expect(api.startDemoScan).toHaveBeenCalledWith({ data: body });
-    expect(api.startDemoRegression).toHaveBeenCalledWith({ data: body });
+    expect(api.startDemoScan).toHaveBeenCalledWith({ data: { ...body, include_regression: true }, signal: expect.any(AbortSignal) });
+    expect(api.startDemoRegression).toHaveBeenCalledWith({ data: body, signal: api.startDemoScan.mock.calls[0]![0].signal });
     expect(api.startLiveCrawl).not.toHaveBeenCalled();
     expect(api.startLiveRegression).not.toHaveBeenCalled();
     expect(api.startLiveSimulation).not.toHaveBeenCalled();
@@ -163,10 +164,40 @@ describe("ScanWorkbench — live mode", () => {
     await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
 
     expect(api.startLiveCrawl).toHaveBeenCalledWith({
-      data: { url: "https://fixture.mirror.test/", permission_confirmed: true, max_depth: 2, max_pages: 10 },
+      signal: expect.any(AbortSignal),
+      data: { url: "https://fixture.mirror.test/", permission_confirmed: true, max_depth: 2, max_pages: 10, include_regression: true },
     });
     expect(api.startDemoScan).not.toHaveBeenCalled();
     expect(api.startDemoRegression).not.toHaveBeenCalled();
     expect(String(onCompleted.mock.calls[0]![0])).toMatch(/^live-/);
   });
+});
+
+it("uses the bundled suite and sends only a persona name to the reviewed practice fixture", async () => {
+  const onCompleted = vi.fn();
+  api.startDemoScan.mockResolvedValue({ ok: true, data: { fixture: "buggy", crawl: makeCrawl(), suite: makeSuite(), screenshot_base64: "", duration_ms: 500 } });
+  api.startDemoPersona.mockResolvedValue({ ok: false, error: { kind: "busy", status: 429, message: "Busy" } });
+  render(<ScanWorkbench onCompleted={onCompleted} />);
+  fireEvent.change(await screen.findByLabelText("Practice journey"), { target: { value: "keyboard" } });
+  fireEvent.click(screen.getByRole("button", { name: /run demonstration scan/i }));
+  await waitFor(() => expect(onCompleted).toHaveBeenCalledOnce());
+  expect(api.startDemoPersona).toHaveBeenCalledWith({ data: { persona: "keyboard" }, signal: expect.any(AbortSignal) });
+  expect(api.startDemoRegression).not.toHaveBeenCalled();
+  expect(api.startLiveSimulation).not.toHaveBeenCalled();
+});
+
+it("cancels pending requests before any subsequent calls or history writes", async () => {
+  let finish!: (data: unknown) => void;
+  api.startDemoScan.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const onCompleted = vi.fn();
+  render(<ScanWorkbench onCompleted={onCompleted} />);
+  await screen.findByLabelText("Case");
+  fireEvent.click(screen.getByRole("button", { name: /run demonstration scan/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /cancel and stop waiting/i }));
+  expect(api.startDemoScan.mock.calls[0]![0].signal.aborted).toBe(true);
+  finish({ ok: true, data: { crawl: makeCrawl() } });
+  await screen.findByText(/run was cancelled/i);
+  expect(api.startDemoRegression).not.toHaveBeenCalled();
+  expect(lastRunId()).toBeNull();
+  expect(onCompleted).not.toHaveBeenCalled();
 });

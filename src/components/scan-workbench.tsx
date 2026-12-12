@@ -46,6 +46,7 @@ import { ScanProgress } from "./scan-progress";
 import {
   fetchDemoFixtures,
   fetchScannerConfig,
+  startDemoPersona,
   startDemoRegression,
   startDemoScan,
   startLiveCrawl,
@@ -60,7 +61,6 @@ import {
   MAX_PAGES,
   type CrawlResult,
   type DemoFixtureList,
-  type DemoRegressionResult,
   type DemoScanResult,
   type PersonaName,
   type RegressionSuite,
@@ -107,6 +107,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
   const [persona, setPersona] = useState<PersonaName | "none">("none");
 
   const [fixture, setFixture] = useState<"buggy" | "corrected">("buggy");
+  const [demoPersona, setDemoPersona] = useState<PersonaName | "none">("none");
   const [demoPath, setDemoPath] = useState("/index.html");
   const [includeScreenshot, setIncludeScreenshot] = useState(true);
 
@@ -171,12 +172,13 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
   const liveBlocked = config !== null && !config.liveEnabled;
   const ready =
     !runner.busy &&
-    (mode === "demo" ? true : urlValid && permission && approvedOrigin !== null);
+    (mode === "demo" ? selectedCase !== null : urlValid && permission && approvedOrigin !== null);
 
   const submit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       setSubmitted(true);
+      if (!ready) return;
       if (mode === "demo") {
         const started = Date.now();
         const startedAt = new Date(started).toISOString();
@@ -187,19 +189,38 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
           max_pages: maxPages,
           include_screenshot: includeScreenshot,
         };
-        const outcome = await runner.run<{ scan: DemoScanResult; regression: DemoRegressionResult | null }>(
-          async (progress) => {
+        const outcome = await runner.run<{
+          scan: DemoScanResult;
+          suite: RegressionSuite | null;
+          simulation: SimulationResult | null;
+          problems: ApiError[];
+        }>(
+          async (progress, signal) => {
             progress("requesting");
-            const pendingScan = startDemoScan({ data: body });
+            const pendingScan = startDemoScan({ data: { ...body, include_regression: true }, signal });
             progress("scanning");
             const scan = await pendingScan;
             if (!scan.ok) return scan;
-            const regression = await startDemoRegression({ data: body });
-            return { ok: true, data: { scan: scan.data, regression: regression.ok ? regression.data : null } };
+            signal.throwIfAborted();
+            const problems: ApiError[] = [];
+            let suite = scan.data.suite ?? null;
+            // Phase 6 responses did not include a suite.
+            if (!suite) {
+              const regression = await startDemoRegression({ data: body, signal });
+              if (regression.ok) suite = regression.data.suite;
+              else problems.push(regression.error);
+            }
+            signal.throwIfAborted();
+            let simulation: SimulationResult | null = null;
+            if (demoPersona !== "none") {
+              const result = await startDemoPersona({ data: { persona: demoPersona }, signal });
+              if (result.ok) simulation = result.data;
+              else problems.push(result.error);
+            }
+            return { ok: true, data: { scan: scan.data, suite, simulation, problems } };
           },
         );
         if (!outcome) return;
-        const regression = outcome.regression;
         const id = newRunId("demo");
         saveRun({
           id,
@@ -210,15 +231,19 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
           durationMs: Date.now() - started,
           crawl: outcome.scan.crawl,
           screenshot: outcome.scan.screenshot_base64 || null,
-          suite: regression?.suite ?? null,
+          suite: outcome.suite,
           replay: null,
-          simulation: null,
+          simulation: outcome.simulation,
           fixture,
           demoRequest: body,
         });
-        toast.success("Demonstration scan complete", {
-          description: regression ? "Reviewed fixture crawled and regression tests generated." : "Reviewed fixture crawled. No tests were generated for it.",
-        });
+        if (outcome.problems.length) {
+          toast.warning("Partial demonstration results", { description: outcome.problems.map((item) => item.message).join(" ") });
+        } else {
+          toast.success("Demonstration scan complete", {
+            description: `${outcome.scan.crawl.pages.length} pages scanned · ${outcome.suite?.generated ?? 0} tests generated`,
+          });
+        }
         onCompleted(id);
         return;
       }
@@ -233,19 +258,22 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
         suiteError: ApiError | null;
         simulation: SimulationResult | null;
         simulationError: ApiError | null;
-      }>(async (progress) => {
+      }>(async (progress, signal) => {
         progress("requesting");
         const pendingCrawl = startLiveCrawl({
-          data: { url: target, permission_confirmed: true, max_depth: maxDepth, max_pages: maxPages },
+          signal,
+          data: { url: target, permission_confirmed: true, max_depth: maxDepth, max_pages: maxPages, include_regression: includeTests },
         });
         progress("scanning");
         const crawl = await pendingCrawl;
         if (!crawl.ok) return crawl;
 
-        let suite: RegressionSuite | null = null;
+        signal.throwIfAborted();
+        let suite = crawl.data.suite ?? null;
         let suiteError: ApiError | null = null;
-        if (includeTests) {
+        if (includeTests && !suite) {
           const regression = await startLiveRegression({
+            signal,
             data: { url: target, permission_confirmed: true, max_depth: maxDepth, max_pages: maxPages },
           });
           if (regression.ok) suite = regression.data;
@@ -254,8 +282,10 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
 
         let simulation: SimulationResult | null = null;
         let simulationError: ApiError | null = null;
+        signal.throwIfAborted();
         if (persona !== "none") {
           const run = await startLiveSimulation({
+            signal,
             data: { url: target, permission_confirmed: true, persona, seed: PERSONA_SEED, max_actions: PERSONA_MAX_ACTIONS },
           });
           if (run.ok) simulation = run.data;
@@ -290,7 +320,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
       }
       onCompleted(id);
     },
-    [approvedOrigin, demoPath, fixture, includeScreenshot, includeTests, maxDepth, maxPages, mode, normalizedUrl, onCompleted, persona, runner],
+    [approvedOrigin, demoPath, demoPersona, ready, fixture, includeScreenshot, includeTests, maxDepth, maxPages, mode, normalizedUrl, onCompleted, persona, runner],
   );
 
   return (
@@ -484,11 +514,26 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
                   <DeviceOption title="Buggy tree" description="The defect is present. A generated test must fail here." selected={fixture === "buggy"} onClick={() => setFixture("buggy")} />
                   <DeviceOption title="Corrected tree" description="The defect is fixed. The same test must pass here." selected={fixture === "corrected"} onClick={() => setFixture("corrected")} />
                 </div>
+                <label htmlFor="demo-persona" className="mb-2 mt-5 block text-xs font-medium">Practice journey</label>
+                <select
+                  id="demo-persona"
+                  value={demoPersona}
+                  onChange={(event) => setDemoPersona(event.target.value as PersonaName | "none")}
+                  className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm focus:border-primary/60"
+                >
+                  <option value="none">Crawl only</option>
+                  {personaOptions.map(({ id, name, detail }) => (
+                    <option key={id} value={id}>{name} · {detail}</option>
+                  ))}
+                </select>
+                <p className="mt-2 text-[10px] leading-4 text-muted-foreground">
+                  Optional. Each persona uses the same separate, reviewed trail library. The graph and generated tests cover the selected case.
+                </p>
                 <label className="mt-4 flex cursor-pointer gap-3 rounded-xl border border-border bg-background/40 p-4 transition hover:border-primary/25">
                   <input type="checkbox" checked={includeScreenshot} onChange={(event) => setIncludeScreenshot(event.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
                   <span>
                     <span className="block text-xs font-medium">Capture a viewport screenshot</span>
-                    <span className="mt-1 block text-[10px] leading-4 text-muted-foreground">Runs one extra real page load on the fixture origin. Without it the report shows no image rather than a placeholder.</span>
+                    <span className="mt-1 block text-[10px] leading-4 text-muted-foreground">Saves the start page as it appeared during this crawl, at the reviewed viewport.</span>
                   </span>
                 </label>
                 <p className="mt-3 text-[10px] leading-4 text-muted-foreground">
@@ -565,6 +610,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
             <SummaryLine label="Mode" value={mode === "demo" ? "Demonstration" : "Live scan"} />
             <SummaryLine label={mode === "demo" ? "Fixture" : "Target"} value={mode === "demo" ? `${fixture} · ${demoPath}` : approvedOrigin ?? (rawUrl ? "not approved" : "not set yet")} />
             {mode === "live" && <SummaryLine label="Tests" value={includeTests ? "Crawl + generate tests" : "Crawl only"} />}
+            {mode === "demo" && <SummaryLine label="Practice" value={demoPersona} />}
             {mode === "live" && <SummaryLine label="Persona" value={persona === "none" ? "None" : persona} />}
             <SummaryLine label="Depth" value={`${maxDepth} · up to ${maxPages} pages`} />
           </div>
@@ -572,7 +618,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
           {mode === "live" && (
             <label className={`mb-3 flex cursor-pointer gap-2.5 rounded-lg border p-3 transition ${includeTests ? "border-primary/35 bg-primary/5" : "border-border bg-background/40"}`}>
               <input type="checkbox" checked={includeTests} onChange={(event) => setIncludeTests(event.target.checked)} className="mt-0.5 size-3.5 shrink-0 accent-[var(--primary)]" />
-              <span className="text-[10px] leading-4 text-muted-foreground">Also generate regression tests (a second backend request).</span>
+              <span className="text-[10px] leading-4 text-muted-foreground">Generate regression tests from this crawl.</span>
             </label>
           )}
           <button

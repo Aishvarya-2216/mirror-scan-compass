@@ -12,6 +12,7 @@
  */
 
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 
 import * as backend from "./mirror-backend";
 
@@ -41,12 +42,17 @@ export const fetchScannerConfig = createServerFn({ method: "GET", strict: false 
  */
 export const startDemoScan = createServerFn({ method: "POST", strict: false })
   .validator(backend.demoRunRequestSchema)
-  .handler(async ({ data }) => backend.demoScan(data));
+  .handler(async ({ data }) => backend.demoScan(data, { signal: getRequest().signal }));
+
+/** One controlled, digest-checked trail library journey. */
+export const startDemoPersona = createServerFn({ method: "POST", strict: false })
+  .validator(backend.demoPersonaSchema)
+  .handler(async ({ data }) => backend.demoPersona(data, { signal: getRequest().signal }));
 
 /** `POST /api/v1/demo/regression` — generate tests from a reviewed bug. */
 export const startDemoRegression = createServerFn({ method: "POST", strict: false })
   .validator(backend.demoRunRequestSchema)
-  .handler(async ({ data }) => backend.demoRegression(data));
+  .handler(async ({ data }) => backend.demoRegression(data, { signal: getRequest().signal }));
 
 /**
  * `POST /api/v1/demo/replay` — replay every generated test against the buggy
@@ -55,24 +61,24 @@ export const startDemoRegression = createServerFn({ method: "POST", strict: fals
  */
 export const replayDemoSuite = createServerFn({ method: "POST", strict: false })
   .validator(backend.demoRunRequestSchema)
-  .handler(async ({ data }) => backend.demoReplay(data));
+  .handler(async ({ data }) => backend.demoReplay(data, { signal: getRequest().signal }));
 
 /** `POST /api/v1/scan` — a single approved page, one screenshot. */
 export const startLiveScan = createServerFn({ method: "POST", strict: false })
   .validator(backend.liveScanRequestSchema)
-  .handler(async ({ data }) => backend.liveScan(data));
+  .handler(async ({ data }) => backend.liveScan(data, { signal: getRequest().signal }));
 
 /** `POST /api/v1/crawl` — bounded traversal of an approved origin. */
 export const startLiveCrawl = createServerFn({ method: "POST", strict: false })
   .validator(backend.liveCrawlRequestSchema)
-  .handler(async ({ data }) => backend.liveCrawl(data));
+  .handler(async ({ data }) => backend.liveCrawl(data, { signal: getRequest().signal }));
 
 /** `POST /api/v1/regression` — crawl an approved origin, then generate tests. */
 export const startLiveRegression = createServerFn({ method: "POST", strict: false })
   .validator(backend.liveCrawlRequestSchema)
-  .handler(async ({ data }) => backend.liveRegression(data));
+  .handler(async ({ data }) => backend.liveRegression(data, { signal: getRequest().signal }));
 
 /** `POST /api/v1/simulate` — drive one persona over an approved origin. */
 export const startLiveSimulation = createServerFn({ method: "POST", strict: false })
   .validator(backend.liveSimulateRequestSchema)
-  .handler(async ({ data }) => backend.liveSimulate(data));
+  .handler(async ({ data }) => backend.liveSimulate(data, { signal: getRequest().signal }));

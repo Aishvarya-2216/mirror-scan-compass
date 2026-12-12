@@ -7,7 +7,8 @@ export function normalizeSiteUrl(value: string) {
 export function isValidSiteUrl(value: string) {
   try {
     const parsed = new URL(value);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname.length > 0;
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      !parsed.username && !parsed.password && parsed.hostname.length > 0;
   } catch {
     return false;
   }
@@ -24,4 +25,17 @@ export function displaySiteHost(value?: string) {
   } catch {
     return value;
   }
+}
+// Transfer the landing page draft without writing a target URL to browser
+// history, Vite request logs, localStorage or the page's referrer.
+let pendingDraft: string | undefined;
+
+export function rememberDraft(value: string) {
+  pendingDraft = value;
+}
+
+export function takeDraft() {
+  const value = pendingDraft;
+  pendingDraft = undefined;
+  return value;
 }

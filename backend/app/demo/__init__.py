@@ -7,9 +7,9 @@ request/response contracts in :mod:`app.demo.api` so the frontend can drive a
 genuine scan, see the real detected issues and compare the buggy build with the
 corrected one.
 
-The surface is deliberately tiny and non-configurable: a caller may pick one of
-two reviewed trees and a bounded traversal, and nothing else. It cannot be used
-to reach an arbitrary host, so it does not widen MIRROR's security boundary.
+Callers can pick a reviewed tree and a bounded traversal. The optional
+persona endpoint accepts only a persona name for the separate trail library.
+Neither surface accepts an arbitrary host.
 """
 
 from .api import (

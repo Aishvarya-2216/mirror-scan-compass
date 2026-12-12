@@ -24,20 +24,24 @@ application, prevented a verdict).
 
 from __future__ import annotations
 
+import asyncio
 import re
+from contextlib import AbstractAsyncContextManager
 from time import perf_counter
+from typing import Self
 
+from playwright.async_api import Browser, Page, Response
 from playwright.async_api import Error as BrowserError
 from playwright.async_api import Locator as PlaywrightLocator
-from playwright.async_api import Page
 from playwright.async_api import TimeoutError as BrowserTimeout
 
+from ..detection.signals import ACCESSIBLE_NAME
 from ..network import Budget
-from ..policy import Target
+from ..policy import Blocked, Target
 from ..scanner import browser_session, open_page
 from .actions import is_executable
 from .export import HORIZONTAL_OVERFLOW_JS
-from .locators import id_selector
+from .locators import control_role, id_selector
 from .models import (
     ActionKind,
     AssertionKind,
@@ -79,9 +83,9 @@ def _locator(page: Page, locator: Locator) -> PlaywrightLocator:
     if locator.strategy is LocatorStrategy.test_id:
         return page.get_by_test_id(locator.value)
     if locator.strategy is LocatorStrategy.role_name:
-        if locator.name:
-            return page.get_by_role(locator.value, name=locator.name)
-        return page.get_by_role(locator.value)
+        if not control_role(locator.value):
+            raise BrowserError("Unsupported interactive role.")
+        return page.get_by_role(locator.value, name=locator.name or None)
     if locator.strategy is LocatorStrategy.label:
         return page.get_by_label(locator.value)
     if locator.strategy is LocatorStrategy.element_id:
@@ -122,7 +126,7 @@ class _Run:
         self.console_errors: list[str] = []
         self.failed_requests: list[str] = []
         self.request_counts: dict[str, int] = {}
-        self.response = None
+        self.response: Response | None = None
         self.evidence: list[str] = []
         self.locator_matches: dict[str, int] = {}
 
@@ -165,7 +169,8 @@ async def _run_actions(run: _Run, page: Page) -> str:
             await _locator(page, action.locator).fill(action.value, timeout=timeout)
             run.evidence.append(f"filled {locator_expression(action.locator)}")
         elif action.kind is ActionKind.press:
-            await page.keyboard.press(action.value, timeout=timeout)
+            async with asyncio.timeout(timeout / 1000):
+                await page.keyboard.press(action.value)
             run.evidence.append(f"pressed {action.value}")
         elif action.kind is ActionKind.wait_for and action.locator is not None:
             await _locator(page, action.locator).wait_for(
@@ -183,16 +188,6 @@ async def _count(run: _Run, page: Page, locator: Locator) -> int:
     run.locator_matches[key] = count
     return count
 
-
-#: A JS approximation of an accessible name, mirroring the capture script so the
-#: replay and the detector agree on what "has a name" means.
-_ACCESSIBLE_NAME_JS = """
-el => (
-    el.getAttribute('aria-label') ||
-    (el.labels && el.labels[0] && el.labels[0].innerText) ||
-    el.innerText || el.getAttribute('title') || el.value || ''
-).trim().length > 0
-"""
 
 _CLICKABLE_JS = """
 el => {
@@ -243,7 +238,7 @@ async def _evaluate_assertion(run: _Run, page: Page, assertion) -> tuple[bool, s
         count = await _count(run, page, assertion.locator)
         if count != 1:
             return False, f"expected exactly 1 match, found {count}"
-        named = await _locator(page, assertion.locator).evaluate(_ACCESSIBLE_NAME_JS)
+        named = await _locator(page, assertion.locator).evaluate(ACCESSIBLE_NAME)
         return bool(named), f"accessible name present={bool(named)}"
 
     if kind is AssertionKind.locator_keyboard_focusable:
@@ -307,10 +302,13 @@ class ReplayExecutor:
 
     def __init__(self, target: Target) -> None:
         self.target = target
-        self._session = None
-        self.browser = None
+        self._session: AbstractAsyncContextManager[Browser] | None = None
+        self.browser: Browser | None = None
 
-    async def __aenter__(self) -> "ReplayExecutor":
+    async def __aenter__(self) -> Self:
+        # A live URL may be approved for passive inspection, never for replay.
+        if not self.target.address.is_loopback:
+            raise Blocked("Replay is limited to local fixtures.")
         self._session = browser_session(self.target)
         self.browser = await self._session.__aenter__()
         return self
@@ -325,7 +323,7 @@ class ReplayExecutor:
         """Replay one test and record the outcome on the test itself."""
         if self.browser is None:
             raise RuntimeError("ReplayExecutor must be used as an async context manager.")
-        result = await self._run(test)
+        result = await self._run(test, self.browser)
         test.replay_status = _OUTCOME_TO_STATUS[result.outcome]
         test.execution_duration_ms = result.duration_ms
         test.failure_evidence = (
@@ -333,7 +331,7 @@ class ReplayExecutor:
         )
         return result
 
-    async def _run(self, test: GeneratedTest) -> ReplayResult:
+    async def _run(self, test: GeneratedTest, browser: Browser) -> ReplayResult:
         started = perf_counter()
 
         def finish(
@@ -370,12 +368,12 @@ class ReplayExecutor:
         run = _Run(test)
         try:
             async with open_page(
-                self.browser, self.target, Budget(), mobile=_mobile_for(test)
+                browser, self.target, Budget(), mobile=_mobile_for(test)
             ) as (page, _network):
                 _attach_listeners(run, page)
                 try:
                     await _run_actions(run, page)
-                except (BrowserTimeout, BrowserError) as exc:
+                except (TimeoutError, BrowserTimeout, BrowserError) as exc:
                     # The application did not respond as the test assumes. That
                     # is not evidence the bug is fixed, so the verdict is
                     # inconclusive rather than failed.
@@ -392,7 +390,7 @@ class ReplayExecutor:
                 for assertion in test.assertions:
                     try:
                         ok, detail = await _evaluate_assertion(run, page, assertion)
-                    except (BrowserTimeout, BrowserError) as exc:
+                    except (TimeoutError, BrowserTimeout, BrowserError) as exc:
                         errored = True
                         run.evidence.append(f"assertion error: {exc}")
                         continue

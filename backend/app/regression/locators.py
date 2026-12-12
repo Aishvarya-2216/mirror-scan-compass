@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Literal, TypeGuard, get_args
 
 from ..detection.models import BugFinding
 from .models import Locator, LocatorStrategy
@@ -32,7 +33,35 @@ from .models import Locator, LocatorStrategy
 _ROLE_TOKEN = re.compile(r"^([a-z0-9]+)\[role=([^\]]+)\]$")
 _TYPE_TOKEN = re.compile(r"^([a-z0-9]+)\[type=([^\]]+)\]$")
 _INDEX_TOKEN = re.compile(r"^([a-z0-9]+):(\d+)$")
-_SIMPLE_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+_SIMPLE_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+# Reject unknown roles before Playwright evaluates a locator. Fall back to a
+# recorded label or ID when the page specifies a non-interactive role.
+ControlRole = Literal[
+    "button",
+    "checkbox",
+    "combobox",
+    "gridcell",
+    "link",
+    "listbox",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "option",
+    "radio",
+    "searchbox",
+    "slider",
+    "spinbutton",
+    "switch",
+    "tab",
+    "textbox",
+    "treeitem",
+]
+
+
+def control_role(value: str) -> TypeGuard[ControlRole]:
+    return value in get_args(ControlRole)
+
 
 #: Input ``type`` values that can stand in for a field identity in a CSS selector.
 _INPUT_TYPES = {
@@ -67,9 +96,16 @@ def id_selector(value: str) -> str:
     ``[id="..."]`` attribute selector so the value is never misinterpreted as
     selector syntax.
     """
-    if _SIMPLE_ID.match(value):
+    if _SIMPLE_ID.fullmatch(value):
         return f"#{value}"
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = "".join(
+        f"\\{ord(ch):x} "
+        if ord(ch) < 32 or ord(ch) == 127
+        else "\\" + ch
+        if ch in {'"', "\\"}
+        else ch
+        for ch in value
+    )
     return f'[id="{escaped}"]'
 
 
@@ -98,15 +134,14 @@ def locator_from_token(token: str) -> Locator | None:
                 note="recorded element id",
             )
         return None
-    if _ROLE_TOKEN.match(token):
-        role = _ROLE_TOKEN.match(token).group(2)
+    if (match := _ROLE_TOKEN.fullmatch(token)) and control_role(match.group(2)):
+        role = match.group(2)
         return Locator(
             strategy=LocatorStrategy.role_name,
             value=role,
             note="recorded role token without an accessible name",
         )
-    if _TYPE_TOKEN.match(token):
-        match = _TYPE_TOKEN.match(token)
+    if match := _TYPE_TOKEN.fullmatch(token):
         tag, field_type = match.group(1), match.group(2)
         return Locator(
             strategy=LocatorStrategy.css,
@@ -178,7 +213,7 @@ def select_locator(finding: BugFinding) -> LocatorChoice:
 
     role = attributes.get("role", "")
     name = attributes.get("accessible_name") or attributes.get("name") or ""
-    if role and name:
+    if control_role(role) and name:
         return LocatorChoice(
             Locator(
                 strategy=LocatorStrategy.role_name,
@@ -240,7 +275,11 @@ def human(locator: Locator) -> str:
     if locator.strategy is LocatorStrategy.test_id:
         return f'test id "{locator.value}"'
     if locator.strategy is LocatorStrategy.role_name:
-        return f'role {locator.value!r} named {locator.name!r}' if locator.name else f"role {locator.value!r}"
+        return (
+            f"role {locator.value!r} named {locator.name!r}"
+            if locator.name
+            else f"role {locator.value!r}"
+        )
     if locator.strategy is LocatorStrategy.label:
         return f'label "{locator.value}"'
     if locator.strategy is LocatorStrategy.element_id:

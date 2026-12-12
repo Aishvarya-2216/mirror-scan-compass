@@ -39,10 +39,10 @@ class StuckLoadingDetector(Detector):
             make_finding(
                 data=data,
                 category=BugCategory.stuck_loading,
-                title="Loading state never finishes",
+                title="Loading indicator still active at observation",
                 description=(
-                    "The page reported itself busy and the loading state did not "
-                    "resolve, leaving the user waiting indefinitely."
+                    "The page still reported a busy state at the last observation. "
+                    "Check whether it clears after the observation window."
                 ),
                 key="loading",
                 severity=Severity.high,
@@ -52,7 +52,7 @@ class StuckLoadingDetector(Detector):
                 repro_steps=[
                     ReproductionStep(
                         index=1,
-                        action=f"Open {data.page.url} and trigger the pending action",
+                        action=f"Open {data.page.url} and observe the loading state",
                         expected="The loading state clears.",
                         actual=f"Loading remained active for {loading.pending_ms}ms.",
                     )

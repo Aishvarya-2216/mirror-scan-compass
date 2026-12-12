@@ -91,6 +91,11 @@ export function useScanRunner(): ScanRunner {
   const token = useRef(0);
   const controller = useRef<AbortController | null>(null);
 
+  useEffect(() => () => {
+    token.current += 1;
+    controller.current?.abort();
+  }, []);
+
   const reset = useCallback(() => {
     token.current += 1;
     controller.current?.abort();
