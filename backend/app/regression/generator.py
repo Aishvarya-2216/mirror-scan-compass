@@ -60,6 +60,15 @@ class RegressionGenerator:
         template = templates.build_template(finding)
         title = templates.TITLES.get(finding.category, finding.title)
 
+        # A mobile finding declares the phone viewport it must run at, not the raw
+        # measurement, so the exported spec can never pass just because the window
+        # happened to be wide enough for the buggy content.
+        viewport = (
+            templates.mobile_viewport(finding)
+            if finding.device == "mobile"
+            else dict(finding.viewport)
+        )
+
         test = GeneratedTest(
             test_id=test_id_for(finding),
             bug_fingerprint=finding.fingerprint,
@@ -71,7 +80,7 @@ class RegressionGenerator:
             description=_description(finding),
             target_url=finding.url,
             preconditions=list(template.preconditions),
-            viewport=dict(finding.viewport),
+            viewport=viewport,
             device=finding.device,
             persona=finding.persona,
             notes=list(template.notes),

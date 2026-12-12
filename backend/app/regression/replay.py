@@ -268,11 +268,18 @@ async def _evaluate_assertion(run: _Run, page: Page, assertion) -> tuple[bool, s
         # The same snippet the generated TypeScript uses, so the interpreter and
         # the exported spec can never disagree about what overflow means.
         overflow = await page.evaluate(HORIZONTAL_OVERFLOW_JS)
-        viewport_width = await page.evaluate("() => window.innerWidth")
+        metrics = await page.evaluate(
+            "() => ({"
+            "inner: window.innerWidth,"
+            "client: document.documentElement.clientWidth,"
+            "scroll: document.documentElement.scrollWidth})"
+        )
         return (
             int(overflow) <= assertion.max_overflow_px,
             f"horizontal overflow={int(overflow)}px "
-            f"(limit {assertion.max_overflow_px}px at {viewport_width}px viewport)",
+            f"(limit {assertion.max_overflow_px}px; "
+            f"innerWidth={metrics['inner']} clientWidth={metrics['client']} "
+            f"scrollWidth={metrics['scroll']})",
         )
 
     if kind is AssertionKind.no_duplicate_requests:

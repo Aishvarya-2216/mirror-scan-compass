@@ -227,7 +227,7 @@ MOBILE_VIEWPORT = {"width": 390, "height": 844}
 PHONE_MAX_WIDTH = 480
 
 
-def _mobile_viewport(finding: BugFinding) -> dict[str, int]:
+def mobile_viewport(finding: BugFinding) -> dict[str, int]:
     """Return the viewport the mobile-overflow test must run at.
 
     A ``mobile_overflow`` finding is only produced on a mobile viewport, but the
@@ -243,18 +243,11 @@ def _mobile_viewport(finding: BugFinding) -> dict[str, int]:
 
 
 def _mobile_overflow(finding: BugFinding) -> TemplateResult:
-    viewport = _mobile_viewport(finding)
+    viewport = mobile_viewport(finding)
     width = viewport.get("width", MOBILE_VIEWPORT["width"])
     height = viewport.get("height", MOBILE_VIEWPORT["height"])
     return TemplateResult(
-        actions=[
-            RegressionAction(
-                kind=ActionKind.set_viewport,
-                value=f"{width}x{height}",
-                description="Use the mobile viewport recorded for the bug",
-            ),
-            _goto(finding.url),
-        ],
+        actions=[_goto(finding.url)],
         assertions=[
             RegressionAssertion(
                 kind=AssertionKind.no_horizontal_overflow,
@@ -265,6 +258,12 @@ def _mobile_overflow(finding: BugFinding) -> TemplateResult:
         ],
         preconditions=[
             f"The target URL is reachable at a {width}x{height} mobile viewport."
+        ],
+        notes=[
+            "The phone viewport is applied by the runner, not scripted as an "
+            "action: resizing an emulated device context after it is created "
+            "detaches the mobile layout, which would hide the very overflow this "
+            "test regresses."
         ],
     )
 
