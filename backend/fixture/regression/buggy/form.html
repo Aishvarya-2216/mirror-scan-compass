@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Form validation fixture (buggy)</title>
+  </head>
+  <body>
+    <h1>Form validation fixture</h1>
+    <form>
+      <!--
+        Bug: the field is marked required, but it is a hidden input, and browsers
+        bar hidden inputs from constraint validation. The empty value is therefore
+        accepted as valid and the requirement is only declared, never enforced.
+      -->
+      <input type="hidden" id="code" name="code" required />
+      <button type="submit">Submit</button>
+    </form>
+  </body>
+</html>

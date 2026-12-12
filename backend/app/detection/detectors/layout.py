@@ -140,6 +140,8 @@ class ObstructedControlDetector(Detector):
                             summary="elementFromPoint hit a different element",
                             data={
                                 "target": element.locator,
+                                "test_id": element.test_id,
+                                "accessible_name": element.accessible_name,
                                 "covering": covering,
                                 "rect": element.rect.model_dump(),
                             },

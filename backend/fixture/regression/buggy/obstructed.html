@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Obstructed control fixture (buggy)</title>
+    <style>
+      .stack {
+        position: relative;
+        height: 80px;
+      }
+      /* Bug: a full-size overlay paints over the control and swallows its click. */
+      .overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.4);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Obstructed control fixture</h1>
+    <div class="stack">
+      <button
+        id="saveBtn"
+        data-testid="save"
+        type="button"
+        style="position: absolute; left: 20px; top: 20px; width: 120px; height: 40px"
+      >
+        Save
+      </button>
+      <div class="overlay" id="cover"></div>
+    </div>
+  </body>
+</html>

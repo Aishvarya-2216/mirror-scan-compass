@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>JavaScript regression fixture (buggy)</title>
+  </head>
+  <body>
+    <h1>JavaScript fixture</h1>
+    <!-- Bug: the boot script throws before the page can finish initialising. -->
+    <script>
+      throw new Error('mirror-regression-uncaught');
+    </script>
+  </body>
+</html>

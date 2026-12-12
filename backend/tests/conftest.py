@@ -12,6 +12,7 @@ import pytest
 from app.main import create_app
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixture"
+REGRESSION = FIXTURE / "regression"
 
 
 @pytest.fixture
@@ -145,3 +146,54 @@ def sites(monkeypatch):
     with serve() as forbidden, serve(forbidden.origin) as approved:
         monkeypatch.setenv("MIRROR_FIXTURE_PORT", approved.origin.rsplit(":", 1)[1])
         yield approved, forbidden
+
+
+# --------------------------------------------------------------------------- #
+# Phase 5 regression fixtures
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class RegressionSite:
+    """One loopback server whose document root can be swapped between runs.
+
+    The buggy and corrected fixture trees live in separate directories but are
+    served from the *same* origin, so a regression test generated against the
+    buggy build can be replayed unchanged against the corrected build: only the
+    files behind each URL change, never the URL itself.
+    """
+
+    root: Path
+    origin: str = ""
+
+
+@contextmanager
+def serve_tree(site: RegressionSite):
+    """Serve ``site.root``. ``site.root`` is read on every request, so a test can
+    switch trees by assigning to it."""
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(site.root), **kwargs)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        site.origin = f"http://127.0.0.1:{server.server_port}"
+        thread = Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        try:
+            yield site
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture
+def regression_site(monkeypatch):
+    """Start on the buggy tree and register the port as the approved fixture."""
+    site = RegressionSite(root=REGRESSION / "buggy")
+    with serve_tree(site):
+        monkeypatch.setenv("MIRROR_FIXTURE_PORT", site.origin.rsplit(":", 1)[1])
+        yield site

@@ -1,0 +1,87 @@
+{
+  "comment": [
+    "Phase 5 regression fixtures. Each case is served at `path` from BOTH the",
+    "buggy tree (fixture/regression/buggy) and the corrected tree",
+    "(fixture/regression/corrected), so a test generated from the buggy build can",
+    "be replayed unchanged against the corrected build.",
+    "`expected` lists the categories a human confirmed are present on the buggy",
+    "page; `reproduce` lists the categories whose generated test must fail there",
+    "and pass on the corrected page. `device: mobile` cases are exercised through",
+    "the mobile persona, because mobile overflow is only meaningful on a phone",
+    "viewport."
+  ],
+  "cases": [
+    {
+      "name": "broken-link",
+      "description": "An in-site link points at a page that does not exist (HTTP 404). The corrected tree publishes the page.",
+      "path": "/index.html",
+      "device": "desktop",
+      "depth": 1,
+      "expected": ["broken_link"],
+      "reproduce": ["broken_link"]
+    },
+    {
+      "name": "http-response-failure",
+      "description": "A sub-resource the page requests returns HTTP 404. The corrected tree ships the asset.",
+      "path": "/subresource.html",
+      "device": "desktop",
+      "depth": 0,
+      "expected": ["http_error"],
+      "reproduce": ["http_error"]
+    },
+    {
+      "name": "javascript-exception",
+      "description": "The boot script throws an uncaught exception. The corrected script no longer throws.",
+      "path": "/js-error.html",
+      "device": "desktop",
+      "depth": 0,
+      "expected": ["javascript_exception"],
+      "reproduce": ["javascript_exception"]
+    },
+    {
+      "name": "obstructed-control",
+      "description": "An overlay paints over a button and swallows its click. The corrected page removes the overlay.",
+      "path": "/obstructed.html",
+      "device": "desktop",
+      "depth": 0,
+      "expected": ["obstructed_control"],
+      "reproduce": ["obstructed_control"]
+    },
+    {
+      "name": "missing-accessible-name",
+      "description": "An icon-only button exposes no accessible name. The corrected button has visible text.",
+      "path": "/a11y.html",
+      "device": "desktop",
+      "depth": 0,
+      "expected": ["missing_accessible_name"],
+      "reproduce": ["missing_accessible_name"]
+    },
+    {
+      "name": "keyboard-navigation",
+      "description": "A control is removed from the tab order with tabindex=-1. The corrected page restores tabindex=0.",
+      "path": "/keyboard.html",
+      "device": "desktop",
+      "depth": 0,
+      "expected": ["keyboard_navigation"],
+      "reproduce": ["keyboard_navigation"]
+    },
+    {
+      "name": "form-validation",
+      "description": "A required field is a hidden input, so browsers bar it from constraint validation and accept an empty value. The corrected field is a real validated input.",
+      "path": "/form.html",
+      "device": "desktop",
+      "depth": 0,
+      "expected": ["form_validation"],
+      "reproduce": ["form_validation"]
+    },
+    {
+      "name": "mobile-overflow",
+      "description": "A fixed-width panel forces horizontal scrolling on a phone viewport. The corrected panel is responsive.",
+      "path": "/mobile.html",
+      "device": "mobile",
+      "depth": 0,
+      "expected": ["mobile_overflow"],
+      "reproduce": ["mobile_overflow"]
+    }
+  ]
+}

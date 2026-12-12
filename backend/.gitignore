@@ -8,3 +8,6 @@ __pycache__/
 .env
 scan.json
 scan.png
+# Phase 5 CI artefacts: Playwright's TypeScript runner and the measured benchmark
+.ts-runner/
+benchmark-results.json

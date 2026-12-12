@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Form validation fixture (corrected)</title>
+  </head>
+  <body>
+    <h1>Form validation fixture</h1>
+    <form>
+      <!--
+        Fix: the required field is a real, validated text input again, so an
+        empty value is rejected by constraint validation.
+      -->
+      <input
+        type="text"
+        id="code"
+        name="code"
+        required
+        style="width: 200px; height: 30px"
+      />
+      <button type="submit">Submit</button>
+    </form>
+  </body>
+</html>

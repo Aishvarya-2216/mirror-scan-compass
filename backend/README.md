@@ -1,9 +1,11 @@
-# MIRROR backend · Phase 3
+# MIRROR backend · Phase 5
 
 This local FastAPI service uses headless Chromium to test an approved site.
 `POST /api/v1/scan` checks one page and returns a screenshot.
 `POST /api/v1/crawl` explores internal links and returns a graph and findings.
 `POST /api/v1/simulate` runs one user persona and records its actions and evidence.
+`POST /api/v1/regression` crawls the site, then turns the detected bugs into
+downloadable Playwright regression tests — deterministically, with no AI service.
 The existing React demo stays separate. There is no database, paid service or API key.
 
 ## Install
@@ -106,6 +108,47 @@ limit, so allow a minute between batches of five requests.
 
 The API keeps no history. Treat reports and screenshots as sensitive. Stop both
 servers with **Ctrl+C** when done.
+
+## Generate regression tests
+
+The **regression fixture** in `fixture/regression/` ships two trees — `buggy/`
+and `corrected/` — plus `cases.json`, which lists the eight bug classes each tree
+is built to contain. Serve the buggy tree and ask the API to turn its bugs into
+tests. Keep the trailing slash off `/index.html` so the file server serves it
+directly.
+
+```sh
+python -m http.server 8766 --bind 127.0.0.1 --directory fixture/regression/buggy
+```
+
+```sh
+curl -fsS http://127.0.0.1:8765/api/v1/regression \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"http://127.0.0.1:8766/index.html","permission_confirmed":true,"max_depth":1,"max_pages":10}' \
+  -o suite.json
+```
+
+Print the counts, the generated tests and the ready-to-download TypeScript.
+
+```sh
+python - <<'PY'
+import json
+from pathlib import Path
+
+suite = json.loads(Path("suite.json").read_text())
+print(f"{suite['generated']} tests, {suite['unsupported']} unsupported")
+for test in suite["tests"]:
+    print(test["test_id"], test["generation_status"], test["title"])
+Path("regression.spec.ts").write_text(suite["playwright_source"])
+print(suite["playwright_source"])
+PY
+```
+
+`playwright_source` is a complete `@playwright/test` file. Run it from a Node
+project that has `@playwright/test` installed with
+`npx playwright test regression.spec.ts`. Replay the same generated test against
+the corrected tree by pointing the fixture server at `fixture/regression/corrected`;
+the test must fail on the buggy tree and pass on the corrected one.
 
 ## How a scan works
 
@@ -242,6 +285,45 @@ Focus styling, document order and center-point hit testing are heuristics.
 Review findings against the screenshots. Mobile uses Chromium emulation and
 the network delay models latency only. Late events after capture may be missed.
 
+## How regression test generation works
+
+`app/regression/` converts each genuine `BugFinding` from the Phase 4 engine into
+a Playwright test. It is offline and deterministic: there is no model, no network
+call and no code generation from free text. A test is *structured data*, not a
+program, so MIRROR can never execute generated code it did not review.
+
+| Module | Responsibility |
+| --- | --- |
+| `models.py` | Typed Pydantic contracts: `GeneratedTest`, `Locator`, `RegressionAction`, `RegressionAssertion` and the closed `ActionKind` / `AssertionKind` enums. |
+| `locators.py` | Deterministic locator selection. Ranks a stable test id, an accessible role/name, an associated label, a stable element id, then a constrained CSS selector. Never invents DOM information. |
+| `templates.py` | One template per supported bug class. Builds the actions, assertions and preconditions for a category, or explains why the finding is unsupported. |
+| `actions.py` | Validates that a test only uses known action/assertion kinds with the payloads they require. |
+| `generator.py` | Ties the above together and produces `GeneratedTest` objects with a deterministic id (`regression-<category>-<fingerprint>`). |
+| `replay.py` | The controlled replay executor. A fixed interpreter that performs the recorded structured actions against an approved local fixture and evaluates the assertions. |
+| `export.py` | Renders a `@playwright/test` TypeScript file and a JSON export, escaping every untrusted string and stripping URL credentials. |
+| `benchmark.py` | Measures supported/generated/executable tests, reproduction and corrected-pass rates, unsupported cases and duration — from real runs, never fabricated. |
+| `api.py` | The `RegressionRequest` / `RegressionSuite` contracts and `build_suite`, the only FastAPI-facing part. |
+
+Supported classes include broken internal links, HTTP response failures, uncaught
+JavaScript exceptions, obstructed interactive elements, mobile viewport overflow,
+missing accessible names, keyboard navigation problems, form validation failures,
+interrupted user journeys and repeated interaction problems. A finding whose
+evidence cannot support a reliable assertion is marked `unsupported` and carries
+the reason in `unsupported_conditions` — MIRROR never invents a selector,
+reproduction step or expected behavior.
+
+### Replay is data, never code
+
+`ReplayExecutor` opens one approved loopback fixture in a locked-down Chromium
+context and performs only the actions the test records, in order, using the same
+`app/scanner.py` and `app/network.py` guards as a scan. It reports four outcomes:
+`passed`, `failed`, `unsupported` or `inconclusive`. A recorded action that
+cannot be performed (for example, a timeout while waiting for a control) is
+`inconclusive`, not `failed`, because the environment — not the site — is at
+fault. Buggy and corrected fixtures are served from the same origin by swapping
+the document root, so a test generated against the buggy build is replayed
+completely unchanged against the corrected build.
+
 ## Safety and current limits
 
 - The server **denies all targets by default**. `MIRROR_FIXTURE_PORT` is the
@@ -279,3 +361,11 @@ deduplication, every persona, seeded replay, prohibited actions, cumulative
 limits, failure handling, cancellation, timeouts and cleanup. A second
 server records unexpected traffic. DNS and public-address checks use test doubles
 so no public site is scanned. The manual servers above are unnecessary.
+
+The Phase 5 suite adds `tests/test_regression_generation.py` (browser-free:
+locator selection, unsupported marking, escaping, action/assertion validation and
+export structure) and `tests/test_regression_replay.py` (browser-backed: every
+`cases.json` case must fail on the buggy fixture and pass on the corrected one,
+plus the `unsupported`, `inconclusive`, browser-cleanup and per-test-isolation
+paths). The replay file needs Chromium, so it runs in CI; the browser-free file
+runs anywhere.

@@ -101,6 +101,11 @@ class ElementSignal(BaseModel):
     index: int
     tag: str
     id: str = ""
+    #: value of ``data-testid``/``data-test`` when the page declares one. This is
+    #: the most stable hook a regression test can use, so it is captured
+    #: separately from ``id``. Empty when the element has none (Phase 5, additive
+    #: and backward compatible: existing signals simply default to "").
+    test_id: str = ""
     type: str = ""
     role: str = ""
     accessible_name: str = ""

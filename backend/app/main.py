@@ -29,6 +29,7 @@ from .models import (
 from .personas.engine import simulate
 from .personas.models import MAX_ACTIONS, SimulationRequest, SimulationResult
 from .policy import Blocked, Policy, Target, parse_url
+from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .scanner import scan
 
 SCAN_TIMEOUT_SECONDS = 15
@@ -100,6 +101,12 @@ def create_app() -> FastAPI:
                 "Send url (string), permission_confirmed (boolean) and optionally "
                 f"max_depth (0 to {MAX_DEPTH}) and max_pages (1 to {MAX_PAGES}) as integers.",
             )
+        if request.url.path == "/api/v1/regression":
+            return error(
+                422,
+                "Send url (string), permission_confirmed (boolean) and optionally "
+                f"max_depth (0 to {MAX_DEPTH}) and max_pages (1 to {MAX_PAGES}) as integers.",
+            )
         return error(422, "Send only url (string) and permission_confirmed (boolean).")
 
     @app.get("/health")
@@ -145,6 +152,20 @@ def create_app() -> FastAPI:
             return await crawl(
                 target, max_depth=body.max_depth, max_pages=body.max_pages
             )
+
+    @app.post("/api/v1/regression")
+    async def start_regression(body: RegressionRequest) -> RegressionSuite:
+        """Crawl an approved origin, then turn the detected bugs into tests.
+
+        Generation is offline and deterministic, so this endpoint never runs
+        generated code. Replaying a generated test against a reviewed fixture is
+        a separate, explicitly controlled step (``app.regression.replay``).
+        """
+        async with approved_target(body) as target:
+            result = await crawl(
+                target, max_depth=body.max_depth, max_pages=body.max_pages
+            )
+        return build_suite(result.bugs, result.start_url)
 
     @app.post("/api/v1/simulate")
     async def start_simulation(

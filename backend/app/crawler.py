@@ -76,7 +76,9 @@ def page_findings(page: PageObservation, path: list[str]) -> Iterator[Finding]:
         )
 
 
-async def crawl(target: Target, *, max_depth: int, max_pages: int) -> CrawlResult:
+async def crawl(
+    target: Target, *, max_depth: int, max_pages: int, mobile: bool = False
+) -> CrawlResult:
     start = document_url(target.url)
     queue = deque([[start]])
     visited = {start}
@@ -96,10 +98,14 @@ async def crawl(target: Target, *, max_depth: int, max_pages: int) -> CrawlResul
                 budget.check_available()
                 # Reuse the seed's pinned address. Never resolve a child URL.
                 child = Target(target.check_request(node.url), target.address)
-                async with open_page(browser, child, budget) as (page, network):
+                async with open_page(
+                    browser, child, budget, mobile=mobile
+                ) as (page, network):
                     report = await observe(page, network, crawl=True)
                     # Phase 4: snapshot detector signals while the page is alive.
-                    signals = await capture_signals(page, report)
+                    signals = await capture_signals(
+                        page, report, device="mobile" if mobile else "desktop"
+                    )
             except BudgetExceeded:
                 node.state = "limited"
                 break

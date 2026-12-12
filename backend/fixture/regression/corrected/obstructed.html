@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Obstructed control fixture (corrected)</title>
+    <style>
+      .stack {
+        position: relative;
+        height: 80px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Obstructed control fixture</h1>
+    <!-- Fix: the overlay is gone, so a click reaches the control again. -->
+    <div class="stack">
+      <button
+        id="saveBtn"
+        data-testid="save"
+        type="button"
+        style="position: absolute; left: 20px; top: 20px; width: 120px; height: 40px"
+      >
+        Save
+      </button>
+    </div>
+  </body>
+</html>
