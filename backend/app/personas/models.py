@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..detection.models import BugFinding
 from ..models import Finding, PageObservation, ScanRequest
 
 PersonaName = Literal[
@@ -71,6 +72,9 @@ class SimulationResult(BaseModel):
     pages: list[Visit] = Field(default_factory=list)
     actions: list[Action] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
+    # Phase 4: advanced findings from the detection engine. The Phase 3
+    # ``findings`` list above is unchanged for backward compatibility.
+    bugs: list[BugFinding] = Field(default_factory=list)
     limits_reached: list[Literal["actions", "requests", "bytes"]] = Field(
         default_factory=list
     )

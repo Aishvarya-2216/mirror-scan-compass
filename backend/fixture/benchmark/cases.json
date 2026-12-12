@@ -1,0 +1,208 @@
+{
+  "description": "Labelled browser observations used to score the detection engine without a browser. Each case records the signals a real crawl/persona run produced for one fixture page, plus the categories a human labelled as genuinely present. The final case is a deliberate, documented false negative: MIRROR never follows off-origin links (origin allowlisting), so a dead external link cannot be observed and is counted as missed rather than silently ignored.",
+  "cases": [
+    {
+      "name": "clean_home",
+      "expected": [],
+      "input": {
+        "persona": "crawler",
+        "path": ["http://127.0.0.1:1/"],
+        "journey": null,
+        "page": {
+          "url": "http://127.0.0.1:1/",
+          "title": "Clean page",
+          "status_code": 200,
+          "javascript_errors": [],
+          "failed_requests": [],
+          "internal_links": ["http://127.0.0.1:1/about.html"],
+          "load_duration_ms": 120,
+          "device": "desktop",
+          "viewport": {"width": 1440, "height": 900},
+          "elements": [
+            {
+              "index": 0,
+              "tag": "button",
+              "id": "go",
+              "accessible_name": "Go",
+              "in_tab_order": true,
+              "has_focus_style": true,
+              "rect": {"x": 10, "y": 10, "width": 100, "height": 40}
+            }
+          ],
+          "horizontal_overflow_px": 0,
+          "loading": {"indicator_present": false, "pending": false, "pending_ms": 0, "completed": true},
+          "form_fields": [],
+          "focus_order": [0],
+          "focus_observed": true
+        }
+      }
+    },
+    {
+      "name": "layout_defects_mobile",
+      "expected": [
+        "overlapping_elements",
+        "obstructed_control",
+        "mobile_overflow",
+        "missing_accessible_name",
+        "keyboard_navigation",
+        "invisible_focus"
+      ],
+      "input": {
+        "persona": "mobile",
+        "path": ["http://127.0.0.1:1/layout"],
+        "journey": null,
+        "page": {
+          "url": "http://127.0.0.1:1/layout",
+          "title": "Layout defects",
+          "status_code": 200,
+          "javascript_errors": [],
+          "failed_requests": [],
+          "internal_links": [],
+          "load_duration_ms": 200,
+          "device": "mobile",
+          "viewport": {"width": 390, "height": 844},
+          "elements": [
+            {
+              "index": 0,
+              "tag": "button",
+              "id": "alpha",
+              "accessible_name": "Alpha",
+              "in_tab_order": true,
+              "has_focus_style": true,
+              "rect": {"x": 0, "y": 0, "width": 100, "height": 40}
+            },
+            {
+              "index": 1,
+              "tag": "button",
+              "id": "beta",
+              "accessible_name": "Beta",
+              "in_tab_order": true,
+              "has_focus_style": true,
+              "rect": {"x": 50, "y": 0, "width": 100, "height": 40}
+            },
+            {
+              "index": 2,
+              "tag": "button",
+              "id": "gamma",
+              "accessible_name": "",
+              "in_tab_order": true,
+              "has_focus_style": true,
+              "center_covered": true,
+              "covering": "#overlay",
+              "rect": {"x": 0, "y": 100, "width": 100, "height": 40}
+            },
+            {
+              "index": 3,
+              "tag": "div",
+              "id": "favourite",
+              "role": "button",
+              "accessible_name": "Save",
+              "text": "Save",
+              "in_tab_order": false,
+              "tab_index": -1,
+              "has_focus_style": true,
+              "rect": {"x": 0, "y": 200, "width": 100, "height": 40}
+            },
+            {
+              "index": 4,
+              "tag": "button",
+              "id": "tips",
+              "accessible_name": "Tips",
+              "in_tab_order": true,
+              "has_focus_style": false,
+              "rect": {"x": 0, "y": 300, "width": 100, "height": 40}
+            }
+          ],
+          "horizontal_overflow_px": 170,
+          "loading": {"indicator_present": false, "pending": false, "pending_ms": 0, "completed": true},
+          "form_fields": [],
+          "focus_order": [4],
+          "focus_observed": true
+        }
+      }
+    },
+    {
+      "name": "runtime_defects",
+      "expected": [
+        "broken_link",
+        "http_error",
+        "network_failure",
+        "javascript_exception",
+        "form_validation",
+        "stuck_loading",
+        "slow_loading",
+        "interrupted_journey",
+        "repeated_interaction"
+      ],
+      "input": {
+        "persona": "impatient",
+        "path": ["http://127.0.0.1:1/", "http://127.0.0.1:1/app"],
+        "journey": {
+          "completed": false,
+          "steps": 3,
+          "planned": 8,
+          "interruption": "Action limit reached before the journey finished.",
+          "repeated": [
+            {
+              "target": "preview",
+              "count": 2,
+              "expected": 1,
+              "error": "Duplicate trail preview",
+              "duplicate_requests": 0
+            }
+          ],
+          "duplicate_requests": 0
+        },
+        "page": {
+          "url": "http://127.0.0.1:1/app",
+          "title": "Runtime defects",
+          "status_code": 404,
+          "javascript_errors": ["Uncaught Error: boom"],
+          "failed_requests": [
+            {"url": "http://127.0.0.1:1/hero.png", "method": "GET", "status_code": 404, "error": "HTTP 404"},
+            {"url": "http://127.0.0.1:1/app.js", "method": "GET", "status_code": null, "error": "net::ERR_CONNECTION_RESET"},
+            {"url": "https://outside.invalid/track.js", "method": "GET", "status_code": null, "error": "net::ERR_BLOCKED_BY_CLIENT"}
+          ],
+          "internal_links": [],
+          "load_duration_ms": 7000,
+          "device": "desktop",
+          "viewport": {"width": 1440, "height": 900},
+          "elements": [],
+          "horizontal_overflow_px": 0,
+          "loading": {"indicator_present": true, "pending": true, "pending_ms": 3000, "completed": false},
+          "form_fields": [
+            {"id": "contact", "field_type": "email", "required": true, "value_kind": "empty", "validity_valid": true}
+          ],
+          "focus_order": [],
+          "focus_observed": false
+        }
+      }
+    },
+    {
+      "name": "external_broken_link_requires_human_verification",
+      "expected": ["broken_link"],
+      "input": {
+        "persona": "crawler",
+        "path": ["http://127.0.0.1:1/"],
+        "journey": null,
+        "page": {
+          "url": "http://127.0.0.1:1/links",
+          "title": "Page with a dead external link",
+          "status_code": 200,
+          "javascript_errors": [],
+          "failed_requests": [],
+          "internal_links": [],
+          "load_duration_ms": 150,
+          "device": "desktop",
+          "viewport": {"width": 1440, "height": 900},
+          "elements": [],
+          "horizontal_overflow_px": 0,
+          "loading": {"indicator_present": false, "pending": false, "pending_ms": 0, "completed": true},
+          "form_fields": [],
+          "focus_order": [],
+          "focus_observed": false
+        }
+      }
+    }
+  ]
+}
