@@ -36,6 +36,7 @@ from ..network import Budget
 from ..policy import Target
 from ..scanner import browser_session, open_page
 from .actions import is_executable
+from .export import HORIZONTAL_OVERFLOW_JS
 from .locators import id_selector
 from .models import (
     ActionKind,
@@ -94,6 +95,16 @@ def _size(value: str) -> tuple[int, int]:
 
 
 def _mobile_for(test: GeneratedTest) -> bool:
+    """Return whether the replay must emulate a phone viewport.
+
+    The device recorded by the detector is authoritative: a ``mobile_overflow``
+    finding is only ever produced on a mobile viewport, so replaying it on a
+    desktop viewport would silently hide the very bug it regresses. The width is
+    used as a fallback for tests that record a phone-sized viewport without a
+    device label.
+    """
+    if test.device == "mobile":
+        return True
     width = test.viewport.get("width")
     if width is None:
         for action in test.actions:
@@ -254,13 +265,14 @@ async def _evaluate_assertion(run: _Run, page: Page, assertion) -> tuple[bool, s
         return bool(rejected), f"empty value rejected={bool(rejected)}"
 
     if kind is AssertionKind.no_horizontal_overflow:
-        overflow = await page.evaluate(
-            "() => Math.max(0, document.documentElement.scrollWidth - "
-            "document.documentElement.clientWidth)"
-        )
+        # The same snippet the generated TypeScript uses, so the interpreter and
+        # the exported spec can never disagree about what overflow means.
+        overflow = await page.evaluate(HORIZONTAL_OVERFLOW_JS)
+        viewport_width = await page.evaluate("() => window.innerWidth")
         return (
             int(overflow) <= assertion.max_overflow_px,
-            f"horizontal overflow={int(overflow)}px (limit {assertion.max_overflow_px}px)",
+            f"horizontal overflow={int(overflow)}px "
+            f"(limit {assertion.max_overflow_px}px at {viewport_width}px viewport)",
         )
 
     if kind is AssertionKind.no_duplicate_requests:

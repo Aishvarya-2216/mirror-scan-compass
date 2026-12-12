@@ -219,13 +219,38 @@ def _keyboard_navigation(finding: BugFinding) -> TemplateResult:
 # --------------------------------------------------------------------------- #
 
 
+#: MIRROR's canonical phone viewport, matching the emulation the scanner uses.
+MOBILE_VIEWPORT = {"width": 390, "height": 844}
+
+#: A viewport wider than this is not a phone viewport, so it is never used to
+#: decide that a page "fits on mobile".
+PHONE_MAX_WIDTH = 480
+
+
+def _mobile_viewport(finding: BugFinding) -> dict[str, int]:
+    """Return the viewport the mobile-overflow test must run at.
+
+    A ``mobile_overflow`` finding is only produced on a mobile viewport, but the
+    recorded width is a measurement: if it is missing or wider than a phone, the
+    canonical phone size is used instead, so the test can never pass simply
+    because the replay window was wide enough for the buggy content to fit.
+    """
+    recorded = {key: int(value) for key, value in finding.viewport.items()}
+    width = recorded.get("width", 0)
+    if finding.device == "mobile" and not 0 < width <= PHONE_MAX_WIDTH:
+        return dict(MOBILE_VIEWPORT)
+    return recorded or dict(MOBILE_VIEWPORT)
+
+
 def _mobile_overflow(finding: BugFinding) -> TemplateResult:
-    viewport = dict(finding.viewport) or {"width": 390, "height": 844}
+    viewport = _mobile_viewport(finding)
+    width = viewport.get("width", MOBILE_VIEWPORT["width"])
+    height = viewport.get("height", MOBILE_VIEWPORT["height"])
     return TemplateResult(
         actions=[
             RegressionAction(
                 kind=ActionKind.set_viewport,
-                value=f"{viewport.get('width', 390)}x{viewport.get('height', 844)}",
+                value=f"{width}x{height}",
                 description="Use the mobile viewport recorded for the bug",
             ),
             _goto(finding.url),
@@ -238,7 +263,9 @@ def _mobile_overflow(finding: BugFinding) -> TemplateResult:
                 max_overflow_px=1,
             )
         ],
-        preconditions=["The target URL is reachable at a mobile viewport."],
+        preconditions=[
+            f"The target URL is reachable at a {width}x{height} mobile viewport."
+        ],
     )
 
 

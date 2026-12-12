@@ -295,6 +295,40 @@ def test_suite_export_contains_imports_and_a_describe_block():
     assert "npx playwright test" in suite
 
 
+def test_exported_typescript_is_structurally_valid():
+    """Every rendered file must be valid TypeScript.
+
+    ``import`` may only appear at the top level, so a suite emits it exactly once
+    before any test; and ``test.use`` is ``describe``-scoped in Playwright, so it
+    is emitted inside a per-test ``test.describe`` and never shared between
+    tests of different viewports.
+    """
+    tests = [
+        generate(
+            make(BugCategory.javascript_exception, evidence=[console("Error: boom")])
+        ),
+        generate(make(BugCategory.mobile_overflow)),
+    ]
+    for source in (render_suite(tests), tests[0].playwright_source):
+        lines = source.splitlines()
+        # Exactly one import, at column 0, before any test is declared.
+        assert [line for line in lines if line.startswith("import")] == [
+            "import { test, expect } from '@playwright/test';"
+        ]
+        assert not any(
+            line.startswith(" ") and line.strip().startswith("import")
+            for line in lines
+        )
+        assert lines.index("import { test, expect } from '@playwright/test';") < next(
+            i for i, line in enumerate(lines) if line.strip().startswith("test")
+        )
+
+    suite = render_suite(tests)
+    assert suite.count("test.describe(") == len(tests)
+    uses = [line for line in suite.splitlines() if "test.use(" in line]
+    assert uses and all(line.startswith("  ") for line in uses)
+
+
 # --------------------------------------------------------------------------- #
 # Action and assertion validation
 # --------------------------------------------------------------------------- #

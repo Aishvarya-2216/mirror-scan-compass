@@ -36,6 +36,23 @@ RUN_INSTRUCTIONS = """\
 // guards; against the buggy build they fail, and against the fixed build they
 // pass. Review before committing."""
 
+#: The single source of truth for what ``no_horizontal_overflow`` means. It is
+#: measured from element geometry against ``window.innerWidth`` rather than from
+#: ``documentElement.scrollWidth``, because an emulated mobile viewport may keep
+#: the document's own scroll area at the layout width while the content still
+#: extends past it. The replay executor evaluates this exact snippet, so the
+#: generated TypeScript and MIRROR's interpreter can never disagree.
+HORIZONTAL_OVERFLOW_JS = """() => {
+  const viewport = window.innerWidth;
+  let edge = 0;
+  for (const element of document.querySelectorAll('body, body *')) {
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+    edge = Math.max(edge, rect.right);
+  }
+  return Math.max(0, Math.ceil(edge - viewport));
+}"""
+
 
 def js_string(value: str) -> str:
     """Return ``value`` as a safe TS/JS string literal.
@@ -195,9 +212,8 @@ def _assertion_lines(test: GeneratedTest) -> list[str]:
             )
         elif assertion.kind is AssertionKind.no_horizontal_overflow:
             lines.append(
-                "expect(await page.evaluate(() => Math.max(0, "
-                "document.documentElement.scrollWidth - "
-                "document.documentElement.clientWidth))).toBeLessThanOrEqual("
+                "expect(await page.evaluate("
+                f"{HORIZONTAL_OVERFLOW_JS})).toBeLessThanOrEqual("
                 f"{assertion.max_overflow_px});"
             )
         elif assertion.kind is AssertionKind.no_duplicate_requests:
@@ -213,28 +229,20 @@ def _assertion_lines(test: GeneratedTest) -> list[str]:
     return lines
 
 
-def render_playwright_test(test: GeneratedTest, *, standalone: bool = True) -> str:
-    """Render one test as ``@playwright/test`` TypeScript."""
-    if not test.supported:
-        return (
-            "// MIRROR: this finding could not be turned into a regression test.\n"
-            + "\n".join(f"// - {reason}" for reason in test.unsupported_conditions)
-            + "\n"
-        )
+def _test_lines(test: GeneratedTest, indent: str) -> list[str]:
+    """Return the ``test.use``/``test(...)`` block for one test.
 
+    ``test.use`` is file- or ``describe``-scoped in Playwright, never
+    test-scoped, so the caller decides the indentation and therefore the scope:
+    a standalone file renders at column 0, and a suite renders each test inside
+    its own ``test.describe`` so the viewport cannot leak onto its neighbours.
+    """
     lines: list[str] = []
-    if standalone:
-        lines.append(RUN_INSTRUCTIONS)
-        lines.append("import { test, expect } from '@playwright/test';")
-        lines.append("")
-    else:
-        lines.append("import { test, expect } from '@playwright/test';")
-
     if test.viewport:
         width = test.viewport.get("width", 0)
         height = test.viewport.get("height", 0)
         lines.append(
-            f"test.use({{ viewport: {{ width: {width}, height: {height} }} }});"
+            f"{indent}test.use({{ viewport: {{ width: {width}, height: {height} }} }});"
         )
 
     body: list[str] = []
@@ -243,33 +251,47 @@ def render_playwright_test(test: GeneratedTest, *, standalone: bool = True) -> s
     body += _assertion_lines(test)
 
     name = js_string(f"{test.title} [{test.test_id}]")
-    if standalone:
-        lines.append("")
-        lines.append(f"test({name}, async ({{ page }}) => {{")
-        lines += [f"  {line}" for line in body]
-        lines.append("});")
-    else:
-        lines.append(f"  test({name}, async ({{ page }}) => {{")
-        lines += [f"    {line}" for line in body]
-        lines.append("  });")
+    lines.append(f"{indent}test({name}, async ({{ page }}) => {{")
+    lines += [f"{indent}  {line}" for line in body]
+    lines.append(f"{indent}}});")
+    return lines
 
+
+def render_playwright_test(test: GeneratedTest) -> str:
+    """Render one test as a standalone ``@playwright/test`` TypeScript file."""
+    if not test.supported:
+        return (
+            "// MIRROR: this finding could not be turned into a regression test.\n"
+            + "\n".join(f"// - {reason}" for reason in test.unsupported_conditions)
+            + "\n"
+        )
+
+    lines: list[str] = [
+        RUN_INSTRUCTIONS,
+        "import { test, expect } from '@playwright/test';",
+        "",
+    ]
+    lines += _test_lines(test, "")
     return "\n".join(lines) + "\n"
 
 
 def render_suite(tests: list[GeneratedTest]) -> str:
-    """Render many tests as one ``@playwright/test`` file."""
+    """Render many tests as one ``@playwright/test`` file.
+
+    The import appears exactly once, at the top, and each test gets its own
+    ``test.describe`` so its ``test.use`` viewport is scoped to that test alone.
+    """
     generated = [test for test in tests if test.supported]
     lines = [
         RUN_INSTRUCTIONS,
         "import { test, expect } from '@playwright/test';",
         "",
-        "test.describe('MIRROR regression tests', () => {",
     ]
     for test in generated:
-        block = render_playwright_test(test, standalone=False).splitlines()
-        lines.extend(block)
+        lines.append(f"test.describe({js_string(test.test_id)}, () => {{")
+        lines += _test_lines(test, "  ")
+        lines.append("});")
         lines.append("")
-    lines.append("});")
     return "\n".join(lines) + "\n"
 
 
