@@ -55,7 +55,17 @@ import {
 import { useScanRunner } from "@/lib/mirror-hooks";
 import type { ApiError } from "@/lib/mirror-backend";
 import type { ScannerConfig } from "@/lib/mirror-backend";
-import { MAX_DEPTH, MAX_PAGES, type CrawlResult, type DemoFixtureList, type PersonaName, type RegressionSuite, type SimulationResult } from "@/lib/mirror-contracts";
+import {
+  MAX_DEPTH,
+  MAX_PAGES,
+  type CrawlResult,
+  type DemoFixtureList,
+  type DemoRegressionResult,
+  type DemoScanResult,
+  type PersonaName,
+  type RegressionSuite,
+  type SimulationResult,
+} from "@/lib/mirror-contracts";
 import { newRunId, saveRun } from "@/lib/scan-history";
 import { isValidSiteUrl, normalizeSiteUrl } from "@/lib/scan-validation";
 
@@ -82,7 +92,7 @@ const depthPresets = [
 
 export interface ScanWorkbenchProps {
   /** Prefilled from `/scan/new?url=…`. */
-  initialUrl?: string;
+  initialUrl?: string | undefined;
   /** Called with the id of a completed run, once it is stored. */
   onCompleted: (runId: string) => void;
 }
@@ -177,7 +187,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
           max_pages: maxPages,
           include_screenshot: includeScreenshot,
         };
-        const outcome = await runner.run<{ scan: Awaited<ReturnType<typeof startDemoScan>> extends { ok: true; data: infer D } ? D : never; regression: (Awaited<ReturnType<typeof startDemoRegression>> extends { ok: true; data: infer D } ? D : never) | null } | null>(
+        const outcome = await runner.run<{ scan: DemoScanResult; regression: DemoRegressionResult | null }>(
           async (progress) => {
             progress("requesting");
             const pendingScan = startDemoScan({ data: body });

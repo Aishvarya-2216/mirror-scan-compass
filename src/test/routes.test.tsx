@@ -12,9 +12,9 @@
  */
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
+import { RouterProvider, createMemoryHistory, createRouter, type RootRouteOptions } from "@tanstack/react-router";
 import { QueryClient } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/mirror-api", () => ({
   fetchHealth: vi.fn(async () => ({ ok: true, data: { status: "ok", service: "mirror", version: "0" } })),
@@ -35,6 +35,15 @@ vi.mock("@/lib/mirror-api", () => ({
 import { routeTree } from "@/routeTree.gen";
 import { clearHistory, saveRun } from "@/lib/scan-history";
 import { makeBug, makeCrawl, makeRun } from "./mirror-fixtures";
+
+beforeAll(() => {
+  // jsdom already owns the document. Render the real root providers and
+  // matched routes without nesting a second <html> in the test container.
+  const shell = vi
+    .spyOn(routeTree.options as Pick<RootRouteOptions, "shellComponent">, "shellComponent")
+    .mockImplementation(({ children }) => <>{children}</>);
+  return () => shell.mockRestore();
+});
 
 /** Mount the real router at a location and wait for the first match to paint. */
 function mountAt(entry: string) {
@@ -85,7 +94,7 @@ describe("Results page", () => {
     const crawl = makeCrawl({
       bugs: [
         makeBug({ fingerprint: "fp-alpha", title: "Alpha link is broken", severity: "critical", verification: "confirmed" }),
-        makeBug({ fingerprint: "fp-beta", title: "Beta heading is missing", category: "accessibility", severity: "low", verification: "suspected" }),
+        makeBug({ fingerprint: "fp-beta", title: "Beta heading is missing", category: "missing_accessible_name", severity: "low", verification: "suspected" }),
       ],
     });
     saveRun(makeRun({ id: "run-2", crawl }));

@@ -20,7 +20,7 @@ import type { BugFinding, PageObservation } from "@/lib/mirror-contracts";
 export interface FindingDetailProps {
   bug: BugFinding;
   /** The page observation the finding belongs to, when the crawl captured one. */
-  page?: PageObservation;
+  page?: PageObservation | undefined;
   /** Base64 viewport capture for the affected page, if the run captured one. */
   screenshot?: string | null;
   screenshotCaption?: string;
@@ -31,6 +31,7 @@ export function FindingDetail({ bug, page, screenshot, screenshotCaption }: Find
   const image = pngDataUrl(screenshot ?? null);
   const jsErrors = page ? collectJavascriptErrors([page]) : [];
   const failedRequests = page ? collectFailedRequests([page]) : [];
+  const { width, height } = bug.viewport;
 
   return (
     <div className="min-w-0">
@@ -59,7 +60,7 @@ export function FindingDetail({ bug, page, screenshot, screenshotCaption }: Find
           }
         />
         <KeyValueRow label="Found by" value={`${bug.persona}${bug.personas.length > 1 ? ` (+${bug.personas.length - 1} more)` : ""} · ${bug.device}`} />
-        <KeyValueRow label="Viewport" value={bug.viewport.width ? `${bug.viewport.width} × ${bug.viewport.height}` : "not recorded"} mono />
+        <KeyValueRow label="Viewport" value={width && height ? `${width} × ${height}` : "not recorded"} mono />
         {bug.occurrences > 1 && <KeyValueRow label="Occurrences" value={String(bug.occurrences)} mono />}
         {bug.fingerprint && <KeyValueRow label="Fingerprint" value={bug.fingerprint.slice(0, 24)} mono />}
       </div>

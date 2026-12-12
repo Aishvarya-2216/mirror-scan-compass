@@ -103,6 +103,7 @@ export function RegressionPanel({ suite, replay = null, bugs = [], replaying = f
   const supported = selected.generation_status === "generated";
   const exportJson = JSON.stringify(selected, null, 2);
   const source = selected.playwright_source || "";
+  const { width, height } = selected.viewport;
 
   return (
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
@@ -154,7 +155,7 @@ export function RegressionPanel({ suite, replay = null, bugs = [], replaying = f
             <KeyValueRow label="Test id" value={selected.test_id} mono />
             <KeyValueRow label="Target" value={selected.target_url} mono />
             <KeyValueRow label="Category" value={categoryLabel(selected.category)} />
-            <KeyValueRow label="Device" value={`${selected.device}${selected.viewport.width ? ` · ${selected.viewport.width} × ${selected.viewport.height}` : ""}`} mono />
+            <KeyValueRow label="Device" value={`${selected.device}${width && height ? ` · ${width} × ${height}` : ""}`} mono />
             <KeyValueRow label="Found by" value={selected.persona} />
             <KeyValueRow label="Generation" value={supported ? "Generated" : "Unsupported"} />
           </div>

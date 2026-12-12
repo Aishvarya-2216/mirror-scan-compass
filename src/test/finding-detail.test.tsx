@@ -33,6 +33,12 @@ describe("FindingDetail", () => {
     expect(screen.getByText("Actual")).toBeInTheDocument();
   });
 
+  it("does not display an invented dimension for an incomplete viewport", () => {
+    render(<FindingDetail bug={makeBug({ viewport: { width: 390 } })} />);
+    expect(screen.getByText("not recorded")).toBeInTheDocument();
+    expect(screen.queryByText(/390 ×/)).toBeNull();
+  });
+
   it("links the affected page safely, or not at all when the URL is hostile", () => {
     const { unmount } = render(<FindingDetail bug={makeBug({ url: `${TARGET}products` })} />);
     const link = screen.getByRole("link", { name: /products/ });
@@ -76,7 +82,9 @@ describe("FindingDetail", () => {
     expect(screen.getByText("JavaScript errors observed")).toBeInTheDocument();
     expect(screen.getByText(page.javascript_errors[0]!)).toBeInTheDocument();
     expect(screen.getByText("Network failures observed")).toBeInTheDocument();
-    expect(screen.getByText(/GET/)).toBeInTheDocument();
+    const request = page.failed_requests[0]!;
+    const failure = screen.getByText(`${request.method} ${request.url}`, { selector: "li" });
+    expect(failure).toHaveTextContent(`${request.status_code} ${request.method} ${request.url}`);
   });
 
   it("renders a real viewport capture and says so when there is none", () => {

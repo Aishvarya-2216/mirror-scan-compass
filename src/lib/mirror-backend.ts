@@ -347,7 +347,7 @@ async function request<T>(
     response = await doFetch(`${origin}${spec.path}`, {
       method: spec.method,
       headers,
-      body: payload,
+      ...(payload === undefined ? {} : { body: payload }),
       signal: linked.signal,
       // Never follow a redirect off the fixed destination.
       redirect: "error",

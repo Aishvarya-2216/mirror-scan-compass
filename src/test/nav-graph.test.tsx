@@ -63,6 +63,9 @@ describe("NavGraph", () => {
         }}
       />,
     );
-    expect(screen.getByRole("button", { name: "/hovering, Discovered" })).toBeInTheDocument();
+    // pathLabel preserves malformed input. Only the compact visual path adds a slash.
+    const node = screen.getByRole("button", { name: "hovering, Discovered" });
+    expect(node).toHaveAttribute("title", "hovering");
+    expect(node).toHaveTextContent("/hovering");
   });
 });

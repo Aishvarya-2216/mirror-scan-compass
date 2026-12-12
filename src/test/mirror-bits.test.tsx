@@ -140,6 +140,16 @@ describe("CopyButton", () => {
 });
 
 describe("DownloadButton", () => {
+  // Read the actual bytes of jsdom's Blob, which does not implement Blob.text().
+  function readDownload(blob: Blob) {
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+  }
+
   let captured: Blob | null = null;
   const createObjectURL = vi.fn((value: Blob) => {
     captured = value;
@@ -168,7 +178,7 @@ describe("DownloadButton", () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(captured).not.toBeNull();
     expect(captured!.type).toBe("text/typescript;charset=utf-8");
-    await expect(captured!.text()).resolves.toBe('test("x", async () => {});');
+    await expect(readDownload(captured!)).resolves.toBe('test("x", async () => {});');
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mirror-mock");
   });
 
@@ -177,6 +187,6 @@ describe("DownloadButton", () => {
     render(<DownloadButton filename="regression-1.json" content={JSON.stringify({ test_id: "regression-1" }, null, 2)} mime="application/json" label="JSON" />);
     fireEvent.click(screen.getByRole("button", { name: /^json$/i }));
     expect(captured!.type).toBe("application/json;charset=utf-8");
-    await expect(captured!.text()).resolves.toContain('"test_id": "regression-1"');
+    expect(JSON.parse(await readDownload(captured!))).toEqual({ test_id: "regression-1" });
   });
 });

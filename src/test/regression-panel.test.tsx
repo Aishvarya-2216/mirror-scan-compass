@@ -83,13 +83,22 @@ describe("RegressionPanel", () => {
   });
 
   it("offers the generated spec and JSON export for a supported test", () => {
-    render(<RegressionPanel suite={makeSuite()} />);
+    const suite = makeSuite();
+    render(<RegressionPanel suite={suite} />);
 
     expect(screen.getByRole("button", { name: /Download \.spec\.ts/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^JSON$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Copy code/i })).toBeInTheDocument();
     expect(screen.getByText("regression-1.spec.ts")).toBeInTheDocument();
-    expect(screen.getByText(/@playwright\/test/)).toBeInTheDocument();
+    const code = screen.getByText(/@playwright\/test/, { selector: "code" });
+    expect(code.textContent).toBe(suite.tests[0]!.playwright_source);
+  });
+
+  it("keeps the recorded device when only one viewport dimension is known", () => {
+    const test = makeGeneratedTest({ device: "mobile", viewport: { width: 390 } });
+    render(<RegressionPanel suite={makeSuite({ tests: [test] })} />);
+    expect(screen.getByText("mobile")).toBeInTheDocument();
+    expect(screen.queryByText(/390 ×/)).toBeNull();
   });
 
   it("shows an empty state when the generator produced nothing", () => {
