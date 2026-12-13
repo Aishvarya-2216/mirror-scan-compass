@@ -26,6 +26,7 @@ from .policy import Target
 
 MAX_EVENTS = 50
 MAX_LINKS = 100
+MAX_SETTLE_MS = 3_000
 VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
 
 # Let the browser resolve relative URLs, including any <base> element.
@@ -109,7 +110,7 @@ async def observe(
     if settle_ms:
         # Only the passive inspection path requests a short, fixed observation
         # window for delayed hydration. All network gates remain in force.
-        await asyncio.sleep(min(750, settle_ms) / 1000)
+        await asyncio.sleep(min(MAX_SETTLE_MS, settle_ms) / 1000)
     title = await page.title()
     links = await page.evaluate(
         LINKS_SCRIPT,

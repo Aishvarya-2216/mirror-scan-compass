@@ -238,7 +238,7 @@ function InspectionReport({ report }: { report: Inspection }) {
     >
       <h3 className="text-sm font-semibold">{page.title || page.url}</h3>
       <p>
-        {page.url} · HTTP {page.status_code} · {page.load_duration_ms} ms · {report.requests_used}{" "}
+        {page.url} · HTTP {page.status_code} · Load event at {page.load_duration_ms} ms · {report.requests_used}{" "}
         requests · {report.response_bytes} bytes
       </p>
       {limitations.map((line) => (
