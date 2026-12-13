@@ -15,7 +15,7 @@ services:
     <<: *locked
     image: mirror-web:8a
     command: ["node", "gateway.mjs"]
-    ports: ["127.0.0.1:3400:3000"]
+    ports: ["127.0.0.1:3400:3400"]
     environment:
       MIRROR_OWNER: ${MIRROR_OWNER:?configure owner}
       MIRROR_PASSWORD_HASH: ${MIRROR_PASSWORD_HASH:?configure password digest}
@@ -24,7 +24,7 @@ services:
     depends_on:
       scanner: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get({host:'127.0.0.1',port:3000,headers:{host:'127.0.0.1:3400'}},r=>process.exit(r.statusCode===401?0:1))"]
+      test: ["CMD", "node", "-e", "require('http').get({host:'127.0.0.1',port:3400,headers:{host:'127.0.0.1:3400'}},r=>process.exit(r.statusCode===401?0:1))"]
       interval: 5s
       timeout: 3s
       retries: 6
