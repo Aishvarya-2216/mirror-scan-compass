@@ -38,6 +38,8 @@ Open [New scan](http://127.0.0.1:5173/scan/new). The banner should read **Local 
 
 ### Cloud development
 
+[Validation and release gates](docs/phase8c.md) separates controlled Linux evidence from unverified live website behavior.
+
 [Private release and phone setup](docs/phase8b.md) covers hosting limits, optional private HTTPS, smoke checks and rollback.
 
 See the [private Linux stack](docs/phase8a.md) for the authenticated Docker gateway, mobile access, and the separate administrator review required before passive website inspection.
