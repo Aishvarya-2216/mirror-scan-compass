@@ -65,8 +65,22 @@ class Network:
         self.navigation_error: Exception | None = None
         self.document_digest: bytes | None = None
         self.latency_ms = 0
-        # A simulation can further restrict traffic once the page has loaded.
         self.allowed_after_load: frozenset[str] | None = None
+        self.blocked: list[str] = []
+
+    async def block_websocket(self, socket: WebSocketRoute) -> None:
+        self.record_block("WebSocket", socket.url)
+        await block_socket(socket)
+
+    def record_block(self, reason: str, url: str) -> None:
+        if len(self.blocked) < MAX_REQUESTS:
+            # Never echo query strings or credentials from blocked destinations.
+            try:
+                parsed = httpx.URL(url)
+                resource = f"{parsed.scheme}://{parsed.host}{parsed.path}"[:256]
+            except (httpx.InvalidURL, ValueError):
+                resource = "invalid resource"
+            self.blocked.append(f"{reason} · {resource}")
 
     async def fetch(
         self, method: str, raw_url: str
@@ -135,6 +149,8 @@ class Network:
             if initial:
                 self.document_digest = sha256(body).digest()
         except (Blocked, httpx.HTTPError, httpx.InvalidURL) as exc:
+            if isinstance(exc, Blocked):
+                self.record_block(str(exc), request.url)
             if initial:
                 self.navigation_error = exc
             await route.abort(

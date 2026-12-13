@@ -24,6 +24,8 @@
 
 import {
   apiErrorSchema,
+  pageObservationSchema,
+  bugFindingSchema,
   crawlResultSchema,
   demoFixtureListSchema,
   demoRegressionResultSchema,
@@ -360,6 +362,13 @@ async function request<T>(
   }
 
   const headers: Record<string, string> = { accept: "application/json" };
+  if (readEnv("MIRROR_CLOUD") === "1") {
+    const token = readEnv("MIRROR_SERVICE_TOKEN");
+    if (!token || origin !== "http://127.0.0.1:8765") {
+      return fail("rejected", 403, "Private gateway configuration is incomplete.");
+    }
+    headers["authorization"] = "Bearer " + token;
+  }
   let payload: string | undefined;
   if (spec.method === "POST") {
     payload = JSON.stringify(spec.body ?? {});
@@ -503,6 +512,7 @@ export type DemoRunRequest = z.infer<typeof demoRunRequestSchema>;
  * backend will enforce — all of which the scan page must state truthfully.
  */
 export interface ScannerConfig {
+  managed?: boolean;
   /** False when the configured backend origin is missing or not loopback. */
   backendConfigured: boolean;
   /** True only when a backend origin *and* at least one approved target exist. */
@@ -519,6 +529,7 @@ export function scannerConfig(options: Pick<CallOptions, "origin" | "allowedOrig
   return {
     ok: true,
     data: {
+      ...(readEnv("MIRROR_CLOUD") === "1" ? { managed: true } : {}),
       backendConfigured: origin !== null,
       liveEnabled: origin !== null && approved.length > 0,
       approvedTargets: Array.from(approved),
@@ -642,4 +653,44 @@ export async function liveSimulate(
 
 function allowedFor(options: CallOptions): readonly string[] {
   return options.allowedOrigins ?? allowedTargetOrigins();
+}
+
+// Cloud handlers accept a registration ID only. The backend chooses the URL.
+const sitesSchema = z.array(z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/),
+  origin: z.string(),
+  owner: z.string(),
+  status: z.enum(["pending", "approved", "expired", "disabled"]),
+  expires_at: z.string().nullable(),
+}));
+export type ManagedSite = z.infer<typeof sitesSchema>[number];
+
+const inspectionSchema = z.object({
+  page: pageObservationSchema,
+  screenshot_base64: z.string(),
+  requests_used: z.number().int(),
+  response_bytes: z.number().int(),
+  blocked: z.array(z.string()),
+  limitations: z.array(z.string()),
+  findings: z.array(bugFindingSchema),
+});
+export type Inspection = z.infer<typeof inspectionSchema>;
+export const addSiteSchema = z.strictObject({ origin: z.string().min(1).max(260) });
+export const siteKeySchema = z.strictObject({ id: z.string().regex(/^[a-f0-9]{32}$/) });
+
+export function listSites(options: CallOptions = {}) {
+  return request(sitesSchema, { path: "/api/v1/sites", method: "GET", timeoutMs: STATUS_TIMEOUT_MS }, options);
+}
+
+export function addSite(data: z.infer<typeof addSiteSchema>, options: CallOptions = {}) {
+  return request(sitesSchema, { path: "/api/v1/sites/add", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
+}
+
+export function revokeSite(data: z.infer<typeof siteKeySchema>, options: CallOptions = {}) {
+  return request(sitesSchema, { path: "/api/v1/sites/revoke", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
+}
+
+export function inspectSite(data: z.infer<typeof siteKeySchema>, options: CallOptions = {}) {
+  return guarded("live-scan", options, true, () =>
+    request(inspectionSchema, { path: "/api/v1/sites/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options));
 }

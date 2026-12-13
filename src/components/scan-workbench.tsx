@@ -42,6 +42,7 @@ import {
 import { toast } from "sonner";
 
 import { ErrorNotice, LoadingBlock, SectionCard } from "./mirror-bits";
+import { ManagedSites } from "./managed-sites";
 import { ScanProgress } from "./scan-progress";
 import {
   fetchDemoFixtures,
@@ -169,7 +170,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
   }, []);
 
   const selectedCase = fixtures?.cases.find((entry) => entry.path === demoPath) ?? null;
-  const liveBlocked = config !== null && !config.liveEnabled;
+  const liveBlocked = config !== null && !config.liveEnabled && !config.managed;
   const ready =
     !runner.busy &&
     (mode === "demo" ? selectedCase !== null : urlValid && permission && approvedOrigin !== null);
@@ -323,6 +324,10 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
     [approvedOrigin, demoPath, demoPersona, ready, fixture, includeScreenshot, includeTests, maxDepth, maxPages, mode, normalizedUrl, onCompleted, persona, runner],
   );
 
+  if (mode === "live" && config?.managed) {
+    return <ManagedSites onDemo={() => setMode("demo")} />;
+  }
+
   return (
     <form onSubmit={(event) => void submit(event)} className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_330px]">
       <div className="space-y-5">
@@ -378,7 +383,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
               selected={mode === "live"}
               onClick={() => setMode("live")}
               title="Live scan"
-              detail={liveBlocked ? "No approved target is configured in this environment." : "Scan an origin the operator has explicitly approved."}
+              detail={config?.managed ? "Manage websites and inspect an approved homepage." : liveBlocked ? "No approved target is configured in this environment." : "Scan an origin the operator has explicitly approved."}
               icon={<Globe2 className="size-5" />}
               warning={liveBlocked}
             />

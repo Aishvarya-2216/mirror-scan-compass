@@ -1,0 +1,7 @@
+**
+!requirements-cloud.txt
+!app/
+!fixture/
+!validation/
+**/__pycache__
+**/*.pyc

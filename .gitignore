@@ -8,6 +8,9 @@ pnpm-debug.log*
 lerna-debug.log*
 
 .venv/
+.env
+deploy/approval/*
+!deploy/approval/.gitkeep
 node_modules
 dist
 dist-ssr
