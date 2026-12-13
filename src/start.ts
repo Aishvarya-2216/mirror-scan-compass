@@ -2,7 +2,13 @@ import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/r
 
 import { renderErrorPage } from "./lib/error-page";
 
-const errorMiddleware = createMiddleware().server(async ({ next }) => {
+const errorMiddleware = createMiddleware().server(async ({ next, request }) => {
+  if (process.env["MIRROR_CLOUD"] === "1") {
+    const expected = process.env["MIRROR_GATEWAY_KEY"];
+    if (!expected || request.headers.get("x-mirror-gateway") !== expected) {
+      return new Response("Gateway required", { status: 403 });
+    }
+  }
   try {
     return await next();
   } catch (error) {

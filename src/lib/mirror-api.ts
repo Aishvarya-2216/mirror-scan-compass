@@ -82,3 +82,18 @@ export const startLiveRegression = createServerFn({ method: "POST", strict: fals
 export const startLiveSimulation = createServerFn({ method: "POST", strict: false })
   .validator(backend.liveSimulateRequestSchema)
   .handler(async ({ data }) => backend.liveSimulate(data, { signal: getRequest().signal }));
+
+export const listSites = createServerFn({ method: "GET", strict: false })
+  .handler(async () => backend.listSites({ signal: getRequest().signal }));
+
+export const addSite = createServerFn({ method: "POST", strict: false })
+  .validator(backend.addSiteSchema)
+  .handler(async ({ data }) => backend.addSite(data, { signal: getRequest().signal }));
+
+export const revokeSite = createServerFn({ method: "POST", strict: false })
+  .validator(backend.siteKeySchema)
+  .handler(async ({ data }) => backend.revokeSite(data, { signal: getRequest().signal }));
+
+export const inspectSite = createServerFn({ method: "POST", strict: false })
+  .validator(backend.siteKeySchema)
+  .handler(async ({ data }) => backend.inspectSite(data, { signal: getRequest().signal }));

@@ -1,6 +1,9 @@
 """Local-only FastAPI entry point. Run one worker so limits are shared."""
 
 import asyncio
+import os
+import secrets
+from pathlib import Path
 import re
 from collections import deque
 from collections.abc import AsyncIterator, Coroutine
@@ -45,6 +48,8 @@ from .personas.models import MAX_ACTIONS, SimulationRequest, SimulationResult
 from .policy import Blocked, Policy, Target, parse_url
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .scanner import scan
+from .inspection import Inspection, inspect_root
+from .sites import AddSite, Registry, Site, SiteKey, public_pins
 
 SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
@@ -107,6 +112,17 @@ class CrawlWithSuite(CrawlResult):
 def create_app() -> FastAPI:
     app = FastAPI(title="MIRROR", openapi_url=None, lifespan=lifespan)
     policy = Policy.from_env()
+    registry: Registry | None = None
+    token = os.getenv("MIRROR_SERVICE_TOKEN", "")
+    if os.getenv("MIRROR_CLOUD") == "1":
+        if not re.fullmatch("[a-f0-9]{64}", token) or policy.fixture_origin:
+            raise ValueError("Cloud mode requires a private service token and no live fixture exception.")
+        registry = Registry(
+            os.environ["MIRROR_OWNER"], policy,
+            Path(os.getenv("MIRROR_STATE", "/state/requests.json")),
+            Path(os.getenv("MIRROR_GRANTS", "/approval/grants.json")),
+            public_pins(os.getenv("MIRROR_EGRESS_IPV4", "")),
+        )
     running = asyncio.Lock()
     demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
@@ -125,6 +141,13 @@ def create_app() -> FastAPI:
             )
         ):
             return error(403, "Local access only.")
+        if registry is not None and request.url.path != "/health":
+            if not secrets.compare_digest(
+                request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()
+            ):
+                return error(401, "Private gateway required.")
+            if not request.url.path.startswith(("/api/v1/demo/", "/api/v1/sites")):
+                return error(403, "Use a reviewed website in cloud mode.")
         if request.method == "POST":
             if "origin" in request.headers:
                 return error(403, "Browser submissions are disabled.")
@@ -147,6 +170,8 @@ def create_app() -> FastAPI:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         # Validation errors can include secrets from a caller's URL.
+        if request.url.path.startswith("/api/v1/sites"):
+            return error(422, "Supply a bare HTTPS origin or a valid website ID.")
         if request.url.path == "/api/v1/simulate":
             return error(
                 422,
@@ -235,6 +260,33 @@ def create_app() -> FastAPI:
                 raise HTTPException(403, "Fixture request refused.") from exc
             except (OSError, BrowserError, httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise HTTPException(502, "The demonstration could not run.") from exc
+
+    if registry is not None:
+        sites = registry
+
+        @app.get("/api/v1/sites")
+        async def list_sites() -> list[Site]:
+            return sites.entries()
+
+        @app.post("/api/v1/sites/add")
+        async def add_site(body: AddSite) -> list[Site]:
+            return sites.add(body)
+
+        @app.post("/api/v1/sites/revoke")
+        async def revoke_site(body: SiteKey) -> list[Site]:
+            return sites.remove(body)
+
+        @app.post("/api/v1/sites/inspect")
+        async def inspect_site(body: SiteKey, request: Request) -> Inspection:
+            # Neither the caller nor the gateway can override the reviewed scope.
+            url = sites.require(body)
+            async with approved_target(ScanRequest(url=url, permission_confirmed=True)) as target:
+                if str(target.address) not in sites.pins or target.address.is_loopback:
+                    raise HTTPException(403, "DNS does not match the egress policy.")
+                sites.require(body)  # recheck after asynchronous DNS
+                result = await connected(request, inspect_root(target))
+                sites.require(body)  # do not release evidence after revocation
+                return result
 
     @app.get("/api/v1/demo/fixtures")
     async def demo_fixtures() -> DemoFixtureList:

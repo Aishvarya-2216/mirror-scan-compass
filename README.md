@@ -38,6 +38,8 @@ Open [New scan](http://127.0.0.1:5173/scan/new). The banner should read **Local 
 
 ### Cloud development
 
+See the [private Linux stack](docs/phase8a.md) for the authenticated Docker gateway, mobile access, and the separate administrator review required before passive website inspection.
+
 Run both services and the browser on the same private development machine. Use the provider's private desktop or a private SSH tunnel to the UI's loopback port. Disable automatic public port forwarding. Never publish the API, fixture server or the UI's server functions. A hosted static frontend alone cannot run this workflow. For environments without an interactive desktop, the CI workflow runs the same local stack headlessly.
 
 ## Show the product

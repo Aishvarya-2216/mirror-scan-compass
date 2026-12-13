@@ -1,0 +1,14 @@
+# Optional only after a dedicated, deny-by-default egress network is provisioned.
+services:
+  web:
+    networks:
+      private: {}
+      restricted: {}
+  scanner:
+    environment:
+      MIRROR_ALLOWED_ORIGINS: ${MIRROR_ALLOWED_ORIGINS:?exact reviewed HTTPS origins required}
+      MIRROR_EGRESS_IPV4: ${MIRROR_EGRESS_IPV4:?operator-approved public IPv4 pins required}
+networks:
+  restricted:
+    external: true
+    name: mirror-restricted

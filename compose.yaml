@@ -1,0 +1,71 @@
+name: mirror
+x-locked: &locked
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  stop_grace_period: 30s
+  pids_limit: 64
+  mem_limit: 384m
+  cpus: 0.5
+
+services:
+  gateway:
+    <<: *locked
+    image: mirror-web:8a
+    command: ["node", "gateway.mjs"]
+    ports: ["127.0.0.1:3400:3400"]
+    environment:
+      MIRROR_OWNER: ${MIRROR_OWNER:?configure owner}
+      MIRROR_PASSWORD_HASH: ${MIRROR_PASSWORD_HASH:?configure password digest}
+      MIRROR_GATEWAY_KEY: ${MIRROR_GATEWAY_KEY:?configure gateway secret}
+    networks: [edge, private]
+    depends_on:
+      scanner: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get({host:'127.0.0.1',port:3400,headers:{host:'127.0.0.1:3400'}},r=>process.exit(r.statusCode===401?0:1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  web:
+    <<: *locked
+    image: mirror-web:8a
+    build: .
+    networks: [private]
+    environment:
+      MIRROR_GATEWAY_KEY: ${MIRROR_GATEWAY_KEY:?configure gateway secret}
+      MIRROR_SERVICE_TOKEN: ${MIRROR_SERVICE_TOKEN:?configure private token}
+      MIRROR_BACKEND_URL: http://127.0.0.1:8765
+
+  scanner:
+    <<: *locked
+    build: backend
+    image: mirror-scanner:8a
+    network_mode: service:web
+    depends_on:
+      web: { condition: service_healthy }
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/seccomp.json
+    environment:
+      MIRROR_OWNER: ${MIRROR_OWNER:?configure owner}
+      MIRROR_SERVICE_TOKEN: ${MIRROR_SERVICE_TOKEN:?configure private token}
+      MIRROR_ALLOWED_ORIGINS: ""
+      MIRROR_EGRESS_IPV4: ""
+    volumes:
+      - registry:/state
+      - ./deploy/approval:/approval:ro
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    shm_size: 256m
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 192
+
+networks:
+  private:
+    internal: true
+  edge: {}
+volumes:
+  registry: {}

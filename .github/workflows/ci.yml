@@ -142,3 +142,58 @@ jobs:
 
       - name: Verify production build
         run: npm run build
+
+  containers:
+    name: Private Linux deployment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Create ephemeral test credentials
+        run: |
+          python - <<'PY'
+          import hashlib, os, secrets
+          password = secrets.token_hex(24)
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              print("MIRROR_OWNER=owner", file=output)
+              for key, value in {
+                  "CHECK_PASSWORD": password,
+                  "MIRROR_PASSWORD_HASH": hashlib.sha256(password.encode()).hexdigest(),
+                  "MIRROR_GATEWAY_KEY": secrets.token_hex(32),
+                  "MIRROR_SERVICE_TOKEN": secrets.token_hex(32),
+              }.items():
+                  print("::add-mask::" + value)
+                  print(f"{key}={value}", file=output)
+          PY
+      - name: Build private images and check health
+        run: |
+          docker compose build web scanner
+          docker compose up --no-build --pull never -d --wait --wait-timeout 150
+          test -z "$(docker port "$(docker compose ps -q scanner)")"
+          test -z "$(docker port "$(docker compose ps -q web)")"
+          test "$(docker compose port gateway 3400)" = 127.0.0.1:3400
+      - name: Verify sandboxed Chromium, quotas and private API
+        run: |
+          docker compose exec -T scanner sh -c 'echo "Scanner idle bytes $(cat /sys/fs/cgroup/memory.current)"'
+          docker compose exec -T scanner python - < deploy/check_container.py
+      - name: Verify authenticated production UI on mobile with real demo
+        run: |
+          # Give the UI driver the same non-root, sandbox-capable image. Its
+          # loopback points at the gateway, never at the scanner's network.
+          docker run --rm -i --init --network "container:$(docker compose ps -q gateway)" \
+            --cap-drop ALL --security-opt no-new-privileges --security-opt seccomp=deploy/seccomp.json \
+            --read-only --tmpfs /tmp:size=256m,mode=1777 --shm-size 256m --memory 1536m \
+            --cpus 1.5 --pids-limit 192 -e CHECK_PASSWORD -e MIRROR_OWNER -e MIRROR_GATEWAY_KEY \
+            -e MIRROR_SERVICE_TOKEN mirror-scanner:8a python - < deploy/check_mobile.py
+      - name: Report peak memory
+        if: always()
+        run: docker compose exec -T scanner sh -c 'echo "Scanner memory peak bytes $(cat /sys/fs/cgroup/memory.peak)"'
+      - if: failure()
+        run: docker compose logs --tail=40
+      - if: always()
+        run: docker compose down -v

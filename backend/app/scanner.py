@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from time import perf_counter
@@ -20,7 +21,7 @@ from playwright.async_api import (
 from playwright.async_api import Error as BrowserError
 
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
-from .network import Budget, Network, block_socket
+from .network import Budget, Network
 from .policy import Target
 
 MAX_EVENTS = 50
@@ -53,7 +54,7 @@ LINKS_SCRIPT = """
 
 @overload
 async def observe(
-    page: Page, network: Network, *, crawl: Literal[True]
+    page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0
 ) -> PageObservation: ...
 
 
@@ -64,7 +65,7 @@ async def observe(
 
 
 async def observe(
-    page: Page, network: Network, *, crawl: bool = False
+    page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -105,6 +106,10 @@ async def observe(
     if response is None:
         raise BrowserError("Navigation returned no HTTP response.")
 
+    if settle_ms:
+        # Only the passive inspection path requests a short, fixed observation
+        # window for delayed hydration. All network gates remain in force.
+        await asyncio.sleep(min(750, settle_ms) / 1000)
     title = await page.title()
     links = await page.evaluate(
         LINKS_SCRIPT,
@@ -153,7 +158,9 @@ async def browser_session(target: Target) -> AsyncIterator[Browser]:
             headless=True,
             # Only the explicitly enabled, trusted development fixture can
             # run on machines without Chromium's process sandbox.
-            chromium_sandbox=not target.address.is_loopback,
+            chromium_sandbox=os.getenv("MIRROR_CLOUD") == "1" or not target.address.is_loopback,
+            # Do not inherit service credentials into the browser process.
+            env={key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR") if key in os.environ},
             proxy={"server": "http://offline.invalid:80", "bypass": "<-loopback>"},
             args=[
                 "--host-resolver-rules=MAP * ~NOTFOUND",
@@ -169,6 +176,11 @@ async def browser_session(target: Target) -> AsyncIterator[Browser]:
             await playwright.stop()
 
 
+async def strip_cookie(request: httpx.Request) -> None:
+    # httpx maintains its own cookie jar even when Chromium gets no Set-Cookie.
+    request.headers.pop("cookie", None)
+
+
 @asynccontextmanager
 async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False
@@ -176,7 +188,8 @@ async def open_page(
     """Isolate cookies, storage and route handlers on every visit."""
     async with (
         httpx.AsyncClient(
-            trust_env=False, timeout=5, limits=httpx.Limits(max_connections=6)
+            trust_env=False, timeout=5, limits=httpx.Limits(max_connections=6),
+            event_hooks={"request": [strip_cookie]},
         ) as client,
         await browser.new_context(
             offline=True,
@@ -190,7 +203,7 @@ async def open_page(
         network = Network(target, client, budget)
         context.set_default_timeout(10_000)
         await context.route("**/*", network.handle)
-        await context.route_web_socket("**/*", block_socket)
+        await context.route_web_socket("**/*", network.block_websocket)
         yield await context.new_page(), network
 
 
