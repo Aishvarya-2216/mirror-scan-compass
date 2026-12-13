@@ -1,6 +1,9 @@
 name: mirror
 x-locked: &locked
   init: true
+  logging:
+    driver: local
+    options: { max-size: "5m", max-file: "3" }
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
@@ -13,25 +16,27 @@ x-locked: &locked
 services:
   gateway:
     <<: *locked
-    image: mirror-web:8a
+    image: mirror-web:${MIRROR_RELEASE:-8a}
     command: ["node", "gateway.mjs"]
-    ports: ["127.0.0.1:3400:3000"]
+    ports: ["127.0.0.1:3400:3400"]
     environment:
       MIRROR_OWNER: ${MIRROR_OWNER:?configure owner}
+      MIRROR_ORIGIN: ${MIRROR_ORIGIN:-http://127.0.0.1:3400}
+      MIRROR_RELEASE: ${MIRROR_RELEASE:-8a}
       MIRROR_PASSWORD_HASH: ${MIRROR_PASSWORD_HASH:?configure password digest}
       MIRROR_GATEWAY_KEY: ${MIRROR_GATEWAY_KEY:?configure gateway secret}
     networks: [edge, private]
     depends_on:
       scanner: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get({host:'127.0.0.1',port:3000,headers:{host:'127.0.0.1:3400'}},r=>process.exit(r.statusCode===401?0:1))"]
+      test: ["CMD", "node", "-e", "require('http').get({host:'127.0.0.1',port:3400,headers:{host:new URL(process.env.MIRROR_ORIGIN).host}},r=>process.exit(r.statusCode===401?0:1))"]
       interval: 5s
       timeout: 3s
       retries: 6
 
   web:
     <<: *locked
-    image: mirror-web:8a
+    image: mirror-web:${MIRROR_RELEASE:-8a}
     build: .
     networks: [private]
     environment:
@@ -42,7 +47,7 @@ services:
   scanner:
     <<: *locked
     build: backend
-    image: mirror-scanner:8a
+    image: mirror-scanner:${MIRROR_RELEASE:-8a}
     network_mode: service:web
     depends_on:
       web: { condition: service_healthy }

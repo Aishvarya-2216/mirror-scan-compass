@@ -12,13 +12,18 @@ if (
 const local = new URL(process.env.MIRROR_ORIGIN || "http://127.0.0.1:3400");
 if (
   local.origin !== (process.env.MIRROR_ORIGIN || "http://127.0.0.1:3400") ||
-  (local.protocol !== "https:" && local.hostname !== "127.0.0.1")
+  (local.protocol !== "https:" && local.origin !== "http://127.0.0.1:3400")
 )
   throw new Error("Invalid gateway origin");
 
 let failures = [];
 let posts = [];
 const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 }, (req, res) => {
+  res.on("finish", () => {
+    if (req.method === "POST" || (req.headers.authorization && res.statusCode >= 400)) {
+      console.info(JSON.stringify({event:"gateway", at:new Date().toISOString(), method:req.method, status:res.statusCode}));
+    }
+  });
   const reject = (status) => res.writeHead(status, { "Cache-Control": "no-store" }).end();
   if (req.headers.host !== local.host || !req.url.startsWith("/") || req.url.startsWith("//"))
     return reject(403);
@@ -52,7 +57,7 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
       return reject(413);
   }
   // Construct headers from scratch. Neither the password nor cookies go upstream.
-  const headers = { host: local.host, "x-mirror-gateway": key };
+  const headers = { host: local.host, "x-mirror-gateway": key, "x-forwarded-proto": local.protocol.slice(0,-1) };
   for (const name of [
     "accept",
     "content-type",
@@ -70,6 +75,7 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
         ...response.headers,
         "cache-control": "private, no-store",
         "x-frame-options": "DENY",
+        "x-mirror-version": process.env.MIRROR_RELEASE || "8a",
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
       });
@@ -85,5 +91,5 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
   req.pipe(upstream);
 });
 server.maxConnections = 64;
-server.listen(3000, "0.0.0.0");
+server.listen(3400, "0.0.0.0");
 for (const event of ["SIGINT", "SIGTERM"]) process.on(event, () => server.close());

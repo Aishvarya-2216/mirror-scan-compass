@@ -49,7 +49,7 @@ from .policy import Blocked, Policy, Target, parse_url
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .scanner import scan
 from .inspection import Inspection, inspect_root
-from .sites import AddSite, Registry, Site, SiteKey, public_pins
+from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
 
 SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
@@ -162,6 +162,11 @@ def create_app() -> FastAPI:
             if len(length) > 8 or int(length) > MAX_BODY_BYTES:
                 return error(413, "Request body is too large.")
         response = await call_next(request)
+        if registry is not None and request.method == "POST":
+            # Log only server-defined operation names. Never record a URL, ID or report.
+            route = request.scope.get("route")
+            operation = getattr(route, "name", "unknown")
+            print(f"owner_event operation={operation} status={response.status_code}", flush=True)
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -277,14 +282,16 @@ def create_app() -> FastAPI:
             return sites.remove(body)
 
         @app.post("/api/v1/sites/inspect")
-        async def inspect_site(body: SiteKey, request: Request) -> Inspection:
+        async def inspect_site(body: InspectionRequest, request: Request) -> Inspection:
             # Neither the caller nor the gateway can override the reviewed scope.
             url = sites.require(body)
             async with approved_target(ScanRequest(url=url, permission_confirmed=True)) as target:
                 if str(target.address) not in sites.pins or target.address.is_loopback:
                     raise HTTPException(403, "DNS does not match the egress policy.")
                 sites.require(body)  # recheck after asynchronous DNS
-                result = await connected(request, inspect_root(target))
+                result = await connected(
+                    request, inspect_root(target, mobile=body.mobile, generate_tests=body.generate_tests)
+                )
                 sites.require(body)  # do not release evidence after revocation
                 return result
 

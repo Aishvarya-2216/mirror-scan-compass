@@ -32,6 +32,10 @@ it("requires approval, sends only a selected ID and clears evidence on revoke", 
         load_duration_ms: 50,
         javascript_errors: [],
       },
+      graph: {
+        nodes: [{ url: site.origin, depth: 0, state: "scanned", status_code: 200 }],
+        edges: [],
+      },
       blocked: ["WebSocket blocked"],
       limitations: ["Incomplete rendering"],
       findings: [],
@@ -50,10 +54,11 @@ it("requires approval, sends only a selected ID and clears evidence on revoke", 
   fireEvent.click(screen.getByText("Refresh"));
   await screen.findByText("approved");
   fireEvent.click(screen.getByRole("radio"));
+  fireEvent.click(screen.getByLabelText(/Mobile viewport/));
   fireEvent.click(inspect);
   await screen.findByText("Incomplete rendering");
   expect(api.inspectSite).toHaveBeenCalledWith({
-    data: { id: site.id },
+    data: { id: site.id, mobile: true, generate_tests: false },
     signal: expect.any(AbortSignal),
   });
   fireEvent.click(screen.getByText("Revoke approval"));

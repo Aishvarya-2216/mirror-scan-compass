@@ -95,5 +95,5 @@ export const revokeSite = createServerFn({ method: "POST", strict: false })
   .handler(async ({ data }) => backend.revokeSite(data, { signal: getRequest().signal }));
 
 export const inspectSite = createServerFn({ method: "POST", strict: false })
-  .validator(backend.siteKeySchema)
+  .validator(backend.inspectionRequestSchema)
   .handler(async ({ data }) => backend.inspectSite(data, { signal: getRequest().signal }));
