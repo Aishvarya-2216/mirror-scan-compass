@@ -1,0 +1,67 @@
+name: Reviewed passive homepage
+on:
+  workflow_dispatch:
+    inputs:
+      confirmed_url:
+        description: Type the exact reviewed BrainDrainAI HTTPS homepage including trailing slash
+        required: true
+        type: string
+      owner_permission:
+        description: I have explicit owner permission for one passive homepage and its same-origin resources
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: reviewed-passive-homepage
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && inputs.owner_permission && inputs.confirmed_url == 'https://braindrainn.streamlit.app/'
+    environment: approved-passive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require independent scope review and an evidence encryption certificate
+        env:
+          REVIEW: ${{ secrets.PASSIVE_REVIEW_JSON }}
+          CERT: ${{ secrets.REPORT_RECIPIENT_PEM }}
+        run: |
+          test -n "$REVIEW" && test -n "$CERT" || exit 1
+          umask 077
+          printf '%s\n' "$CERT" > "$RUNNER_TEMP/recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/recipient.pem" -checkend 900 -noout
+          printf 'test' | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out /dev/null "$RUNNER_TEMP/recipient.pem"
+      - name: Build pinned scanner
+        run: docker build -t mirror-reviewed backend
+      - name: Approve exact scope and firewall the dedicated bridge
+        env:
+          REVIEW: ${{ secrets.PASSIVE_REVIEW_JSON }}
+          CONFIRMED_URL: ${{ inputs.confirmed_url }}
+        run: |
+          set -eu
+          pin=$(docker run --rm --network none --cap-drop ALL --read-only -e REVIEW -e CONFIRMED_URL mirror-reviewed python -c 'import os; from validation.external import reviewed_pin; print(reviewed_pin(os.environ["REVIEW"],os.environ["CONFIRMED_URL"]))' 2>/dev/null)
+          sudo bash deploy/egress.sh "$pin"
+      - name: Inspect once with no credentials or active interactions
+        env:
+          REVIEW: ${{ secrets.PASSIVE_REVIEW_JSON }}
+          CONFIRMED_URL: ${{ inputs.confirmed_url }}
+        run: |
+          set -euo pipefail
+          umask 077
+          timeout 60s docker run --rm --init --network mirror-restricted --read-only \
+            --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
+            --security-opt seccomp=deploy/seccomp.json --tmpfs /tmp:size=256m,mode=1777 \
+            --shm-size 256m --memory 1536m --cpus 1.5 --pids-limit 192 \
+            -e REVIEW -e CONFIRMED_URL mirror-reviewed python -m validation.external 2>/dev/null |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/report.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: encrypted-observations
+          path: ${{ runner.temp }}/report.cms
+          retention-days: 1
+          if-no-files-found: error

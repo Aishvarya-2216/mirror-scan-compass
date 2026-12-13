@@ -32,7 +32,7 @@ async def check():
         assert (
             await api.post(sites + "/add", json={"origin": "https://169.254.169.254"})
         ).status_code == 422
-    target = await _approve(site().origin, "/broken-link.html")
+    target = await _approve(site().origin, "/index.html")
     async with (
         browser_session(target) as browser,
         open_page(browser, target, Budget()) as (page, network),
@@ -41,6 +41,7 @@ async def check():
         assert result.status_code == 200 and result.screenshot_base64.startswith(
             "iVBOR"
         )
+        assert result.internal_links == [site().origin + "/missing.html"]
         count = rss = 0
         for path in Path("/proc").glob("[0-9]*/cmdline"):
             try:

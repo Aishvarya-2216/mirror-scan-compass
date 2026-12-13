@@ -176,3 +176,26 @@ async def test_inspect_is_passive(sites):
     )
     assert report.limitations
     assert all(bug.verification == "suspected" for bug in report.findings)
+
+
+def test_manual_validation_scope_without_network():
+    from validation.external import ROOT, reviewed_pin
+
+    review = {
+        "url": ROOT,
+        "scope": "passive-root",
+        "reference": "ticket",
+        "ipv4": PIN,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+    }
+    assert reviewed_pin(json.dumps(review), ROOT) == PIN
+    with pytest.raises(ValueError):
+        reviewed_pin(json.dumps(review), ORIGIN)
+    for change in (
+        {"url": ORIGIN},
+        {"scope": "anything"},
+        {"ipv4": "169.254.169.254"},
+        {"expires_at": "2020-01-01T00:00:00Z"},
+    ):
+        with pytest.raises(ValueError):
+            reviewed_pin(json.dumps({**review, **change}), ROOT)
