@@ -3,6 +3,8 @@ import { Globe2, ShieldCheck } from "lucide-react";
 import { addSite, inspectSite, listSites, revokeSite } from "@/lib/mirror-api";
 import type { ApiResult, Inspection, ManagedSite } from "@/lib/mirror-backend";
 import { pngDataUrl } from "@/lib/mirror-format";
+import { NavGraph } from "./nav-graph";
+import { RegressionPanel } from "./regression-panel";
 import { Pill, SectionCard, VerificationBadge } from "./mirror-bits";
 
 const button =
@@ -18,6 +20,8 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
   const [report, setReport] = useState<Inspection>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [generate, setGenerate] = useState(false);
   const active = useRef<AbortController | null>(null);
 
   const run = useCallback(
@@ -172,16 +176,48 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
           A disabled site still needs network clearance.
         </p>
         <p className="text-muted-foreground">
-          One desktop homepage with its permitted resources. No clicks, form submissions or saved
-          report history.
+          One homepage with its permitted resources. No clicks, form submissions or saved report
+          history.
         </p>
+        <fieldset className="space-y-2" disabled={busy}>
+          <legend className="font-medium">Inspection settings</legend>
+          <label className="flex min-h-11 items-center gap-2">
+            <input type="checkbox" checked={mobile} onChange={(e) => setMobile(e.target.checked)} />
+            Mobile viewport (390 × 844)
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={generate}
+              onChange={(e) => setGenerate(e.target.checked)}
+            />
+            Generate supported tests
+          </label>
+        </fieldset>
         <button
           className={primary + " w-full"}
           disabled={busy || !selected}
-          onClick={() => void run((signal) => inspectSite({ data: { id: selected }, signal }))}
+          onClick={() =>
+            void run((signal) =>
+              inspectSite({ data: { id: selected, mobile, generate_tests: generate }, signal }),
+            )
+          }
         >
           Inspect homepage
         </button>
+        {busy && (
+          <button
+            className={button + " w-full"}
+            onClick={() => {
+              active.current?.abort();
+              active.current = null;
+              setBusy(false);
+              setError("Stopped waiting. The scanner enforces a separate deadline.");
+            }}
+          >
+            Cancel request
+          </button>
+        )}
         <button className={button + " w-full"} onClick={onDemo}>
           Back to demonstration
         </button>
@@ -193,6 +229,8 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
 function InspectionReport({ report }: { report: Inspection }) {
   const { page, blocked, findings, limitations } = report;
   const image = pngDataUrl(report.screenshot_base64);
+  const [node, setNode] = useState(page.url);
+  const [confirmed, setConfirmed] = useState(false);
   return (
     <section
       className="space-y-3 break-words border-t border-border pt-5 text-xs leading-5 [overflow-wrap:anywhere]"
@@ -216,11 +254,38 @@ function InspectionReport({ report }: { report: Inspection }) {
         />
       )}
       <h4 className="font-semibold">Findings ({findings.length})</h4>
-      {findings.map((f) => (
-        <p key={f.fingerprint}>
-          <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
-        </p>
-      ))}
+      <label className="flex min-h-11 items-center gap-2">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(e) => setConfirmed(e.target.checked)}
+        />{" "}
+        Confirmed only
+      </label>
+      {findings
+        .filter((f) => !confirmed || f.verification === "confirmed")
+        .map((f) => (
+          <p key={f.fingerprint}>
+            <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
+          </p>
+        ))}
+      <p>
+        {report.mobile ? "Mobile" : "Desktop"} · Only the homepage was visited. Other nodes are
+        discovered links with query strings removed.
+      </p>
+      <NavGraph graph={report.graph} onSelect={setNode} selectedUrl={node} />
+      <p>
+        {node} · {node === page.url ? "Visited" : "Not visited"}
+      </p>
+      {report.suite && (
+        <>
+          <p>
+            Export supports confirmed homepage HTTP errors and mobile overflow only.{" "}
+            {findings.length - report.suite.generated} findings excluded. No automatic replay.
+          </p>
+          <RegressionPanel suite={report.suite} bugs={findings} />
+        </>
+      )}
       <details>
         <summary>JavaScript exceptions ({page.javascript_errors.length})</summary>
         {page.javascript_errors.map((e, i) => (

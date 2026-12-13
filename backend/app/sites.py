@@ -63,6 +63,11 @@ class SiteKey(BaseModel):
     id: str = Field(pattern="^[a-f0-9]{32}$")
 
 
+class InspectionRequest(SiteKey):
+    mobile: bool = False
+    generate_tests: bool = False
+
+
 class Registration(SiteKey, AddSite):
     owner: str
 

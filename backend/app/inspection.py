@@ -7,9 +7,16 @@ from pydantic import BaseModel, Field
 
 from .crawler import internal_links
 from .detection.engine import default_engine
-from .detection.models import BugFinding, Confidence, DetectionInput, VerificationStatus
+from .detection.models import (
+    BugCategory,
+    BugFinding,
+    Confidence,
+    DetectionInput,
+    VerificationStatus,
+)
 from .detection.signals import capture_signals
-from .models import PageObservation
+from .models import Edge, NavigationGraph, Node, PageObservation
+from .regression.api import RegressionSuite, build_suite
 from .network import Budget
 from .policy import Target
 from .scanner import browser_session, observe, open_page
@@ -17,6 +24,9 @@ from .scanner import browser_session, observe, open_page
 
 class Inspection(BaseModel):
     page: PageObservation
+    graph: NavigationGraph
+    suite: RegressionSuite | None = None
+    mobile: bool
     screenshot_base64: str
     requests_used: int
     response_bytes: int
@@ -34,20 +44,61 @@ def redact_url(raw: str) -> str:
         return "invalid resource"
 
 
-async def inspect_root(target: Target) -> Inspection:
+def passive_suite(page: PageObservation, findings: list[BugFinding]) -> RegressionSuite:
+    """Narrow exports to assertions needing no user text, selectors or interaction."""
+    supported = [
+        finding
+        for finding in findings
+        if finding.verification == VerificationStatus.confirmed
+        and finding.url == page.url
+        and (
+            finding.category == BugCategory.mobile_overflow
+            or (
+                finding.category == BugCategory.http_error
+                and page.status_code >= 400
+                and all(
+                    e.data.get("url", page.url) == page.url for e in finding.evidence
+                )
+            )
+        )
+    ]
+    return build_suite(supported, page.url)
+
+
+async def inspect_root(
+    target: Target, *, mobile: bool = False, generate_tests: bool = False
+) -> Inspection:
     budget = Budget()
     async with (
         browser_session(target) as browser,
-        open_page(browser, target, budget) as (page, network),
+        open_page(browser, target, budget, mobile=mobile) as (page, network),
     ):
         observation = await observe(page, network, crawl=True, settle_ms=750)
-        observation.internal_links = [
+        # Freeze event lists before processing. No additional document is visited.
+        observation = observation.model_copy(deep=True)
+        links = dict.fromkeys(
             redact_url(url)
             for url in internal_links(target, observation.internal_links)
-        ]
+        )
+        links.pop(observation.url, None)
+        observation.internal_links = list(links)
+        graph = NavigationGraph(
+            nodes=[
+                Node(
+                    url=observation.url,
+                    depth=0,
+                    state="scanned",
+                    status_code=observation.status_code,
+                ),
+                *(Node(url=url, depth=1) for url in links),
+            ],
+            edges=[Edge(source=observation.url, target=url) for url in links],
+        )
         for request in observation.failed_requests:
             request.url = redact_url(request.url)
-        signals = await capture_signals(page, observation)
+        signals = await capture_signals(
+            page, observation, device="mobile" if mobile else "desktop"
+        )
         screenshot = await page.screenshot(type="png")
         target.check_request(page.url)
         limitations = []
@@ -80,6 +131,9 @@ async def inspect_root(target: Target) -> Inspection:
                 finding.confidence = Confidence.low
         return Inspection(
             page=observation,
+            graph=graph,
+            mobile=mobile,
+            suite=passive_suite(observation, findings) if generate_tests else None,
             screenshot_base64=base64.b64encode(screenshot).decode("ascii"),
             requests_used=budget.requests,
             response_bytes=budget.bytes_read,

@@ -25,6 +25,7 @@
 import {
   apiErrorSchema,
   pageObservationSchema,
+  navigationGraphSchema,
   bugFindingSchema,
   crawlResultSchema,
   demoFixtureListSchema,
@@ -408,6 +409,9 @@ async function request<T>(
     if (response) {
       return fail("invalid", response.status, "The scanner returned a response MIRROR could not read.");
     }
+    if (readEnv("MIRROR_CLOUD") === "1") {
+      return fail("offline", 0, "The private scanner is starting or unavailable. Wait a moment and refresh.");
+    }
     return fail("offline", 0, "The MIRROR backend is unreachable. Start it on 127.0.0.1:8000.");
   } finally {
     linked.cleanup();
@@ -667,6 +671,9 @@ export type ManagedSite = z.infer<typeof sitesSchema>[number];
 
 const inspectionSchema = z.object({
   page: pageObservationSchema,
+  graph: navigationGraphSchema,
+  mobile: z.boolean(),
+  suite: regressionSuiteSchema.nullable(),
   screenshot_base64: z.string(),
   requests_used: z.number().int(),
   response_bytes: z.number().int(),
@@ -690,7 +697,9 @@ export function revokeSite(data: z.infer<typeof siteKeySchema>, options: CallOpt
   return request(sitesSchema, { path: "/api/v1/sites/revoke", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
 }
 
-export function inspectSite(data: z.infer<typeof siteKeySchema>, options: CallOptions = {}) {
+export const inspectionRequestSchema = siteKeySchema.extend({ mobile: z.boolean(), generate_tests: z.boolean() });
+
+export function inspectSite(data: z.infer<typeof inspectionRequestSchema>, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
     request(inspectionSchema, { path: "/api/v1/sites/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options));
 }
