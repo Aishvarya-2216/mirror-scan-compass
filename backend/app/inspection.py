@@ -19,7 +19,7 @@ from .models import Edge, NavigationGraph, Node, PageObservation
 from .regression.api import RegressionSuite, build_suite
 from .network import Budget
 from .policy import Target
-from .scanner import browser_session, observe, open_page
+from .scanner import MAX_SETTLE_MS, browser_session, observe, open_page
 
 
 class Inspection(BaseModel):
@@ -73,7 +73,9 @@ async def inspect_root(
         browser_session(target) as browser,
         open_page(browser, target, budget, mobile=mobile) as (page, network),
     ):
-        observation = await observe(page, network, crawl=True, settle_ms=750)
+        # A controlled fixture throws 2.5 s after load. Keep watching for that
+        # class of delayed failure inside the existing end-to-end deadline.
+        observation = await observe(page, network, crawl=True, settle_ms=MAX_SETTLE_MS)
         # Freeze event lists before processing. No additional document is visited.
         observation = observation.model_copy(deep=True)
         links = dict.fromkeys(

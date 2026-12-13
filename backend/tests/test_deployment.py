@@ -1,5 +1,7 @@
 """Browser and evidence checks using only repository-owned fixture documents."""
 
+import asyncio
+
 import pytest
 
 from app.inspection import inspect_root
@@ -36,3 +38,18 @@ async def test_passive_graph_does_not_visit_links(sites):
     assert result.graph.edges[0].target == site.origin + "/missing.html"
     assert site.hits == [path] and not other.hits
     assert result.suite is None and not result.findings
+
+
+@pytest.mark.anyio
+async def test_passive_inspection_captures_delayed_exception(sites):
+    """The delayed validation fixture throws 2.5 seconds after navigation."""
+    site, other = sites
+    path = "/validation/async.html"
+    target = await Policy.from_env().approve(parse_url(site.origin + path))
+    async with asyncio.timeout(15):
+        result = await inspect_root(target, generate_tests=True)
+    assert result.page.status_code == 200
+    assert result.page.javascript_errors == ["Late update failed"]
+    assert [bug.category.value for bug in result.findings] == ["javascript_exception"]
+    assert result.suite is not None and result.suite.generated == 0
+    assert site.hits == [path] and not other.hits

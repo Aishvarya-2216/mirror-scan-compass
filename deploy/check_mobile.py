@@ -73,13 +73,63 @@ with sync_playwright() as pw:
         page.get_by_role("button", name="Run demonstration scan").click()
         page.get_by_role("list", name="Detected issues").wait_for(timeout=150000)
         page.get_by_text("Broken internal link").first.wait_for()
+        missing = page.locator('button[title$="/missing.html"]')
+        missing.click()
+        expect(missing).to_have_attribute("aria-pressed", "true")
+        page.get_by_label("Search issues").fill("Broken internal link")
+        page.get_by_role("list", name="Detected issues").get_by_text(
+            "Broken internal link"
+        ).first.wait_for()
+        page.get_by_label("Search issues").fill("")
         page.get_by_text("Inspect start page screenshot").click()
         page.wait_for_function(
             "document.querySelector('details img')?.naturalWidth > 0"
         )
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
-        print(
-            "Verified mobile gateway, pending site rejection, removal, fixture findings and screenshot."
+        page.context.grant_permissions(
+            ["clipboard-read", "clipboard-write"], origin=origin
         )
+        page.get_by_role("button", name="Copy code", exact=True).click()
+        page.get_by_text("Copied", exact=True).first.wait_for()
+        with page.expect_download() as event:
+            page.get_by_role("button", name="Download .spec.ts").click()
+        source = event.value.path().read_text()
+        assert (
+            "@playwright/test" in source
+            and "expect(" in source
+            and "/missing.html" in source
+        )
+        assert page.evaluate("navigator.clipboard.readText()") == source
+        page.get_by_role("button", name="Run the replay").click()
+        page.get_by_text("8 reproduced the bug", exact=True).wait_for(timeout=195000)
+        page.get_by_text("8 passed on the corrected fixture", exact=True).wait_for()
+        page.goto(origin + "/dashboard")
+        page.get_by_text("Clear session history").wait_for()
+        print(
+            "Verified mobile sign-in, pending site denial, removal, findings, graph, filter, PNG, clipboard, download, replay and history."
+        )
+        desktop = browser.new_page(
+            http_credentials={
+                "username": auth[0],
+                "password": auth[1],
+                "origin": origin,
+            },
+            viewport={"width": 1440, "height": 900},
+            service_workers="block",
+        )
+        desktop.route(
+            "**/*",
+            lambda route: (
+                route.continue_()
+                if route.request.url.startswith(origin + "/")
+                else route.abort()
+            ),
+        )
+        desktop.goto(origin + "/scan/new")
+        desktop.get_by_label("Case", exact=True).wait_for()
+        desktop.get_by_role("button", name="Run demonstration scan").click()
+        desktop.get_by_role("button", name="Cancel and stop waiting").click()
+        desktop.get_by_text("The run was cancelled", exact=False).wait_for()
+        print("Verified desktop production client and user cancellation.")
     finally:
         browser.close()

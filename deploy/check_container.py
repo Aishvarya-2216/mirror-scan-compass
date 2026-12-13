@@ -1,6 +1,8 @@
 """Run via docker compose exec -T scanner python - < deploy/check_container.py."""
 
 import asyncio
+import base64
+import time
 import os
 from pathlib import Path
 
@@ -10,6 +12,21 @@ from app.demo.api import _approve
 from app.demo.fixtures import site
 from app.network import Budget
 from app.scanner import browser_session, observe, open_page
+
+
+async def sample_cpu(samples, cgroup):
+    def usage():
+        values = dict(
+            line.split() for line in (cgroup / "cpu.stat").read_text().splitlines()
+        )
+        return int(values["usage_usec"])
+
+    before, cpu = time.monotonic(), usage()
+    while True:
+        await asyncio.sleep(0.1)
+        after, new_cpu = time.monotonic(), usage()
+        samples.append((new_cpu - cpu) / 10000 / (after - before))
+        before, cpu = after, new_cpu
 
 
 async def check():
@@ -32,12 +49,14 @@ async def check():
         assert (
             await api.post(sites + "/add", json={"origin": "https://169.254.169.254"})
         ).status_code == 422
+    samples = []
+    monitor = asyncio.create_task(sample_cpu(samples, cgroup))
+    start = time.monotonic()
     target = await _approve(site().origin, "/index.html")
-    async with (
-        browser_session(target) as browser,
-        open_page(browser, target, Budget()) as (page, network),
-    ):
-        result = await observe(page, network)
+    async with browser_session(target) as browser:
+        print(f"Browser bootstrap ms {1000 * (time.monotonic() - start):.1f}")
+        async with open_page(browser, target, Budget()) as (page, network):
+            result = await observe(page, network)
         assert result.status_code == 200 and result.screenshot_base64.startswith(
             "iVBOR"
         )
@@ -65,6 +84,45 @@ async def check():
         print(
             f"Chromium RSS sum at capture {rss / 2**20:.1f} MiB across {count} processes (includes shared pages)."
         )
+
+    assert not browser.is_connected()
+    print(f"Browser through cleanup ms {1000 * (time.monotonic() - start):.1f}")
+    async with httpx.AsyncClient(
+        base_url="http://127.0.0.1:8765",
+        trust_env=False,
+        headers={"authorization": "Bearer " + os.environ["MIRROR_SERVICE_TOKEN"]},
+        timeout=60,
+    ) as api:
+        # Controlled fixture only. One concurrent request must be rejected.
+        async def scan():
+            return await api.post(
+                "/api/v1/demo/scan",
+                json={
+                    "path": "/index.html",
+                    "include_screenshot": True,
+                    "include_regression": True,
+                },
+            )
+
+        pair = await asyncio.gather(scan(), scan())
+        assert sorted(r.status_code for r in pair) == [200, 429]
+        for response in [next(r for r in pair if r.status_code == 200), await scan()]:
+            response.raise_for_status()
+            data = response.json()
+            png = base64.b64decode(data["screenshot_base64"], validate=True)
+            assert png.startswith(b"\x89PNG") and data["suite"]["generated"] > 0
+            assert any(b["category"] == "broken_link" for b in data["crawl"]["bugs"])
+            print(
+                f"Demo API ms {response.elapsed.total_seconds() * 1000:.1f}, JSON bytes {len(response.content)}, PNG bytes {len(png)}"
+            )
+    monitor.cancel()
+    await asyncio.gather(monitor, return_exceptions=True)
+    print(
+        f"Scanner sampled peak CPU {max(samples):.1f}% of one core at ~100 ms, including probe"
+    )
+    print(
+        "Verified cleanup, overlap denial (429), next scan and generated fixture tests."
+    )
 
 
 asyncio.run(check())
