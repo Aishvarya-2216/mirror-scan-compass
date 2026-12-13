@@ -697,12 +697,8 @@
 			],
 			"action": "SCMP_ACT_ALLOW",
 			"args": [],
-			"comment": "",
-			"includes": {
-				"caps": [
-					"CAP_SYS_CHROOT"
-				]
-			},
+			"comment": "Chromium zygote needs chroot inside its own user namespace. The parent has no capabilities.",
+			"includes": {},
 			"excludes": {}
 		},
 		{

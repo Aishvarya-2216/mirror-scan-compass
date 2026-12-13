@@ -156,14 +156,19 @@ jobs:
           python-version: "3.12"
       - name: Create ephemeral test credentials
         run: |
-          python - <<'PY' >> "$GITHUB_ENV"
-          import hashlib, secrets
+          python - <<'PY'
+          import hashlib, os, secrets
           password = secrets.token_hex(24)
-          print("CHECK_PASSWORD=" + password)
-          print("MIRROR_PASSWORD_HASH=" + hashlib.sha256(password.encode()).hexdigest())
-          print("MIRROR_OWNER=owner")
-          print("MIRROR_GATEWAY_KEY=" + secrets.token_hex(32))
-          print("MIRROR_SERVICE_TOKEN=" + secrets.token_hex(32))
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              print("MIRROR_OWNER=owner", file=output)
+              for key, value in {
+                  "CHECK_PASSWORD": password,
+                  "MIRROR_PASSWORD_HASH": hashlib.sha256(password.encode()).hexdigest(),
+                  "MIRROR_GATEWAY_KEY": secrets.token_hex(32),
+                  "MIRROR_SERVICE_TOKEN": secrets.token_hex(32),
+              }.items():
+                  print("::add-mask::" + value)
+                  print(f"{key}={value}", file=output)
           PY
       - name: Build private images and check health
         run: |
