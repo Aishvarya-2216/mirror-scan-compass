@@ -233,6 +233,8 @@ class DynamicRegistry:
         now: datetime | None = None,
     ) -> tuple[bool, str, WebsiteRecord]:
         site = self.get_website(site_id, owner=owner, now=now)
+        if site.verification_status == "revoked":
+            raise RegistryError("Revoked websites cannot complete verification.")
         row = self._conn.execute(
             "SELECT * FROM challenges WHERE website_id = ?", (site.id,)
         ).fetchone()
