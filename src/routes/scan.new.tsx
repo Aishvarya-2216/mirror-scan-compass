@@ -45,7 +45,7 @@ function NewScanPage() {
       <PageHeading
         eyebrow="SESSION CONFIGURATION"
         title="New scan"
-        description="Every request below goes through a server function to the local scanner. Nothing in the browser ever talks to the backend directly."
+        description="Try a reviewed demo or choose an approved website. MIRROR sends requests through the private scanner."
       />
       <ScanWorkbench
         key={draft ? "draft" : "url"}

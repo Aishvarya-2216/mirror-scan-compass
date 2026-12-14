@@ -114,7 +114,10 @@ export function FindingDetail({ bug, page, screenshot, screenshotCaption }: Find
           <p className="flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground"><TerminalSquare className="size-3" /> JavaScript errors observed</p>
           <div className="mt-2 space-y-1.5">
             {jsErrors.map((entry) => (
-              <p key={entry.message} className="break-words rounded-lg border border-border bg-[#0c0d12] px-3 py-2 font-mono text-[9px] leading-5 text-critical">
+              <p
+                key={entry.message}
+                className="break-words rounded-lg border border-border bg-background px-3 py-2 font-mono text-[9px] leading-5 text-critical"
+              >
                 {entry.message}
               </p>
             ))}

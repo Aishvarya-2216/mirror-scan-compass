@@ -552,7 +552,10 @@ function RunReport({ run, sample }: { run: ScanRun; sample: boolean }) {
           ) : (
             <ul className="space-y-2">
               {javascriptErrors.map((entry) => (
-                <li key={entry.message} className="rounded-lg border border-border bg-[#0c0d12] px-3 py-2.5">
+                <li
+                  key={entry.message}
+                  className="rounded-lg border border-border bg-background px-3 py-2.5"
+                >
                   <p className="break-words font-mono text-[9px] leading-5 text-critical">{entry.message}</p>
                   <p className="mt-1 break-all font-mono text-[8px] text-muted-foreground">{entry.url}</p>
                 </li>

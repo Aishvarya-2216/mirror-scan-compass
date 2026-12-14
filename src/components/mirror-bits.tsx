@@ -183,7 +183,7 @@ export function KeyValueRow({ label, value, mono = false }: { label: string; val
 
 export function CodeBlock({ filename, code, meta }: { filename: string; code: string; meta?: string }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-[#0c0d12]">
+    <div className="overflow-hidden rounded-lg border border-border bg-background">
       <div className="flex items-center justify-between border-b border-border/70 px-3 py-2 font-mono text-[9px] text-muted-foreground">
         <span>{filename}</span>
         {meta && <span>{meta}</span>}

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 682 590" fill="none">
+  <title>MIRROR</title>
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2=".84" y2="1">
+      <stop stop-color="#252931"/><stop offset=".36" stop-color="#dbe0e8"/>
+      <stop offset=".58" stop-color="#717882"/><stop offset=".86" stop-color="#fafcff"/>
+      <stop offset="1" stop-color="#656872"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".4" y2="1">
+      <stop stop-color="#fff"/><stop offset=".42" stop-color="#7f858e"/>
+      <stop offset=".67" stop-color="#262932"/><stop offset="1" stop-color="#d4dae1"/>
+    </linearGradient>
+    <linearGradient id="smoke" x1="0" y1="1" x2=".72" y2="0">
+      <stop stop-color="#13161c"/><stop offset=".43" stop-color="#353a44"/>
+      <stop offset=".7" stop-color="#666e7a"/><stop offset=".91" stop-color="#f0f5ff"/>
+    </linearGradient>
+    <path id="wing" d="M5 51 Q5 -17 65 23 L307 190 Q334 209 334 234 V427 L74 572 Q5 610 5 539 Z"/>
+    <clipPath id="left"><use href="#wing"/></clipPath>
+    <clipPath id="right"><use href="#wing" transform="translate(682 0) scale(-1 1)"/></clipPath>
+  </defs>
+  <g clip-path="url(#left)">
+    <path fill="url(#smoke)" d="M0 0h341v590H0z"/>
+    <path fill="url(#steel)" stroke="#e4ebf5" stroke-width="3" d="M0 447 334 213v377H0z"/>
+  </g>
+  <g clip-path="url(#right)">
+    <path fill="url(#steel)" d="M340 0h342v590H340z"/>
+    <path fill="url(#smoke)" transform="rotate(180 512 365)" d="M340 588 682 350V120H340z"/>
+  </g>
+  <g stroke="url(#edge)" stroke-width="7"><use href="#wing"/><use href="#wing" transform="translate(682 0) scale(-1 1)"/></g>
+</svg>
