@@ -1,0 +1,15 @@
+[Unit]
+Description=MIRROR Private Website Testing Stack
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/mirror-scan-compass
+ExecStart=/usr/bin/docker compose -f compose.yaml up -d --wait --wait-timeout 150 --pull never --no-build
+ExecStop=/usr/bin/docker compose -f compose.yaml down
+TimeoutStartSec=240
+
+[Install]
+WantedBy=multi-user.target

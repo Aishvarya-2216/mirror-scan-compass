@@ -1,0 +1,49 @@
+"""Phase 10B security tests: SSRF, metadata, DNS rebinding, and redirect enforcement."""
+
+import pytest
+
+from app.egress_proxy import EgressBlockedError, EgressPolicy
+
+
+def test_blocks_private_and_metadata_ips_from_dns() -> None:
+    for bad_ip in ("127.0.0.1", "10.0.0.5", "192.168.1.10", "169.254.169.254", "168.63.129.16", "::1"):
+        policy = EgressPolicy(resolver=lambda _h, _p, ip=bad_ip: [ip])
+        with pytest.raises(EgressBlockedError):
+            policy.validate_destination("https://example.com/")
+
+
+def test_blocks_dns_rebinding_mixed_public_and_private() -> None:
+    policy = EgressPolicy(resolver=lambda _h, _p: ["93.184.216.34", "169.254.169.254"])
+    with pytest.raises(EgressBlockedError):
+        policy.validate_destination("https://example.com/")
+
+
+def test_allows_and_pins_public_ip_within_scope() -> None:
+    policy = EgressPolicy(
+        allowed_hosts=frozenset({"example.com"}),
+        resolver=lambda _h, _p: ["93.184.216.34"],
+    )
+    decision = policy.validate_destination("https://example.com/docs")
+    assert decision.host == "example.com"
+    assert decision.port == 443
+    assert decision.pinned_ip == "93.184.216.34"
+
+
+def test_blocks_unsafe_redirect_and_out_of_scope_host() -> None:
+    policy = EgressPolicy(
+        allowed_hosts=frozenset({"example.com"}),
+        resolver=lambda _h, _p: ["93.184.216.34"],
+    )
+    with pytest.raises(EgressBlockedError):
+        policy.validate_redirect("http://169.254.169.254/latest/meta-data/")
+    with pytest.raises(EgressBlockedError):
+        policy.validate_redirect("https://evil.example.org/")
+
+
+def test_fails_closed_when_dns_errors() -> None:
+    def failing_resolver(_h: str, _p: int) -> list[str]:
+        raise OSError("DNS unavailable")
+
+    policy = EgressPolicy(resolver=failing_resolver)
+    with pytest.raises(EgressBlockedError):
+        policy.validate_destination("https://example.com/")

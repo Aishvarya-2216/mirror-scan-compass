@@ -1,0 +1,15 @@
+# Phase 10B: Policy-enforcing egress proxy overlay.
+# Scanner remains on `network_mode: service:web` (internal `private` network only).
+services:
+  egress-proxy:
+    image: mirror-scanner:${MIRROR_RELEASE:-8a}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    networks: [private, edge]
+    command: ["python", "-m", "app.egress_proxy"]
