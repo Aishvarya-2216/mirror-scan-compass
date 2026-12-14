@@ -12,7 +12,7 @@ import type {
 import { pngDataUrl } from "@/lib/mirror-format";
 import { NavGraph } from "./nav-graph";
 import { RegressionPanel } from "./regression-panel";
-import { Pill, SectionCard, VerificationBadge } from "./mirror-bits";
+import { CodeBlock, DownloadButton, Pill, SectionCard, VerificationBadge } from "./mirror-bits";
 
 const button =
   "min-h-11 rounded-lg border border-border px-4 text-xs font-medium hover:bg-muted disabled:opacity-50";
@@ -470,6 +470,26 @@ function InspectionReport({ report }: { report: Inspection }) {
           </p>
           <RegressionPanel suite={report.suite} bugs={findings} />
         </>
+      )}
+      {report.portable_specs && report.portable_specs.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-semibold">Portable Playwright specs ({report.portable_specs.length})</h4>
+            <DownloadButton
+              filename="mirror-portable.spec.ts"
+              content={report.portable_specs.join("\n")}
+              label="Download portable .spec.ts"
+            />
+          </div>
+          {report.portable_specs.map((specCode, idx) => (
+            <CodeBlock
+              key={idx}
+              filename={`portable-finding-${idx + 1}.spec.ts`}
+              code={specCode}
+              meta="MIRROR_BASE_URL"
+            />
+          ))}
+        </div>
       )}
       <details>
         <summary>JavaScript exceptions ({page.javascript_errors.length})</summary>

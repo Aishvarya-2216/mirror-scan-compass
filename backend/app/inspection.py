@@ -138,6 +138,7 @@ async def inspect_root(
                                 title=finding.title,
                                 base_url=f"{target.url.scheme}://{target.url.host}",
                                 path=target.url.path or "/",
+                                category=finding.category.value,
                                 expected_status=200,
                                 mobile=mobile,
                             )
