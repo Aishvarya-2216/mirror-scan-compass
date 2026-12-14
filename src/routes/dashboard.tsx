@@ -84,16 +84,7 @@ function DashboardPage() {
       <PageHeading
         eyebrow="SESSION OVERVIEW"
         title="Overview"
-        description="A quick read on the paths you’ve explored and the rough edges you’ve found."
-        action={
-          <Link
-            to="/scan/new"
-            search={{ url: undefined }}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:brightness-110"
-          >
-            <ScanLine className="size-4" /> New scan
-          </Link>
-        }
+        description="Review the pages you explored, the issues you found and the tests you generated."
       />
 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/50 px-4 py-3">
@@ -129,7 +120,7 @@ function DashboardPage() {
         <EmptyState
           icon={<ScanLine className="size-4" />}
           title="No scans in this session yet"
-          description="Overview counts only the runs this browser session has actually performed. Nothing is stored on a server, and nothing is invented to fill the space."
+          description="Run a demo to see findings here, or explore a sample report. Your scan history stays in this browser session."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Link

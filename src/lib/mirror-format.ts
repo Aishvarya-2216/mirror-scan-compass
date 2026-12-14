@@ -45,10 +45,10 @@ const SEVERITY_CLASS: Record<Severity, string> = {
 
 const SEVERITY_DOT: Record<Severity, string> = {
   critical: "bg-critical",
-  high: "bg-critical",
-  medium: "bg-warning",
-  low: "bg-primary",
-  info: "bg-muted-foreground",
+  high: "severity-high",
+  medium: "severity-medium",
+  low: "severity-low",
+  info: "severity-info",
 };
 
 export function severityLabel(severity: Severity): string {

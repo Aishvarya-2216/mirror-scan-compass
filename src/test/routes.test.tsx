@@ -12,16 +12,32 @@
  */
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { RouterProvider, createMemoryHistory, createRouter, type RootRouteOptions } from "@tanstack/react-router";
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRouter,
+  type RootRouteOptions,
+} from "@tanstack/react-router";
 import { QueryClient } from "@tanstack/react-query";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/mirror-api", () => ({
-  fetchHealth: vi.fn(async () => ({ ok: true, data: { status: "ok", service: "mirror", version: "0" } })),
-  fetchDemoFixtures: vi.fn(async () => ({ ok: true, data: { fixtures: ["buggy", "corrected"], cases: [] } })),
+  fetchHealth: vi.fn(async () => ({
+    ok: true,
+    data: { status: "ok", service: "mirror", version: "0" },
+  })),
+  fetchDemoFixtures: vi.fn(async () => ({
+    ok: true,
+    data: { fixtures: ["buggy", "corrected"], cases: [] },
+  })),
   fetchScannerConfig: vi.fn(async () => ({
     ok: true,
-    data: { backendConfigured: true, liveEnabled: false, approvedTargets: [], limits: { maxDepth: 4, maxPages: 20, maxUrlLength: 2048 } },
+    data: {
+      backendConfigured: true,
+      liveEnabled: false,
+      approvedTargets: [],
+      limits: { maxDepth: 4, maxPages: 20, maxUrlLength: 2048 },
+    },
   })),
   startDemoScan: vi.fn(),
   startDemoRegression: vi.fn(),
@@ -60,6 +76,36 @@ beforeEach(() => {
   clearHistory();
 });
 
+describe("MIRROR landing page", () => {
+  it("keeps the logo and navigation usable without WebGL", async () => {
+    mountAt("/");
+    const header = await screen.findByRole("banner");
+    const home = within(header).getByRole("link", { name: "MIRROR home" });
+    expect(home.querySelector("img")).toHaveAttribute("src", "/mirror.svg");
+    expect(screen.queryByRole("button", { name: "Pause sculpture animation" })).toBeNull();
+    const toggle = within(header).getByRole("button", { name: "Open navigation" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    expect(nav.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/dashboard");
+    fireEvent.click(nav.getByRole("link", { name: "Sample report" }));
+    expect(await screen.findByText("DEMO REPORT · SAMPLE DATA")).toBeInTheDocument();
+  });
+
+  it("hands a private draft to the workbench without putting it in the URL", async () => {
+    const router = mountAt("/");
+    const draft = "https://fixture.invalid/private?token=local";
+    fireEvent.change(await screen.findByLabelText("Website URL"), { target: { value: draft } });
+    fireEvent.click(screen.getByRole("button", { name: "Explore MIRROR" }));
+    await screen.findByText("No approved target is configured in this environment.");
+    fireEvent.click(screen.getByRole("button", { name: /^Live scan/ }));
+    expect(await screen.findByLabelText("Website URL")).toHaveValue(draft);
+    expect(router.state.location.href).toBe("/scan/new");
+    expect(screen.getByRole("button", { name: "Start live scan" })).toBeDisabled();
+  });
+});
+
 describe("Results page", () => {
   it("renders a stored run from the backend, not sample data", async () => {
     saveRun(makeRun({ id: "run-1", label: "Demonstration · broken-link" }));
@@ -70,7 +116,9 @@ describe("Results page", () => {
     expect(screen.queryByText("DEMO REPORT · SAMPLE DATA")).toBeNull();
     expect(screen.queryByText("sample report")).toBeNull();
     // The run says plainly that nothing is persisted.
-    expect(screen.getByText(/no screenshot or page content is written to disk/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/no screenshot or page content is written to disk/i),
+    ).toBeInTheDocument();
   });
 
   it("labels the sample report as sample data when no run was requested", async () => {
@@ -93,8 +141,19 @@ describe("Results page", () => {
   it("filters real findings by search text and by severity", async () => {
     const crawl = makeCrawl({
       bugs: [
-        makeBug({ fingerprint: "fp-alpha", title: "Alpha link is broken", severity: "critical", verification: "confirmed" }),
-        makeBug({ fingerprint: "fp-beta", title: "Beta heading is missing", category: "missing_accessible_name", severity: "low", verification: "suspected" }),
+        makeBug({
+          fingerprint: "fp-alpha",
+          title: "Alpha link is broken",
+          severity: "critical",
+          verification: "confirmed",
+        }),
+        makeBug({
+          fingerprint: "fp-beta",
+          title: "Beta heading is missing",
+          category: "missing_accessible_name",
+          severity: "low",
+          verification: "suspected",
+        }),
       ],
     });
     saveRun(makeRun({ id: "run-2", crawl }));
@@ -104,7 +163,9 @@ describe("Results page", () => {
     expect(within(list).getAllByRole("button")).toHaveLength(2);
     expect(screen.getByText("2 ISSUES")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search issues" }), { target: { value: "alpha" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search issues" }), {
+      target: { value: "alpha" },
+    });
     expect(within(list).getAllByRole("button")).toHaveLength(1);
     expect(within(list).getByText("Alpha link is broken")).toBeInTheDocument();
 
@@ -120,11 +181,20 @@ describe("Results page", () => {
   });
 
   it("reports an empty run as a real result rather than missing data", async () => {
-    saveRun(makeRun({ id: "run-3", crawl: makeCrawl({ bugs: [], findings: [], graph: { nodes: [], edges: [] } }) }));
+    saveRun(
+      makeRun({
+        id: "run-3",
+        crawl: makeCrawl({ bugs: [], findings: [], graph: { nodes: [], edges: [] } }),
+      }),
+    );
     mountAt("/results?run=run-3");
 
-    expect(await screen.findByText("The detection engine found nothing to report for this run.")).toBeInTheDocument();
-    expect(screen.getByText(/The detection engine reported no issues for this run/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText("The detection engine found nothing to report for this run."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/The detection engine reported no issues for this run/i),
+    ).toBeInTheDocument();
     expect(screen.getByText("No pages discovered yet")).toBeInTheDocument();
     expect(screen.getByText("No regression suite for this run")).toBeInTheDocument();
   });
@@ -165,7 +235,9 @@ describe("Dashboard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sample data" }));
 
     expect(screen.getByText("Demo data")).toBeInTheDocument();
-    expect(screen.getByText(/Illustrative numbers for exploring the interface/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Illustrative numbers for exploring the interface/i),
+    ).toBeInTheDocument();
     expect(screen.getAllByText("SAMPLE DATA").length).toBeGreaterThan(0);
     expect(screen.queryByText("Real runs")).toBeNull();
   });
@@ -182,7 +254,11 @@ describe("Dashboard", () => {
   it("offers both a desktop and a mobile workspace navigation", async () => {
     mountAt("/dashboard");
 
-    expect(await screen.findByRole("navigation", { name: "Workspace navigation" })).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Mobile workspace navigation" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("navigation", { name: "Workspace navigation" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Mobile workspace navigation" }),
+    ).toBeInTheDocument();
   });
 });

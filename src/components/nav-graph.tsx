@@ -43,27 +43,47 @@ export function NavGraph({ graph, countsByUrl = {}, selectedUrl = null, onSelect
     );
   }
 
-
   return (
     <div className="min-w-0">
       <div className="overflow-x-auto rounded-lg border border-border/75 bg-background/75">
         <div className="relative" style={{ width: layout.width, height: layout.height }}>
-          <svg className="absolute inset-0" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} fill="none" aria-hidden="true">
+          <svg
+            className="absolute inset-0"
+            width={layout.width}
+            height={layout.height}
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            fill="none"
+            aria-hidden="true"
+          >
             {layout.edges.map((edge) => (
               <path
                 key={`${edge.from}->${edge.to}`}
                 d={edge.path}
-                stroke={edge.broken ? "var(--critical)" : "var(--border)"}
+                stroke={edge.broken ? "var(--critical)" : "var(--muted-text)"}
                 strokeWidth={edge.broken ? 1.8 : 1.5}
-                strokeDasharray={edge.broken ? "5 5" : "4 5"}
+                strokeDasharray={edge.broken ? "5 5" : "none"}
                 markerEnd={edge.broken ? "url(#mirror-arrow-broken)" : "url(#mirror-arrow)"}
               />
             ))}
             <defs>
-              <marker id="mirror-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-                <path d="M0 0 L7 3.5 L0 7 z" fill="var(--border)" />
+              <marker
+                id="mirror-arrow"
+                markerWidth="7"
+                markerHeight="7"
+                refX="6"
+                refY="3.5"
+                orient="auto"
+              >
+                <path d="M0 0 L7 3.5 L0 7 z" fill="var(--muted-text)" />
               </marker>
-              <marker id="mirror-arrow-broken" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+              <marker
+                id="mirror-arrow-broken"
+                markerWidth="7"
+                markerHeight="7"
+                refX="6"
+                refY="3.5"
+                orient="auto"
+              >
                 <path d="M0 0 L7 3.5 L0 7 z" fill="var(--critical)" />
               </marker>
             </defs>
@@ -84,17 +104,26 @@ export function NavGraph({ graph, countsByUrl = {}, selectedUrl = null, onSelect
                 style={{ left: node.x, top: node.y }}
                 className={`absolute z-10 w-[130px] -translate-x-1/2 -translate-y-1/2 rounded-lg border px-2.5 py-2 text-left shadow-md transition sm:w-[150px] ${
                   broken
-                    ? "border-critical/40 bg-critical/10"
+                    ? "border-critical/40 bg-secondary"
                     : selected
                       ? "border-primary/60 bg-card"
                       : "border-border bg-card/95 hover:border-primary/35"
                 }`}
               >
                 <span className="flex items-center gap-1.5">
-                  <span className={`size-1.5 shrink-0 rounded-full ${nodeStateDot(node.state)}`} />
-                  <span className="truncate font-mono text-[10px] font-semibold">{shortPath(node.url)}</span>
+                  <span
+                    aria-hidden="true"
+                    data-state={node.state}
+                    className={`node-mark ${nodeStateDot(node.state)}`}
+                  />
+                  <span className="truncate font-mono text-[10px] font-semibold">
+                    {shortPath(node.url)}
+                  </span>
                   {count > 0 && (
-                    <span className="ml-auto shrink-0 rounded bg-secondary px-1 font-mono text-[8px] text-foreground" aria-hidden="true">
+                    <span
+                      className="ml-auto shrink-0 rounded bg-secondary px-1 font-mono text-[8px] text-foreground"
+                      aria-hidden="true"
+                    >
                       {count}
                     </span>
                   )}
@@ -110,12 +139,20 @@ export function NavGraph({ graph, countsByUrl = {}, selectedUrl = null, onSelect
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[9px] text-muted-foreground">
-        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-success" /> Scanned</span>
-        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-primary/60" /> Discovered</span>
-        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-critical" /> Failed or blocked</span>
-        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-warning" /> Blocked by policy</span>
-        <span className="flex items-center gap-1"><i className="size-1.5 rounded-full bg-muted-foreground" /> Limit reached</span>
-        <span className="flex items-center gap-1"><ArrowRight className="size-3" /> {layout.columns} BFS {layout.columns === 1 ? "level" : "levels"} · {graph.edges.length} edges</span>
+        {(["scanned", "discovered", "failed", "blocked", "limited"] as const).map((state) => (
+          <span key={state} className="flex items-center gap-1">
+            <i
+              aria-hidden="true"
+              data-state={state}
+              className={`node-mark ${nodeStateDot(state)}`}
+            />
+            {state === "blocked" ? "Blocked by policy" : nodeStateLabel(state)}
+          </span>
+        ))}
+        <span className="flex items-center gap-1">
+          <ArrowRight className="size-3" /> {layout.columns} BFS{" "}
+          {layout.columns === 1 ? "level" : "levels"} · {graph.edges.length} edges
+        </span>
       </div>
     </div>
   );
