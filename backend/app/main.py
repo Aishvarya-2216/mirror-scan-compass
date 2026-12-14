@@ -165,7 +165,11 @@ def create_app() -> FastAPI:
             Path(os.getenv("MIRROR_GRANTS", "/approval/grants.json")),
             public_pins(os.getenv("MIRROR_EGRESS_IPV4", "")),
         )
-    default_db = "/state/dynamic-registry.db" if os.getenv("MIRROR_CLOUD") == "1" else "/tmp/mirror-dynamic-registry.db"
+    default_db = (
+        "/state/dynamic-registry.db"
+        if os.getenv("MIRROR_CLOUD") == "1" and os.access("/state", os.W_OK)
+        else "/tmp/mirror-dynamic-registry.db"
+    )
     dynamic_registry = DynamicRegistry(Path(os.getenv("MIRROR_DYNAMIC_STATE", default_db)))
     dynamic_owner = os.getenv("MIRROR_OWNER", "owner")
     running = asyncio.Lock()

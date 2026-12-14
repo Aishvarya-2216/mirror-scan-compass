@@ -134,9 +134,9 @@ async def inspect_root(
                     portable_specs.append(
                         render_portable_playwright_spec(
                             PortableTestSpec(
-                                finding_id=finding.id,
+                                finding_id=finding.fingerprint,
                                 title=finding.title,
-                                base_url=target.origin,
+                                base_url=f"{target.url.scheme}://{target.url.host}",
                                 path=target.url.path or "/",
                                 expected_status=200,
                                 mobile=mobile,
