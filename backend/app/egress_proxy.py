@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from dataclasses import dataclass
@@ -83,3 +84,102 @@ class EgressPolicy:
         self, location: str, *, require_https: bool = False
     ) -> EgressDecision:
         return self.validate_destination(location, require_https=require_https)
+
+
+async def _relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while True:
+            chunk = await reader.read(16384)
+            if not chunk:
+                break
+            writer.write(chunk)
+            await writer.drain()
+    except (OSError, asyncio.CancelledError):
+        pass
+    finally:
+        try:
+            writer.close()
+        except OSError:
+            pass
+
+
+async def handle_proxy_client(
+    client_reader: asyncio.StreamReader,
+    client_writer: asyncio.StreamWriter,
+    policy: EgressPolicy,
+) -> None:
+    remote_writer: asyncio.StreamWriter | None = None
+    try:
+        raw_head = await asyncio.wait_for(client_reader.readuntil(b"\r\n\r\n"), timeout=10.0)
+        lines = raw_head.decode("latin-1").split("\r\n")
+        request_line = lines[0].split(" ", 2)
+        if len(request_line) != 3:
+            client_writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            await client_writer.drain()
+            return
+        method, target, _ = request_line
+        if method == "CONNECT":
+            host = target.split(":", 1)[0]
+            decision = policy.validate_destination(f"https://{host}/", require_https=True)
+            remote_reader, remote_writer = await asyncio.wait_for(
+                asyncio.open_connection(decision.pinned_ip, decision.port), timeout=10.0
+            )
+            client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await client_writer.drain()
+            await asyncio.gather(
+                _relay(client_reader, remote_writer),
+                _relay(remote_reader, client_writer),
+            )
+        elif method in {"GET", "HEAD"}:
+            decision = policy.validate_destination(target)
+            remote_reader, remote_writer = await asyncio.wait_for(
+                asyncio.open_connection(decision.pinned_ip, decision.port), timeout=10.0
+            )
+            remote_writer.write(raw_head)
+            await remote_writer.drain()
+            await _relay(remote_reader, client_writer)
+        else:
+            client_writer.write(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
+            await client_writer.drain()
+    except EgressBlockedError:
+        client_writer.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+        await client_writer.drain()
+    except (asyncio.TimeoutError, OSError, ValueError):
+        try:
+            client_writer.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            await client_writer.drain()
+        except OSError:
+            pass
+    finally:
+        for w in (client_writer, remote_writer):
+            if w is not None:
+                try:
+                    w.close()
+                except OSError:
+                    pass
+
+
+async def serve_egress_proxy(
+    host: str = "0.0.0.0", port: int = 8888, policy: EgressPolicy | None = None
+) -> asyncio.Server:
+    active_policy = policy or EgressPolicy()
+    return await asyncio.start_server(
+        lambda r, w: handle_proxy_client(r, w, active_policy),
+        host=host,
+        port=port,
+    )
+
+
+if __name__ == "__main__":
+    import asyncio as _asyncio
+    import os
+
+    async def _main() -> None:
+        server = await serve_egress_proxy(
+            host=os.getenv("MIRROR_PROXY_HOST", "0.0.0.0"),
+            port=int(os.getenv("MIRROR_PROXY_PORT", "8888")),
+        )
+        async with server:
+            await server.serve_forever()
+
+    _asyncio.run(_main())
