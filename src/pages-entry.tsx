@@ -21,19 +21,19 @@ const rootRoute = createRootRoute({
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: IndexRoute.options.component,
+  component: IndexRoute.options.component!,
 });
 
 const demoRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/demo",
-  component: DemoRoute.options.component,
+  component: DemoRoute.options.component!,
 });
 
 const resultsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/results",
-  component: ResultsRoute.options.component,
+  component: ResultsRoute.options.component!,
 });
 
 const staticRouteTree = rootRoute.addChildren([indexRoute, demoRoute, resultsRoute]);
