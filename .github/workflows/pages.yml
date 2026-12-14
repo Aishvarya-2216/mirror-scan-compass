@@ -2,6 +2,15 @@ name: Deploy Public Demo
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "pages.html"
+      - "vite.pages.config.ts"
+      - "src/pages-entry.tsx"
+      - "src/routes/demo.tsx"
+      - "src/routes/index.tsx"
+      - ".github/workflows/pages.yml"
 
 permissions:
   contents: read
@@ -21,10 +30,17 @@ jobs:
         with:
           bun-version: "1.4.5"
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: npm run build
+      - run: npm run build:pages
+      - name: Verify static GitHub Pages artifact
+        run: |
+          test -s dist-pages/index.html
+          test -s dist-pages/404.html
+          test -s dist-pages/mirror.svg
+          grep -q "/mirror-scan-compass/assets/" dist-pages/index.html
+          ls -la dist-pages/assets/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .output/public
+          path: dist-pages
 
   deploy:
     needs: build
