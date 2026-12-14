@@ -29,3 +29,19 @@ def test_renders_portable_playwright_spec_with_configurable_base_url() -> None:
     assert "https://atelier.example" in code
     assert "F-404-SUMMER" in code
     assert "width: 390, height: 844" in code
+
+
+def test_combined_portable_spec_deduplicates_imports_and_skips_unsupported() -> None:
+    from app.portable_regression import render_combined_portable_spec
+
+    combined = render_combined_portable_spec(
+        [
+            PortableTestSpec("F1", "mobile overflow", "https://atelier.example", "/a", category="mobile_overflow", mobile=True),
+            PortableTestSpec("F2", "js error", "https://atelier.example", "/b", category="javascript_exception"),
+            PortableTestSpec("F3", "unsupported", "https://atelier.example", "/c", category="unknown_category"),
+        ]
+    )
+    assert combined is not None
+    assert combined.count('import { test, expect } from "@playwright/test";') == 1
+    assert combined.count("const BASE_URL =") == 1
+    assert "F1" in combined and "F2" in combined and "F3" not in combined

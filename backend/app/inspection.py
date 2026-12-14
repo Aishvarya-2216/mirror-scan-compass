@@ -131,19 +131,19 @@ async def inspect_root(
         if generate_tests:
             for finding in findings:
                 if finding.verification == VerificationStatus.confirmed:
-                    portable_specs.append(
-                        render_portable_playwright_spec(
-                            PortableTestSpec(
-                                finding_id=finding.fingerprint,
-                                title=finding.title,
-                                base_url=f"{target.url.scheme}://{target.url.host}",
-                                path=target.url.path or "/",
-                                category=finding.category.value,
-                                expected_status=200,
-                                mobile=mobile,
-                            )
+                    rendered = render_portable_playwright_spec(
+                        PortableTestSpec(
+                            finding_id=finding.fingerprint,
+                            title=finding.title,
+                            base_url=f"{target.url.scheme}://{target.url.host}",
+                            path=target.url.path or "/",
+                            category=finding.category.value,
+                            expected_status=200,
+                            mobile=mobile,
                         )
                     )
+                    if rendered is not None:
+                        portable_specs.append(rendered)
         return Inspection(
             page=observation,
             graph=graph,

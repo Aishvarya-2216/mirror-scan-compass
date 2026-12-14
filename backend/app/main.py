@@ -402,7 +402,7 @@ def create_app() -> FastAPI:
             raise HTTPException(404, str(exc)) from exc
 
     @app.post("/api/v1/registry/inspect")
-    async def inspect_dynamic_website(body: InspectionRequest, request: Request) -> Inspection | CrawlResult:
+    async def inspect_dynamic_website(body: InspectionRequest, request: Request) -> Inspection:
         try:
             record = dynamic_registry.get_website(body.id, owner=dynamic_owner)
         except RegistryError as exc:
@@ -426,15 +426,14 @@ def create_app() -> FastAPI:
             refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
             if refreshed.verification_status in {"revoked", "expired"}:
                 raise HTTPException(403, "Website registration was revoked or expired.")
+            result = await connected(
+                request,
+                inspect_root(target, mobile=body.mobile, generate_tests=body.generate_tests),
+            )
             if refreshed.permitted_mode == "verified_owner":
-                result: Inspection | CrawlResult = await connected(
-                    request, crawl(target, max_depth=1, max_pages=3)
-                )
-            else:
-                result = await connected(
-                    request,
-                    inspect_root(target, mobile=body.mobile, generate_tests=body.generate_tests),
-                )
+                crawl_res = await connected(request, crawl(target, max_depth=1, max_pages=3))
+                result.graph = crawl_res.graph
+                result.findings = crawl_res.bugs
             final_check = dynamic_registry.get_website(body.id, owner=dynamic_owner)
             if final_check.verification_status in {"revoked", "expired"}:
                 raise HTTPException(403, "Website registration was revoked or expired.")

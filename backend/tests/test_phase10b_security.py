@@ -47,3 +47,25 @@ def test_fails_closed_when_dns_errors() -> None:
     policy = EgressPolicy(resolver=failing_resolver)
     with pytest.raises(EgressBlockedError):
         policy.validate_destination("https://example.com/")
+
+
+def test_running_egress_proxy_blocks_metadata_and_loopback() -> None:
+    import asyncio
+    from app.egress_proxy import serve_egress_proxy
+
+    async def _run() -> None:
+        policy = EgressPolicy(resolver=lambda h, _p: ["169.254.169.254"] if "meta" in h else ["127.0.0.1"])
+        server = await serve_egress_proxy(host="127.0.0.1", port=0, policy=policy)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b"CONNECT metadata.example.com:443 HTTP/1.1\r\nHost: metadata.example.com:443\r\n\r\n")
+            await writer.drain()
+            resp = await reader.read(1024)
+            assert b"403 Forbidden" in resp
+            writer.close()
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(_run())
