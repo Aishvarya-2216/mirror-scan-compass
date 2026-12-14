@@ -477,7 +477,7 @@ function InspectionReport({ report }: { report: Inspection }) {
             <h4 className="font-semibold">Portable Playwright specs ({report.portable_specs.length})</h4>
             <DownloadButton
               filename="mirror-portable.spec.ts"
-              content={report.portable_specs.join("\n")}
+              content={report.combined_portable_spec ?? report.portable_specs.join("\n")}
               label="Download portable .spec.ts"
             />
           </div>

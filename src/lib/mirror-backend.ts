@@ -675,6 +675,7 @@ const inspectionSchema = z.object({
   mobile: z.boolean(),
   suite: regressionSuiteSchema.nullable(),
   portable_specs: z.array(z.string()).optional(),
+  combined_portable_spec: z.string().nullable().optional(),
   screenshot_base64: z.string(),
   requests_used: z.number().int(),
   response_bytes: z.number().int(),

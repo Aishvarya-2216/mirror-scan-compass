@@ -67,4 +67,19 @@ def test_dynamic_registry_api_lifecycle(tmp_path: Path, monkeypatch) -> None:
             )
             assert inspected.status_code == 403
 
+            # Revoked site cannot start or complete a new verification challenge
+            re_start = await client.post(
+                "/api/v1/registry/verify/start",
+                json={"id": site["id"], "method": "dns_txt"},
+                headers=headers,
+            )
+            assert re_start.status_code == 404
+
+            re_complete = await client.post(
+                "/api/v1/registry/verify/complete",
+                json={"id": site["id"]},
+                headers=headers,
+            )
+            assert re_complete.status_code == 404
+
     asyncio.run(_run())

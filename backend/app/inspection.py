@@ -15,7 +15,11 @@ from .detection.models import (
 )
 from .detection.signals import capture_signals
 from .models import Edge, NavigationGraph, Node, PageObservation
-from .portable_regression import PortableTestSpec, render_portable_playwright_spec
+from .portable_regression import (
+    PortableTestSpec,
+    render_combined_portable_spec,
+    render_portable_playwright_spec,
+)
 from .redaction import redact_text, redact_url
 from .regression.api import RegressionSuite, build_suite
 from .network import Budget
@@ -28,6 +32,7 @@ class Inspection(BaseModel):
     graph: NavigationGraph
     suite: RegressionSuite | None = None
     portable_specs: list[str] = Field(default_factory=list)
+    combined_portable_spec: str | None = None
     mobile: bool
     screenshot_base64: str
     requests_used: int
@@ -128,28 +133,32 @@ async def inspect_root(
                 finding.verification = VerificationStatus.suspected
                 finding.confidence = Confidence.low
         portable_specs: list[str] = []
+        portable_inputs: list[PortableTestSpec] = []
         if generate_tests:
             for finding in findings:
                 if finding.verification == VerificationStatus.confirmed:
-                    rendered = render_portable_playwright_spec(
-                        PortableTestSpec(
-                            finding_id=finding.fingerprint,
-                            title=finding.title,
-                            base_url=f"{target.url.scheme}://{target.url.host}",
-                            path=target.url.path or "/",
-                            category=finding.category.value,
-                            expected_status=200,
-                            mobile=mobile,
-                        )
+                    spec_input = PortableTestSpec(
+                        finding_id=finding.fingerprint,
+                        title=finding.title,
+                        base_url=f"{target.url.scheme}://{target.url.host}",
+                        path=target.url.path or "/",
+                        category=finding.category.value,
+                        expected_status=200,
+                        mobile=mobile,
                     )
+                    rendered = render_portable_playwright_spec(spec_input)
                     if rendered is not None:
                         portable_specs.append(rendered)
+                        portable_inputs.append(spec_input)
         return Inspection(
             page=observation,
             graph=graph,
             mobile=mobile,
             suite=passive_suite(observation, findings) if generate_tests else None,
             portable_specs=portable_specs,
+            combined_portable_spec=(
+                render_combined_portable_spec(portable_inputs) if portable_inputs else None
+            ),
             screenshot_base64=base64.b64encode(screenshot).decode("ascii"),
             requests_used=budget.requests,
             response_bytes=budget.bytes_read,
