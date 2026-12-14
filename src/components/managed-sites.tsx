@@ -25,7 +25,10 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
   const active = useRef<AbortController | null>(null);
 
   const run = useCallback(
-    async (request: (signal: AbortSignal) => Promise<ApiResult<ManagedSite[] | Inspection>>) => {
+    async (
+      request: (signal: AbortSignal) => Promise<ApiResult<ManagedSite[] | Inspection>>,
+      clearOrigin = false,
+    ) => {
       if (active.current) return;
       const controller = new AbortController();
       active.current = controller;
@@ -39,7 +42,7 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
         else if (Array.isArray(result.data)) {
           setSites(result.data);
           setSelected("");
-          setOrigin("");
+          if (clearOrigin) setOrigin("");
         } else setReport(result.data);
       } catch {
         if (!controller.signal.aborted)
@@ -78,7 +81,7 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
           className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void run((signal) => addSite({ data: { origin: origin.trim() }, signal }));
+            void run((signal) => addSite({ data: { origin: origin.trim() }, signal }), true);
           }}
         >
           <label htmlFor="site-origin" className="text-xs font-medium">

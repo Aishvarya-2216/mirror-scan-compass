@@ -64,7 +64,7 @@ describe("Four-chapter landing page storytelling", () => {
     expect(screen.getByText("Summer offers")).toBeInTheDocument();
     expect(screen.getByLabelText("404")).toBeInTheDocument();
     expect(screen.getByText("tests/summer-offers.spec.ts")).toBeInTheDocument();
-    expect(screen.getByLabelText("Target website URL")).toBeInTheDocument();
+    expect(screen.getByLabelText("Destination domain")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Launch scan" })).toBeInTheDocument();
   });
 
@@ -101,7 +101,7 @@ describe("Four-chapter landing page storytelling", () => {
 
   it("launches the workbench from the finale scan portal", async () => {
     const router = mountHome();
-    const input = await screen.findByLabelText("Target website URL");
+    const input = await screen.findByLabelText("Destination domain");
     fireEvent.change(input, { target: { value: "https://approved.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Launch scan" }));
     expect(await screen.findByRole("heading", { name: /New scan/i })).toBeInTheDocument();

@@ -327,7 +327,7 @@ export function ScanPortalFinale() {
         <form className="scan-bar portal-scan-bar" onSubmit={handleLaunch}>
           <Globe2 size={20} aria-hidden="true" />
           <input
-            aria-label="Target website URL"
+            aria-label="Destination domain"
             inputMode="url"
             autoComplete="off"
             autoCapitalize="none"
