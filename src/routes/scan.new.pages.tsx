@@ -81,7 +81,7 @@ function StaticScanWorkbench() {
   const [includeScreenshot, setIncludeScreenshot] = useState(true);
   const [submitted, setSubmitted] = useState(false);
   const [running, setRunning] = useState(false);
-  const [phase, setPhase] = useState<"requesting" | "scanning" | "complete" | null>(null);
+  const [phase, setPhase] = useState<"preparing" | "requesting" | "scanning" | "validating" | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
 
   const navigate = useNavigate();
@@ -107,15 +107,23 @@ function StaticScanWorkbench() {
     if (!ready) return;
 
     setRunning(true);
-    setPhase("requesting");
+    setPhase("preparing");
     setStartedAt(Date.now());
     toast.loading("Preparing demonstration scan…", { id: "demo-scan" });
 
     await new Promise((resolve) => setTimeout(resolve, 500));
+    setPhase("requesting");
+    toast.loading("Contacting the local scanner…", { id: "demo-scan" });
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
     setPhase("scanning");
     toast.loading("Crawling reviewed fixture…", { id: "demo-scan" });
 
     await new Promise((resolve) => setTimeout(resolve, 1200));
+    setPhase("validating");
+    toast.loading("Validating the response…", { id: "demo-scan" });
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
 
     const id = newRunId("demo");
     saveRun({
@@ -140,8 +148,8 @@ function StaticScanWorkbench() {
       },
     });
 
-    setPhase("complete");
     setRunning(false);
+    setPhase(null);
     toast.success("Demonstration scan complete", {
       id: "demo-scan",
       description: `${SAMPLE_RUN.crawl.pages.length} pages scanned · ${SAMPLE_RUN.suite?.generated ?? 0} tests generated`,
