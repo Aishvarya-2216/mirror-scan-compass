@@ -8,8 +8,11 @@ on:
       - "pages.html"
       - "vite.pages.config.ts"
       - "src/pages-entry.tsx"
-      - "src/routes/demo.tsx"
       - "src/routes/index.tsx"
+      - "src/routes/scan.new.pages.tsx"
+      - "src/routes/dashboard.pages.tsx"
+      - "src/routes/demo.tsx"
+      - "src/routes/results.tsx"
       - ".github/workflows/pages.yml"
 
 permissions:
@@ -36,7 +39,16 @@ jobs:
           test -s dist-pages/index.html
           test -s dist-pages/404.html
           test -s dist-pages/mirror.svg
+          test -s dist-pages/mirror-wordmark.svg
+          test -s dist-pages/mirror-paint.webp
+          test -s dist-pages/navigation-glass.png
+          test -s dist-pages/ring.jpg
+          test -s dist-pages/prism.jpg
+          test -s dist-pages/fonts/geist.woff2
+          test -s dist-pages/fonts/geist-mono.woff2
+          test -s dist-pages/fonts/geist-serif.woff2
           grep -q "/mirror-scan-compass/assets/" dist-pages/index.html
+          grep -q "/mirror-scan-compass/fonts/" dist-pages/assets/*.css
           ls -la dist-pages/assets/
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -13,6 +13,8 @@ import "./styles.css";
 import { Route as IndexRoute } from "./routes/index";
 import { Route as DemoRoute } from "./routes/demo";
 import { Route as ResultsRoute } from "./routes/results";
+import { Route as ScanNewRoute } from "./routes/scan.new.pages";
+import { Route as DashboardRoute } from "./routes/dashboard.pages";
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
@@ -36,7 +38,25 @@ const resultsRoute = createRoute({
   component: ResultsRoute.options.component!,
 });
 
-const staticRouteTree = rootRoute.addChildren([indexRoute, demoRoute, resultsRoute]);
+const scanNewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/scan/new",
+  component: ScanNewRoute.options.component!,
+});
+
+const dashboardRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/dashboard",
+  component: DashboardRoute.options.component!,
+});
+
+const staticRouteTree = rootRoute.addChildren([
+  indexRoute,
+  demoRoute,
+  resultsRoute,
+  scanNewRoute,
+  dashboardRoute,
+]);
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
