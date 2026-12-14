@@ -1,7 +1,6 @@
 """A single passive document with a bounded settling window, no interaction."""
 
 import base64
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +15,8 @@ from .detection.models import (
 )
 from .detection.signals import capture_signals
 from .models import Edge, NavigationGraph, Node, PageObservation
+from .portable_regression import PortableTestSpec, render_portable_playwright_spec
+from .redaction import redact_text, redact_url
 from .regression.api import RegressionSuite, build_suite
 from .network import Budget
 from .policy import Target
@@ -26,6 +27,7 @@ class Inspection(BaseModel):
     page: PageObservation
     graph: NavigationGraph
     suite: RegressionSuite | None = None
+    portable_specs: list[str] = Field(default_factory=list)
     mobile: bool
     screenshot_base64: str
     requests_used: int
@@ -33,15 +35,6 @@ class Inspection(BaseModel):
     blocked: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
     findings: list[BugFinding] = Field(default_factory=list)
-
-
-def redact_url(raw: str) -> str:
-    """Exclude query strings, fragments and userinfo from resource records."""
-    try:
-        parts = urlsplit(raw)
-        return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path}"
-    except ValueError:
-        return "invalid resource"
 
 
 def passive_suite(page: PageObservation, findings: list[BugFinding]) -> RegressionSuite:
@@ -98,6 +91,9 @@ async def inspect_root(
         )
         for request in observation.failed_requests:
             request.url = redact_url(request.url)
+        observation.javascript_errors = [
+            redact_text(err) for err in observation.javascript_errors
+        ]
         signals = await capture_signals(
             page, observation, device="mobile" if mobile else "desktop"
         )
@@ -131,11 +127,28 @@ async def inspect_root(
             for finding in findings:
                 finding.verification = VerificationStatus.suspected
                 finding.confidence = Confidence.low
+        portable_specs: list[str] = []
+        if generate_tests:
+            for finding in findings:
+                if finding.verification == VerificationStatus.confirmed:
+                    portable_specs.append(
+                        render_portable_playwright_spec(
+                            PortableTestSpec(
+                                finding_id=finding.id,
+                                title=finding.title,
+                                base_url=target.origin,
+                                path=target.url.path or "/",
+                                expected_status=200,
+                                mobile=mobile,
+                            )
+                        )
+                    )
         return Inspection(
             page=observation,
             graph=graph,
             mobile=mobile,
             suite=passive_suite(observation, findings) if generate_tests else None,
+            portable_specs=portable_specs,
             screenshot_base64=base64.b64encode(screenshot).decode("ascii"),
             requests_used=budget.requests,
             response_bytes=budget.bytes_read,

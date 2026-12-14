@@ -97,3 +97,27 @@ export const revokeSite = createServerFn({ method: "POST", strict: false })
 export const inspectSite = createServerFn({ method: "POST", strict: false })
   .validator(backend.inspectionRequestSchema)
   .handler(async ({ data }) => backend.inspectSite(data, { signal: getRequest().signal }));
+
+
+export const listDynamicSites = createServerFn({ method: "GET", strict: false })
+  .handler(async () => backend.listDynamicSites({ signal: getRequest().signal }));
+
+export const registerDynamicSite = createServerFn({ method: "POST", strict: false })
+  .validator(backend.dynamicRegisterSchema)
+  .handler(async ({ data }) => backend.registerDynamicSite(data, { signal: getRequest().signal }));
+
+export const startDynamicVerification = createServerFn({ method: "POST", strict: false })
+  .validator(backend.dynamicVerifyStartSchema)
+  .handler(async ({ data }) => backend.startDynamicVerification(data, { signal: getRequest().signal }));
+
+export const completeDynamicVerification = createServerFn({ method: "POST", strict: false })
+  .validator(backend.siteKeySchema)
+  .handler(async ({ data }) => backend.completeDynamicVerification(data, { signal: getRequest().signal }));
+
+export const revokeDynamicSite = createServerFn({ method: "POST", strict: false })
+  .validator(backend.siteKeySchema)
+  .handler(async ({ data }) => backend.revokeDynamicSite(data, { signal: getRequest().signal }));
+
+export const inspectDynamicSite = createServerFn({ method: "POST", strict: false })
+  .validator(backend.inspectionRequestSchema)
+  .handler(async ({ data }) => backend.inspectDynamicSite(data, { signal: getRequest().signal }));

@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe2, ShieldCheck } from "lucide-react";
+import * as mirrorApi from "@/lib/mirror-api";
 import { addSite, inspectSite, listSites, revokeSite } from "@/lib/mirror-api";
-import type { ApiResult, Inspection, ManagedSite } from "@/lib/mirror-backend";
+import type {
+  ApiResult,
+  DynamicChallenge,
+  DynamicWebsite,
+  Inspection,
+  ManagedSite,
+} from "@/lib/mirror-backend";
 import { pngDataUrl } from "@/lib/mirror-format";
 import { NavGraph } from "./nav-graph";
 import { RegressionPanel } from "./regression-panel";
@@ -225,7 +232,182 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
           Back to demonstration
         </button>
       </SectionCard>
+      <DynamicRegistryPanel onInspect={(res) => setReport(res)} />
     </div>
+  );
+}
+
+function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) => void }) {
+  const [websites, setWebsites] = useState<DynamicWebsite[]>([]);
+  const [urlInput, setUrlInput] = useState("");
+  const [mode, setMode] = useState<"public_passive" | "verified_owner">("public_passive");
+  const [challenge, setChallenge] = useState<DynamicChallenge | null>(null);
+  const [statusMsg, setStatusMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const hasDynamic =
+    Object.hasOwn(mirrorApi, "registerDynamicSite") &&
+    Object.hasOwn(mirrorApi, "listDynamicSites");
+
+  const reload = useCallback(async () => {
+    if (!hasDynamic) return;
+    const res = await mirrorApi.listDynamicSites();
+    if (res.ok) setWebsites(res.data);
+  }, [hasDynamic]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  if (!hasDynamic) return null;
+
+  async function handleRegister(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setStatusMsg("");
+    try {
+      const res = await mirrorApi.registerDynamicSite({
+        data: { url: urlInput.trim(), requested_mode: mode },
+      });
+      if (!res.ok) {
+        setStatusMsg(res.error.message);
+      } else {
+        setUrlInput("");
+        setStatusMsg(`Registered ${res.data.canonical_url} (${res.data.permitted_mode}).`);
+        await reload();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SectionCard className="xl:col-span-2 min-w-0 space-y-4 p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <ShieldCheck className="size-4 text-primary" /> Dynamic registration & ownership verification
+        </h3>
+        <button type="button" className={button} disabled={busy} onClick={() => void reload()}>
+          Refresh registry
+        </button>
+      </div>
+      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => void handleRegister(e)}>
+        <input
+          aria-label="Dynamic website URL"
+          type="url"
+          placeholder="https://example.com"
+          className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm"
+          value={urlInput}
+          disabled={busy}
+          onChange={(e) => setUrlInput(e.target.value)}
+        />
+        <select
+          aria-label="Inspection mode"
+          className="min-h-11 rounded-lg border border-border bg-background px-3 text-xs"
+          value={mode}
+          disabled={busy}
+          onChange={(e) => setMode(e.target.value as "public_passive" | "verified_owner")}
+        >
+          <option value="public_passive">Public passive</option>
+          <option value="verified_owner">Verified owner (HTTPS)</option>
+        </select>
+        <button type="submit" className={primary} disabled={busy || !urlInput.trim()}>
+          Register URL
+        </button>
+      </form>
+      {statusMsg && <p className="text-xs text-muted-foreground">{statusMsg}</p>}
+      {challenge && (
+        <div className="rounded-lg border border-border bg-background p-3 text-xs space-y-1">
+          <p className="font-semibold">Ownership challenge ({challenge.method})</p>
+          <p className="font-mono text-[11px]">
+            {challenge.method === "dns_txt"
+              ? `TXT ${challenge.dns_name} = ${challenge.expected_record}`
+              : `GET ${challenge.well_known_url} -> ${challenge.expected_record}`}
+          </p>
+        </div>
+      )}
+      {websites.length > 0 && (
+        <ul className="space-y-2 text-xs">
+          {websites.map((w) => (
+            <li
+              key={w.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3"
+            >
+              <div className="min-w-0">
+                <span className="font-mono">{w.canonical_url}</span>
+                <span className="ml-2 text-muted-foreground">
+                  {w.permitted_mode} · {w.verification_status}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {w.verification_status !== "verified" && w.verification_status !== "revoked" && (
+                  <>
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={busy}
+                      onClick={async () => {
+                        const res = await mirrorApi.startDynamicVerification({
+                          data: { id: w.id, method: "dns_txt" },
+                        });
+                        if (res.ok) setChallenge(res.data);
+                      }}
+                    >
+                      Start DNS challenge
+                    </button>
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={busy}
+                      onClick={async () => {
+                        const res = await mirrorApi.completeDynamicVerification({
+                          data: { id: w.id },
+                        });
+                        if (res.ok) {
+                          setStatusMsg(res.data.message);
+                          await reload();
+                        }
+                      }}
+                    >
+                      Verify now
+                    </button>
+                  </>
+                )}
+                {w.verification_status !== "revoked" && (
+                  <>
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={busy}
+                      onClick={async () => {
+                        const res = await mirrorApi.inspectDynamicSite({
+                          data: { id: w.id, mobile: false, generate_tests: true },
+                        });
+                        if (res.ok) onInspect(res.data);
+                        else setStatusMsg(res.error.message);
+                      }}
+                    >
+                      Inspect
+                    </button>
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={busy}
+                      onClick={async () => {
+                        await mirrorApi.revokeDynamicSite({ data: { id: w.id } });
+                        await reload();
+                      }}
+                    >
+                      Revoke
+                    </button>
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </SectionCard>
   );
 }
 

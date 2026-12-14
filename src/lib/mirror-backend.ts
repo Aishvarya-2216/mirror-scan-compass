@@ -674,6 +674,7 @@ const inspectionSchema = z.object({
   graph: navigationGraphSchema,
   mobile: z.boolean(),
   suite: regressionSuiteSchema.nullable(),
+  portable_specs: z.array(z.string()).optional(),
   screenshot_base64: z.string(),
   requests_used: z.number().int(),
   response_bytes: z.number().int(),
@@ -702,4 +703,72 @@ export const inspectionRequestSchema = siteKeySchema.extend({ mobile: z.boolean(
 export function inspectSite(data: z.infer<typeof inspectionRequestSchema>, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
     request(inspectionSchema, { path: "/api/v1/sites/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options));
+}
+
+
+export const dynamicWebsiteSchema = z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/),
+  canonical_url: z.string(),
+  origin: z.string(),
+  host: z.string(),
+  owner: z.string(),
+  verification_status: z.enum(["unverified", "pending", "verified", "expired", "revoked"]),
+  permitted_mode: z.enum(["public_passive", "verified_owner", "controlled_fixture"]),
+  allowed_scope: z.array(z.string()),
+  created_at: z.string(),
+  verification_expires_at: z.string().nullable(),
+  revoked_at: z.string().nullable(),
+  security_decisions: z.array(z.string()),
+});
+export type DynamicWebsite = z.infer<typeof dynamicWebsiteSchema>;
+
+export const dynamicChallengeSchema = z.object({
+  website_id: z.string().regex(/^[0-9a-f]{32}$/),
+  host: z.string(),
+  method: z.enum(["dns_txt", "well_known"]),
+  expected_record: z.string(),
+  dns_name: z.string(),
+  well_known_url: z.string(),
+  expires_at: z.string(),
+});
+export type DynamicChallenge = z.infer<typeof dynamicChallengeSchema>;
+
+export const dynamicVerifyCompleteSchema = z.object({
+  verified: z.boolean(),
+  message: z.string(),
+  website: dynamicWebsiteSchema,
+});
+
+export const dynamicRegisterSchema = z.strictObject({
+  url: z.string().min(1).max(2048),
+  requested_mode: z.enum(["public_passive", "verified_owner"]).default("public_passive"),
+});
+
+export const dynamicVerifyStartSchema = siteKeySchema.extend({
+  method: z.enum(["dns_txt", "well_known"]).default("dns_txt"),
+});
+
+export function listDynamicSites(options: CallOptions = {}) {
+  return request(z.array(dynamicWebsiteSchema), { path: "/api/v1/registry/websites", method: "GET", timeoutMs: STATUS_TIMEOUT_MS }, options);
+}
+
+export function registerDynamicSite(data: z.infer<typeof dynamicRegisterSchema>, options: CallOptions = {}) {
+  return request(dynamicWebsiteSchema, { path: "/api/v1/registry/register", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
+}
+
+export function startDynamicVerification(data: z.infer<typeof dynamicVerifyStartSchema>, options: CallOptions = {}) {
+  return request(dynamicChallengeSchema, { path: "/api/v1/registry/verify/start", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
+}
+
+export function completeDynamicVerification(data: z.infer<typeof siteKeySchema>, options: CallOptions = {}) {
+  return request(dynamicVerifyCompleteSchema, { path: "/api/v1/registry/verify/complete", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
+}
+
+export function revokeDynamicSite(data: z.infer<typeof siteKeySchema>, options: CallOptions = {}) {
+  return request(dynamicWebsiteSchema, { path: "/api/v1/registry/revoke", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
+}
+
+export function inspectDynamicSite(data: z.infer<typeof inspectionRequestSchema>, options: CallOptions = {}) {
+  return guarded("live-scan", options, true, () =>
+    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options));
 }
