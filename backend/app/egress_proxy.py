@@ -121,22 +121,24 @@ async def handle_proxy_client(
         if method == "CONNECT":
             host = target.split(":", 1)[0]
             decision = policy.validate_destination(f"https://{host}/", require_https=True)
-            remote_reader, remote_writer = await asyncio.wait_for(
+            remote_reader, upstream_writer = await asyncio.wait_for(
                 asyncio.open_connection(decision.pinned_ip, decision.port), timeout=10.0
             )
+            remote_writer = upstream_writer
             client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             await client_writer.drain()
             await asyncio.gather(
-                _relay(client_reader, remote_writer),
+                _relay(client_reader, upstream_writer),
                 _relay(remote_reader, client_writer),
             )
         elif method in {"GET", "HEAD"}:
             decision = policy.validate_destination(target)
-            remote_reader, remote_writer = await asyncio.wait_for(
+            remote_reader, upstream_writer = await asyncio.wait_for(
                 asyncio.open_connection(decision.pinned_ip, decision.port), timeout=10.0
             )
-            remote_writer.write(raw_head)
-            await remote_writer.drain()
+            remote_writer = upstream_writer
+            upstream_writer.write(raw_head)
+            await upstream_writer.drain()
             await _relay(remote_reader, client_writer)
         else:
             client_writer.write(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
