@@ -5,8 +5,17 @@ import { ArrowRight, ArrowUpRight, Globe2, Menu, Play, Plus, ShieldCheck, X } fr
 import { Brand } from "@/components/mirror-ui";
 import { MirrorWater } from "@/components/finish/water";
 import { MirrorHeroScene } from "@/components/finish/hero-scene";
+import type { RingScrollState } from "@/components/finish/ring";
 import { MirrorMetalButton } from "@/components/finish/metal";
 import { MirrorGlassNavbar } from "@/components/finish/glass";
+import { ScrollReveal } from "@/components/finish/scroll-reveal";
+import {
+  BrowserStackChapter,
+  Metallic404Chapter,
+  RegressionEditorChapter,
+  ScanPortalFinale,
+  ScrollProgressHud,
+} from "@/components/finish/story-chapters";
 import { rememberDraft } from "@/lib/scan-validation";
 
 export const Route = createFileRoute("/")({
@@ -199,6 +208,7 @@ function LandingPage() {
   const [url, setUrl] = useState("");
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
+  const ringScrollState = useRef<RingScrollState>({ progress: 0 });
   useEffect(() => {
     const host = root.current;
     if (
@@ -211,7 +221,7 @@ function LandingPage() {
     let cleanup: (() => void) | undefined;
     Promise.all([document.fonts.ready, import("@/components/finish/editorial")])
       .then(([, module]) => {
-        if (!disposed) cleanup = module.startEditorialMotion(host);
+        if (!disposed) cleanup = module.startEditorialMotion(host, ringScrollState);
       })
       .catch(() => {
         /* The server-rendered copy is already visible. */
@@ -232,9 +242,10 @@ function LandingPage() {
   return (
     <div className="home" ref={root}>
       <MirrorWater />
+      <ScrollProgressHud />
       <SiteHeader />
       <main>
-        <section className="hero">
+        <section className="hero" data-chapter="01">
           <div className="home-wrap hero-inner">
             <div className="hero-copy">
               <div className="kicker">
@@ -281,7 +292,7 @@ function LandingPage() {
                 </span>
               </div>
             </div>
-            <MirrorHeroScene />
+            <MirrorHeroScene scrollState={ringScrollState} />
           </div>
         </section>
 
@@ -298,6 +309,11 @@ function LandingPage() {
             ))}
           </div>
         </section>
+
+        <BrowserStackChapter />
+        <Metallic404Chapter />
+        <RegressionEditorChapter />
+
         <section className="how home-wrap" id="how-it-works">
           <div>
             <div className="kicker">
@@ -308,11 +324,13 @@ function LandingPage() {
               </span>
               How it works
             </div>
-            <h2>
-              From first click
-              <br />
-              <span>to a repeatable test.</span>
-            </h2>
+            <ScrollReveal>
+              <h2>
+                From first click
+                <br />
+                <span>to a repeatable test.</span>
+              </h2>
+            </ScrollReveal>
             <Link to="/results" className="report-link">
               View sample report <ArrowUpRight size={17} />
             </Link>
@@ -333,6 +351,7 @@ function LandingPage() {
       <div className="home-wrap painted-mark" aria-hidden="true">
         <img src="/mirror-paint.webp" alt="" loading="lazy" width="1884" height="267" />
       </div>
+      <ScanPortalFinale />
       <footer className="home-wrap home-footer">
         <Brand />
         <span>© 2026 MIRROR</span>

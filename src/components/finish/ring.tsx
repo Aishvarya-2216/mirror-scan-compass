@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment } from "@react-three/drei/core/Environment.js";
 import { Lightformer } from "@react-three/drei/core/Lightformer.js";
 import { BackSide, Group, MathUtils, TorusGeometry } from "three";
 
+export interface RingScrollState {
+  progress: number;
+}
+
 interface Props {
   running: boolean;
   aim: { x: number; y: number };
+  scrollState?: RefObject<RingScrollState> | undefined;
   onFrame: () => void;
   onFallback: () => void;
 }
@@ -80,7 +85,7 @@ function Studio() {
   );
 }
 
-function Sculpture({ aim, onFrame, onFallback, running }: Props) {
+function Sculpture({ aim, scrollState, onFrame, onFallback, running }: Props) {
   const group = useRef<Group>(null);
   const mesh = useRef<Group>(null);
   const geometry = useMemo(liquidRing, []);
@@ -88,6 +93,7 @@ function Sculpture({ aim, onFrame, onFallback, running }: Props) {
   const frames = useRef(0);
   const slow = useRef(0);
   const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
   useEffect(() => {
     const canvas = gl.domElement;
     canvas.addEventListener("webglcontextlost", onFallback);
@@ -100,19 +106,20 @@ function Sculpture({ aim, onFrame, onFallback, running }: Props) {
     const dt = Math.min(delta, 0.055);
     time.current += dt;
     const elapsed = time.current;
-    outer.rotation.x = MathUtils.damp(
-      outer.rotation.x,
-      -0.94 + 0.075 * Math.sin(0.41 * elapsed) - aim.y * 0.22,
-      5,
-      dt,
-    );
-    outer.rotation.y = MathUtils.damp(
-      outer.rotation.y,
-      aim.x * 0.44 + 0.12 * Math.sin(0.56 * elapsed),
-      5,
-      dt,
-    );
-    outer.position.y = 0.048 * Math.sin(0.65 * elapsed);
+    const p = MathUtils.clamp(scrollState?.current?.progress ?? 0, 0, 1);
+    const targetRotX = -0.94 + p * 0.72 + 0.075 * Math.sin(0.41 * elapsed) - aim.y * 0.22;
+    const targetRotY = aim.x * 0.44 + p * Math.PI * 1.1 + 0.12 * Math.sin(0.56 * elapsed);
+    const targetRotZ = 0.43 - p * 0.34;
+    const targetScale = 1 + p * 0.22 - Math.max(0, p - 0.65) * 0.75;
+    const targetCamZ = 12 - p * 2.1 + Math.max(0, p - 0.68) * 4.8;
+
+    outer.rotation.x = MathUtils.damp(outer.rotation.x, targetRotX, 5.5, dt);
+    outer.rotation.y = MathUtils.damp(outer.rotation.y, targetRotY, 5.5, dt);
+    outer.rotation.z = MathUtils.damp(outer.rotation.z, targetRotZ, 5.5, dt);
+    outer.position.y = 0.048 * Math.sin(0.65 * elapsed) - p * 0.12;
+    const nextScale = MathUtils.damp(outer.scale.x, targetScale, 5.5, dt);
+    outer.scale.setScalar(nextScale);
+    camera.position.z = MathUtils.damp(camera.position.z, targetCamZ, 5.5, dt);
     inner.rotation.z = elapsed * 0.14;
     if (++frames.current === 2) onFrame();
     // Ignore shader warmup and isolated stalls. Stop entirely on sustained

@@ -7,8 +7,10 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Pause, Play } from "lucide-react";
+import type { RingScrollState } from "./ring";
 
 const Ring = lazy(() => import("./ring"));
 
@@ -27,7 +29,11 @@ class SceneBoundary extends Component<{ children: ReactNode; fallback: () => voi
   }
 }
 
-export function MirrorHeroScene() {
+export function MirrorHeroScene({
+  scrollState,
+}: {
+  scrollState?: RefObject<RingScrollState> | undefined;
+}) {
   const stage = useRef<HTMLDivElement>(null);
   const aim = useRef({ x: 0, y: 0 });
   const [visible, setVisible] = useState(false);
@@ -101,6 +107,7 @@ export function MirrorHeroScene() {
             <Suspense fallback={null}>
               <Ring
                 aim={aim.current}
+                scrollState={scrollState}
                 running={visible && !paused}
                 onFrame={show}
                 onFallback={fallback}

@@ -1022,3 +1022,602 @@ button:not(:disabled) {
     display: none;
   }
 }
+
+
+/* --- Four-chapter cinematic scroll storytelling --- */
+.story-hud {
+  position: fixed;
+  right: clamp(1rem, 2.4vw, 2.25rem);
+  bottom: clamp(1rem, 2.5vw, 2rem);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+  min-width: 11.5rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.75rem;
+  border: 1px solid oklch(1 0 0 / 0.14);
+  background: rgb(12 12 12 / 0.78);
+  backdrop-filter: blur(12px) saturate(0%);
+  pointer-events: none;
+}
+.story-hud-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+.story-counter {
+  color: var(--paper);
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+}
+.story-chapter-name {
+  color: var(--fine);
+}
+.story-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  border-radius: 999px;
+  background: oklch(1 0 0 / 0.14);
+  overflow: hidden;
+}
+.story-track-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #7f7f84, #e5e5e5 55%, #ffffff);
+}
+
+.rb-scroll-reveal {
+  will-change: transform;
+}
+.rb-word {
+  display: inline-block;
+}
+
+.story-chapter {
+  padding-block: clamp(4.5rem, 8.5vw, 8.5rem);
+  border-top: 1px solid var(--line);
+}
+.story-chapter h2 {
+  font-size: clamp(2.4rem, 4.4vw, 4.4rem);
+  font-weight: 435;
+  line-height: 1.06;
+  letter-spacing: -0.058em;
+  margin: 1.35rem 0 1.1rem;
+}
+.story-chapter h2 em {
+  margin-inline: 0.035em;
+  display: inline-block;
+  font-family: "Geist Serif", Georgia, serif;
+  font-size: 0.97em;
+  font-weight: 400;
+  color: var(--chrome);
+  letter-spacing: -0.05em;
+  transform: skewX(-10deg);
+  font-style: normal;
+}
+.chapter-lead {
+  max-width: 34rem;
+  font-size: clamp(0.96rem, 1.18vw, 1.1rem);
+  line-height: 1.62;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.chapter-header {
+  max-width: 44rem;
+  margin-bottom: clamp(2.4rem, 4vw, 3.6rem);
+}
+
+/* Chapter 02: 3D Stack Motion Browser Mockup */
+.stack-stage {
+  perspective: 1400px;
+  padding-top: 2.2rem;
+}
+.browser-stack {
+  position: relative;
+  transform-style: preserve-3d;
+  max-width: 62rem;
+  margin-inline: auto;
+}
+.stack-card {
+  border-radius: 1.05rem;
+  border: 1px solid oklch(1 0 0 / 0.16);
+  background: linear-gradient(165deg, #171718, #0d0d0e 65%);
+  box-shadow:
+    0 24px 64px -20px rgb(0 0 0 / 0.8),
+    inset 0 1px 0 oklch(1 0 0 / 0.12);
+  overflow: hidden;
+  backface-visibility: hidden;
+}
+.stack-card--back-2,
+.stack-card--back-1 {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.stack-card--back-2 {
+  transform: translate3d(0, -28px, -110px) scale(0.94);
+  opacity: 0.55;
+}
+.stack-card--back-1 {
+  transform: translate3d(0, -14px, -55px) scale(0.97);
+  opacity: 0.78;
+}
+.stack-card--front {
+  position: relative;
+  z-index: 2;
+}
+.stack-ghost-body {
+  height: 20rem;
+  background: radial-gradient(ellipse 60% 45% at 50% 25%, oklch(1 0 0 / 0.04), transparent);
+}
+.browser-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.78rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  background: #121213;
+}
+.browser-dots {
+  display: flex;
+  gap: 0.42rem;
+}
+.browser-dots i {
+  width: 0.52rem;
+  height: 0.52rem;
+  border-radius: 50%;
+  background: oklch(1 0 0 / 0.22);
+}
+.browser-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.32rem 0.85rem;
+  border-radius: 0.48rem;
+  border: 1px solid oklch(1 0 0 / 0.1);
+  background: #0a0a0b;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--soft);
+  max-width: 100%;
+  overflow: hidden;
+}
+.browser-url-target {
+  color: var(--paper);
+  opacity: 0;
+}
+.browser-badge {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  color: var(--fine);
+  white-space: nowrap;
+}
+.browser-viewport {
+  position: relative;
+  padding: clamp(1.2rem, 2.8vw, 2.4rem);
+  background: radial-gradient(ellipse 68% 58% at 50% 0%, oklch(1 0 0 / 0.05), transparent 72%), #0b0b0c;
+}
+.mock-site-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.mock-logo {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.22em;
+  color: var(--paper);
+}
+.mock-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 1.35rem;
+  font-size: 0.84rem;
+  color: var(--fine);
+}
+.summer-offers-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.38rem 0.78rem;
+  border-radius: 0.48rem;
+  border: 1px solid oklch(1 0 0 / 0.22);
+  color: var(--paper);
+  background: oklch(1 0 0 / 0.04);
+  font-weight: 500;
+}
+.mock-site-hero {
+  padding-block: clamp(1.8rem, 3.4vw, 2.9rem);
+  max-width: 34rem;
+}
+.mock-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.16em;
+  color: var(--fine);
+}
+.mock-title {
+  margin-top: 0.75rem;
+  font-size: clamp(1.5rem, 2.6vw, 2.25rem);
+  font-weight: 440;
+  letter-spacing: -0.04em;
+  line-height: 1.12;
+  color: var(--paper);
+}
+.mock-sub {
+  margin-top: 0.65rem;
+  font-size: 0.9rem;
+  color: var(--soft);
+  line-height: 1.5;
+}
+.mock-cta-row {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 1.3rem;
+}
+.mock-pill {
+  padding: 0.45rem 0.95rem;
+  border-radius: 0.48rem;
+  font-size: 0.78rem;
+  background: var(--alloy);
+  color: var(--black);
+  font-weight: 560;
+}
+.mock-pill--ghost {
+  background: transparent;
+  color: var(--soft);
+  border: 1px solid var(--line);
+}
+.mock-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+.mock-tile {
+  height: 4.5rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--line);
+  background: linear-gradient(145deg, oklch(1 0 0 / 0.035), transparent);
+}
+.sim-cursor {
+  position: absolute;
+  top: 2.35rem;
+  right: 4.8rem;
+  z-index: 4;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 12px rgb(0 0 0 / 0.65));
+}
+.cursor-ripple {
+  position: absolute;
+  top: -0.45rem;
+  left: -0.45rem;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--paper);
+  opacity: 0;
+}
+
+/* Chapter 03: Metallic 404 + SlicedText */
+.metallic-404-stage {
+  position: relative;
+  perspective: 1200px;
+  padding: clamp(2rem, 4.5vw, 4rem);
+  border-radius: 1.25rem;
+  border: 1px solid oklch(1 0 0 / 0.14);
+  background:
+    radial-gradient(ellipse 55% 60% at 24% 48%, oklch(1 0 0 / 0.08), transparent 72%),
+    linear-gradient(160deg, #131314, #09090a);
+  overflow: hidden;
+}
+.metallic-ambient-light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(118deg, transparent 32%, oklch(1 0 0 / 0.06) 49%, transparent 66%);
+}
+.chapter-404-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(2rem, 5vw, 4.5rem);
+  align-items: center;
+}
+.sliced-text {
+  position: relative;
+  display: inline-block;
+  margin-top: 1.2rem;
+  font-size: clamp(5.5rem, 12vw, 10.5rem);
+  font-weight: 500;
+  line-height: 0.92;
+  letter-spacing: -0.07em;
+  overflow: hidden;
+  user-select: none;
+}
+.sliced-base {
+  visibility: hidden;
+  display: block;
+}
+.sliced-layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: linear-gradient(
+    170deg,
+    #ffffff 4%,
+    #cfcfcf 40%,
+    #747478 58%,
+    #f0f0f0 78%,
+    #9c9ca0 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  will-change: transform, opacity;
+}
+.sliced-sheen {
+  position: absolute;
+  inset: -10% 0;
+  width: 36%;
+  background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.24), transparent);
+  transform: skewX(-18deg);
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+.evidence-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 1.35rem;
+}
+.evidence-strip span {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid oklch(1 0 0 / 0.16);
+  background: oklch(0 0 0 / 0.35);
+  color: var(--chrome);
+}
+.evidence-card {
+  margin-top: 1.6rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--line);
+  background: rgb(10 10 11 / 0.72);
+  padding: 0.35rem 1rem;
+}
+.evidence-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.72rem 0;
+  border-bottom: 1px solid oklch(1 0 0 / 0.08);
+  font-size: 0.82rem;
+}
+.evidence-row:last-child {
+  border-bottom: 0;
+}
+.evidence-key {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--fine);
+}
+.evidence-val {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--paper);
+  text-align: right;
+  word-break: break-word;
+}
+
+/* Chapter 04: Floating 3D Code Editor */
+.chapter-regression-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: clamp(2rem, 5vw, 4.5rem);
+  align-items: center;
+}
+.chapter-regression-copy .report-link {
+  margin-top: 1.5rem;
+}
+.editor-3d-stage {
+  perspective: 1200px;
+}
+.editor-3d-card {
+  transform-style: preserve-3d;
+  border-radius: 1rem;
+  border: 1px solid oklch(1 0 0 / 0.18);
+  background: linear-gradient(158deg, #18181a, #0b0b0c 70%);
+  box-shadow:
+    0 28px 65px -22px rgb(0 0 0 / 0.85),
+    inset 0 1px 0 oklch(1 0 0 / 0.14);
+  overflow: hidden;
+  will-change: transform;
+}
+.editor-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1.05rem;
+  border-bottom: 1px solid var(--line);
+  background: #121214;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.editor-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--paper);
+}
+.editor-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid oklch(1 0 0 / 0.2);
+  color: var(--platinum);
+  font-size: 0.66rem;
+}
+.editor-body {
+  padding: 1.1rem 1.15rem 1.3rem;
+  overflow-x: auto;
+}
+.code-line {
+  display: flex;
+  gap: 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.72;
+  white-space: pre;
+}
+.code-ln {
+  color: var(--gunmetal);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.code-text {
+  color: var(--platinum);
+}
+
+/* Finale: Scan Portal */
+.scan-portal {
+  padding-bottom: clamp(4rem, 7.5vw, 7rem);
+}
+.scan-portal-frame {
+  padding: clamp(2.2rem, 5vw, 4.2rem);
+  border-radius: 1.35rem;
+  border: 1px solid oklch(1 0 0 / 0.16);
+  background:
+    radial-gradient(ellipse 65% 55% at 50% 0%, oklch(1 0 0 / 0.075), transparent 72%),
+    linear-gradient(180deg, #131314, #09090a);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.scan-portal-frame h2 {
+  font-size: clamp(2.3rem, 4.4vw, 4.2rem);
+  font-weight: 435;
+  line-height: 1.06;
+  letter-spacing: -0.058em;
+  margin: 1.25rem 0 1rem;
+}
+.scan-portal-frame h2 em {
+  margin-inline: 0.035em;
+  display: inline-block;
+  font-family: "Geist Serif", Georgia, serif;
+  font-size: 0.97em;
+  font-weight: 400;
+  color: var(--chrome);
+  letter-spacing: -0.05em;
+  transform: skewX(-10deg);
+  font-style: normal;
+}
+.portal-scan-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.84rem;
+  margin-top: 2rem;
+  padding: 0.45rem 0.45rem 0.45rem 1.33rem;
+  width: min(100%, 36rem);
+  border-radius: 1rem;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(115deg, oklch(0.212 0 0), oklch(0.157 0 0)) padding-box,
+    linear-gradient(154deg, oklch(0.536 0 0), oklch(0.289 0 0) 46%, oklch(0.41 0 0)) border-box;
+  box-shadow: 0 13px 50px -14px oklch(0 0 0 / 0.65);
+}
+.portal-scan-bar > svg {
+  color: var(--soft);
+  flex-shrink: 0;
+}
+.portal-scan-bar input {
+  min-width: 0;
+  width: 100%;
+  height: 2.8rem;
+  font-size: 1rem;
+  outline: none;
+  background: transparent;
+}
+.portal-scan-bar input::placeholder {
+  color: var(--fine);
+}
+.portal-under-scan {
+  justify-content: center;
+}
+
+@media (max-width: 920px) {
+  .story-hud {
+    right: 0.75rem;
+    bottom: 0.75rem;
+    min-width: 9.5rem;
+    padding: 0.5rem 0.7rem;
+  }
+  .chapter-404-grid,
+  .chapter-regression-grid {
+    grid-template-columns: 1fr;
+  }
+  .stack-card--back-2,
+  .stack-card--back-1 {
+    display: none;
+  }
+  .sim-cursor {
+    display: none;
+  }
+  .browser-url-target {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 580px) {
+  .story-hud {
+    display: none;
+  }
+  .mock-nav-links {
+    gap: 0.65rem;
+    font-size: 0.75rem;
+  }
+  .mock-nav-links > span:not(.summer-offers-link) {
+    display: none;
+  }
+  .mock-grid {
+    grid-template-columns: 1fr;
+  }
+  .portal-scan-bar {
+    flex-wrap: wrap;
+    padding: 0.45rem;
+  }
+  .portal-scan-bar .metal-button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-url-target {
+    opacity: 1;
+  }
+  .sim-cursor,
+  .sliced-sheen {
+    display: none;
+  }
+}
