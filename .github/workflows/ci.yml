@@ -173,7 +173,7 @@ jobs:
       - name: Build private images and check health
         run: |
           docker compose build web scanner
-          docker compose up --no-build --pull never -d --wait --wait-timeout 150
+          docker compose -f compose.yaml -f deploy/egress-proxy.yaml up -d --wait --wait-timeout 150 --pull never --no-build
           test -z "$(docker port "$(docker compose ps -q scanner)")"
           test -z "$(docker port "$(docker compose ps -q web)")"
           test "$(docker compose port gateway 3400)" = 127.0.0.1:3400
@@ -181,6 +181,13 @@ jobs:
         run: |
           docker compose exec -T scanner sh -c 'echo "Scanner idle bytes $(cat /sys/fs/cgroup/memory.current)"'
           docker compose exec -T scanner python - < deploy/check_container.py
+      - name: Verify dynamic registration, DNS verification and live inspect via egress proxy
+        # Real public target (example.com) inspected by the containerised
+        # scanner through the policy-enforcing egress proxy. The static
+        # origin allowlist is empty, so success proves scan-specific
+        # dynamic authorisation. Requires runner internet egress.
+        run: |
+          docker compose -f compose.yaml -f deploy/egress-proxy.yaml exec -T scanner python - < deploy/check_dynamic.py
       - name: Verify synthetic approval and mobile evidence with networking off
         run: |
           docker run --rm -i --init --network none --cap-drop ALL \
@@ -202,4 +209,4 @@ jobs:
       - if: failure()
         run: docker compose logs --tail=40
       - if: always()
-        run: docker compose down -v
+        run: docker compose -f compose.yaml -f deploy/egress-proxy.yaml down -v
