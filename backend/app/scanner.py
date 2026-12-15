@@ -187,9 +187,17 @@ async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
+    # Public destinations may be routed through the policy-enforcing egress
+    # proxy (which can reach the internet while the scanner network cannot).
+    # Loopback fixtures are never proxied: they are connection-pinned directly.
+    proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
+    via_proxy = bool(proxy_url) and not target.address.is_loopback
     async with (
         httpx.AsyncClient(
-            trust_env=False, timeout=5, limits=httpx.Limits(max_connections=6),
+            trust_env=False,
+            timeout=5,
+            limits=httpx.Limits(max_connections=6),
+            proxy=proxy_url if via_proxy else None,
             event_hooks={"request": [strip_cookie]},
         ) as client,
         await browser.new_context(
@@ -201,7 +209,7 @@ async def open_page(
             has_touch=mobile,
         ) as context,
     ):
-        network = Network(target, client, budget)
+        network = Network(target, client, budget, via_proxy=via_proxy)
         context.set_default_timeout(10_000)
         await context.route("**/*", network.handle)
         await context.route_web_socket("**/*", network.block_websocket)

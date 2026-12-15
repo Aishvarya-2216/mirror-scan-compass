@@ -20,6 +20,11 @@ class EgressDecision:
     host: str
     port: int
     pinned_ip: str
+    # First validated IPv4 address, when the host publishes one. The scan
+    # pipeline pins IPv4 (its `Target` type), so a host whose records are
+    # ordered IPv6-first still yields a usable pin instead of failing on the
+    # first record's family.
+    pinned_ipv4: str | None = None
 
 
 def default_dns_resolver(host: str, port: int) -> list[str]:
@@ -65,6 +70,7 @@ class EgressPolicy:
             raise EgressBlockedError(f"No IP addresses resolved for '{canonical.host}'.")
 
         pinned: str | None = None
+        pinned_ipv4: str | None = None
         for raw_ip in resolved:
             try:
                 ip = ipaddress.ip_address(raw_ip)
@@ -76,9 +82,13 @@ class EgressPolicy:
                 )
             if pinned is None:
                 pinned = str(ip)
+            if pinned_ipv4 is None and isinstance(ip, ipaddress.IPv4Address):
+                pinned_ipv4 = str(ip)
 
         assert pinned is not None
-        return EgressDecision(host=canonical.host, port=port, pinned_ip=pinned)
+        return EgressDecision(
+            host=canonical.host, port=port, pinned_ip=pinned, pinned_ipv4=pinned_ipv4
+        )
 
     def validate_redirect(
         self, location: str, *, require_https: bool = False
@@ -132,6 +142,13 @@ async def handle_proxy_client(
                 _relay(remote_reader, client_writer),
             )
         elif method in {"GET", "HEAD"}:
+            # Absolute-form GET/HEAD is the plain-HTTP proxy form. An https
+            # target sent this way would put plaintext on a TLS port, so
+            # reject it here; HTTPS clients must use CONNECT instead.
+            if not target.lower().startswith("http://"):
+                client_writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                await client_writer.drain()
+                return
             decision = policy.validate_destination(target)
             remote_reader, upstream_writer = await asyncio.wait_for(
                 asyncio.open_connection(decision.pinned_ip, decision.port), timeout=10.0

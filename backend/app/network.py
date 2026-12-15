@@ -56,11 +56,22 @@ class Budget:
 
 class Network:
     def __init__(
-        self, target: Target, client: httpx.AsyncClient, budget: Budget | None = None
+        self,
+        target: Target,
+        client: httpx.AsyncClient,
+        budget: Budget | None = None,
+        *,
+        via_proxy: bool = False,
     ):
         self.target = target
         self.client = client
         self.budget = budget if budget is not None else Budget()
+        # With an egress proxy, the proxy resolves and pins the destination
+        # at CONNECT time after revalidating it as public. Requests then use
+        # the real host (TLS SNI/certificates stay host-based) instead of the
+        # scanner-pinned IP. Authorisation already happened per scan; the
+        # proxy is the network-layer second check, never a substitute.
+        self.via_proxy = via_proxy
         self.document_started = False
         self.navigation_error: Exception | None = None
         self.document_digest: bytes | None = None
@@ -98,11 +109,19 @@ class Network:
 
         # Connect to the pinned IP, retaining the real host for HTTP and TLS
         # certificate verification. Never forward arbitrary browser headers.
+        # Via the egress proxy, CONNECT to the real host instead and let the
+        # proxy pin its own validated address.
+        if self.via_proxy:
+            request_url = url
+            extensions: dict[str, object] | None = None
+        else:
+            request_url = url.copy_with(host=str(self.target.address))
+            extensions = {"sni_hostname": url.raw_host.decode("ascii")}
         async with self.client.stream(
             method,
-            url.copy_with(host=str(self.target.address)),
+            request_url,
             headers={"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"},
-            extensions={"sni_hostname": url.raw_host.decode("ascii")},
+            extensions=extensions,
             follow_redirects=False,
         ) as response:
             # Passing a redirect to Chromium could bypass Playwright routing.

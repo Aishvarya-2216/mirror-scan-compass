@@ -5,10 +5,12 @@ import ipaddress
 import os
 import re
 import socket
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import httpx
 
+from .egress_proxy import EgressBlockedError, EgressPolicy, default_dns_resolver
 from .models import MAX_URL_LENGTH
 
 ORIGIN_PATTERN = r"(?ai)https?://[a-z0-9.-]+(?::[0-9]{1,5})?"
@@ -66,6 +68,10 @@ class Target:
 class Policy:
     allowed_origins: frozenset[str]
     fixture_origin: str | None
+    # DNS resolver seam for tests. Production always uses the system resolver
+    # via `default_dns_resolver`; the static allowlist above never applies to
+    # dynamic registrations (see `approve_dynamic`).
+    resolver: Callable[[str, int], list[str]] | None = None
 
     @classmethod
     def from_env(cls) -> "Policy":
@@ -109,3 +115,29 @@ class Policy:
                 "Target does not resolve exclusively to public IPv4 addresses."
             )
         return Target(url, addresses[0])
+
+    async def approve_dynamic(
+        self, url: httpx.URL, *, registered_host: str, registered_origin: str
+    ) -> Target:
+        """Authorise one scan against a dynamic registration, never the static list.
+
+        The registered origin is the authority for this scan: the URL must
+        match it exactly, and `EgressPolicy` then resolves the registered
+        host once, rejecting the scan if *any* answer is non-public
+        (SSRF/metadata/rebinding defence) before pinning the first public
+        IPv4 address for the connection. `MIRROR_ALLOWED_ORIGINS` and the
+        fixture exception deliberately do not apply here.
+        """
+        if origin(url) != registered_origin:
+            raise Blocked("URL is outside the registered origin.")
+        egress = EgressPolicy(
+            allowed_hosts=frozenset({registered_host}),
+            resolver=self.resolver if self.resolver is not None else default_dns_resolver,
+        )
+        try:
+            decision = await asyncio.to_thread(egress.validate_destination, str(url))
+        except EgressBlockedError as exc:
+            raise Blocked(str(exc)) from exc
+        if decision.pinned_ipv4 is None:
+            raise Blocked("Target does not resolve to a public IPv4 address.")
+        return Target(url, ipaddress.IPv4Address(decision.pinned_ipv4))

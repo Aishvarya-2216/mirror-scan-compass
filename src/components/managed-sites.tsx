@@ -351,6 +351,7 @@ function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) =
                           data: { id: w.id, method: "dns_txt" },
                         });
                         if (res.ok) setChallenge(res.data);
+                        else setStatusMsg(res.error.message);
                       }}
                     >
                       Start DNS challenge
@@ -366,6 +367,8 @@ function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) =
                         if (res.ok) {
                           setStatusMsg(res.data.message);
                           await reload();
+                        } else {
+                          setStatusMsg(res.error.message);
                         }
                       }}
                     >

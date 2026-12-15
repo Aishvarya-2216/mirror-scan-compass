@@ -51,7 +51,6 @@ from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .scanner import scan
 from .inspection import Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, WebsiteRecord
-from .egress_proxy import EgressBlockedError, EgressPolicy
 from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
 from .url_safety import UnsafeUrlError
 from .verification import VerificationMethod
@@ -173,6 +172,14 @@ def create_app() -> FastAPI:
     )
     dynamic_registry = DynamicRegistry(Path(os.getenv("MIRROR_DYNAMIC_STATE", default_db)))
     dynamic_owner = os.getenv("MIRROR_OWNER", "owner")
+    # Fail fast on a misconfigured egress proxy instead of failing scans later.
+    proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip()
+    if proxy_url:
+        parsed_proxy = httpx.URL(proxy_url)
+        if parsed_proxy.scheme != "http" or not parsed_proxy.host or parsed_proxy.username:
+            raise ValueError(
+                "MIRROR_EGRESS_PROXY_URL must be a plain http://host:port proxy URL without credentials."
+            )
     running = asyncio.Lock()
     demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
@@ -263,15 +270,12 @@ def create_app() -> FastAPI:
         return Health()
 
     @asynccontextmanager
-    async def approved_target(body: ScanRequest) -> AsyncIterator[Target]:
-        """One slot and one deadline cover DNS, all pages and browser cleanup."""
-        if not body.permission_confirmed:
-            raise HTTPException(403, "Explicit permission is required.")
-        try:
-            url = parse_url(body.url)
-        except ValueError as exc:
-            raise HTTPException(422, "Invalid HTTP(S) URL.") from exc
+    async def scan_slot() -> AsyncIterator[None]:
+        """One slot, one deadline and one error mapping for every live scan.
 
+        The deadline covers authorisation DNS, all pages and browser cleanup
+        because callers yield inside this context.
+        """
         now = monotonic()
         while starts and starts[0] <= now - 60:
             starts.popleft()
@@ -282,13 +286,25 @@ def create_app() -> FastAPI:
             starts.append(now)
             try:
                 async with asyncio.timeout(SCAN_TIMEOUT_SECONDS):
-                    yield await policy.approve(url)
+                    yield
             except Blocked as exc:
                 raise HTTPException(403, str(exc)) from exc
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
                 raise HTTPException(504, "Scan timed out.") from exc
             except (OSError, BrowserError, httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise HTTPException(502, "Could not load or capture the page.") from exc
+
+    @asynccontextmanager
+    async def approved_target(body: ScanRequest) -> AsyncIterator[Target]:
+        """Legacy static-allowlist authorisation for the original endpoints."""
+        if not body.permission_confirmed:
+            raise HTTPException(403, "Explicit permission is required.")
+        try:
+            url = parse_url(body.url)
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid HTTP(S) URL.") from exc
+        async with scan_slot():
+            yield await policy.approve(url)
 
     @asynccontextmanager
     async def demo_slot() -> AsyncIterator[None]:
@@ -409,20 +425,24 @@ def create_app() -> FastAPI:
             raise HTTPException(404, str(exc)) from exc
         if record.verification_status in {"revoked", "expired"}:
             raise HTTPException(403, f"Website registration is {record.verification_status}.")
-        if os.getenv("MIRROR_DYNAMIC_EGRESS") == "1":
-            try:
-                EgressPolicy(allowed_hosts=frozenset({record.host})).validate_destination(
-                    record.canonical_url
-                )
-            except EgressBlockedError as exc:
-                raise HTTPException(403, str(exc)) from exc
-        async with approved_target(
-            ScanRequest(url=record.canonical_url, permission_confirmed=True)
-        ) as target:
-            if registry is not None and os.getenv("MIRROR_DYNAMIC_EGRESS") != "1" and (
-                str(target.address) not in registry.pins or target.address.is_loopback
-            ):
-                raise HTTPException(403, "DNS does not match the egress policy.")
+        if os.getenv("MIRROR_DYNAMIC_EGRESS") != "1":
+            # Fail closed with the reason: dynamic registrations are authorised
+            # per scan (below), and the legacy static allowlist/infra pins
+            # must never silently substitute for that authorisation.
+            raise HTTPException(
+                403,
+                "Dynamic website inspection is disabled on this deployment. "
+                "Enable MIRROR_DYNAMIC_EGRESS only after the egress review; "
+                "the static origin allowlist does not authorise dynamic registrations.",
+            )
+        try:
+            url = parse_url(record.canonical_url)
+        except ValueError as exc:
+            raise HTTPException(403, "Registered URL is not an inspectable origin.") from exc
+        async with scan_slot():
+            target = await policy.approve_dynamic(
+                url, registered_host=record.host, registered_origin=record.origin
+            )
             refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
             if refreshed.verification_status in {"revoked", "expired"}:
                 raise HTTPException(403, "Website registration was revoked or expired.")
