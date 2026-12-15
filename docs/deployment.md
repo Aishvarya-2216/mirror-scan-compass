@@ -25,7 +25,10 @@ Dynamic registrations (`/api/v1/registry/*`, Managed Sites UI) are authorised
    fetcher (40 requests / 8 MiB per scan) reaches the pinned address.
 
 Ownership verification uses real resolvers: DNS TXT via dnspython against
-the deployment's configured nameservers, or an HTTPS `.well-known` fetch to
+the deployment's configured nameservers, falling back to DNS-over-HTTPS
+through the egress proxy when the container's embedded DNS cannot answer
+TXT (the scanner network has no direct route to public resolvers), or an
+HTTPS `.well-known` fetch to
 a DNS-pinned public address. Failures are reported accurately — a missing
 record says which record is expected; "resolver unavailable" appears only
 when DNS genuinely cannot be reached.

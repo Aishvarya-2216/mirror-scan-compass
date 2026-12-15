@@ -130,21 +130,80 @@ def test_resolve_dns_txt_joins_character_strings(monkeypatch) -> None:
     ]
 
 
-def test_resolve_dns_txt_nxdomain_is_empty_timeout_is_unavailable(monkeypatch) -> None:
+def test_system_dns_txt_nxdomain_is_empty_timeout_is_unavailable(monkeypatch) -> None:
     import dns.resolver
 
     def nxdomain(self, name, rdtype, **kwargs):
         raise dns.resolver.NXDOMAIN()
 
     monkeypatch.setattr(dns.resolver.Resolver, "resolve", nxdomain)
-    assert resolve_dns_txt("_mirror-verification.example.com") == []
+    assert verification_module._system_dns_txt("_mirror-verification.example.com", timeout=1) == []
 
     def timeout(self, name, rdtype, **kwargs):
         raise dns.resolver.Timeout()
 
     monkeypatch.setattr(dns.resolver.Resolver, "resolve", timeout)
     with pytest.raises(VerificationUnavailableError):
-        resolve_dns_txt("_mirror-verification.example.com")
+        verification_module._system_dns_txt("_mirror-verification.example.com", timeout=1)
+
+
+def test_resolve_dns_txt_falls_back_to_doh_only_when_system_unavailable(monkeypatch) -> None:
+    calls = {"doh": 0}
+
+    def unavailable_system(_name, *, timeout):
+        raise VerificationUnavailableError("no nameserver")
+
+    def fake_doh(_name, *, timeout):
+        calls["doh"] += 1
+        return ["mirror-verify=from-doh"]
+
+    monkeypatch.setattr(verification_module, "_system_dns_txt", unavailable_system)
+    monkeypatch.setattr(verification_module, "_dns_over_https", fake_doh)
+    assert resolve_dns_txt("_mirror-verification.example.com") == ["mirror-verify=from-doh"]
+    assert calls["doh"] == 1
+
+    # A definitive empty answer from the system resolver must not fall through.
+    monkeypatch.setattr(verification_module, "_system_dns_txt", lambda _n, *, timeout: [])
+    assert resolve_dns_txt("_mirror-verification.example.com") == []
+    assert calls["doh"] == 1
+
+
+def test_dns_over_https_parses_txt_and_nxdomain() -> None:
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["params"] = dict(request.url.params)
+        assert request.url.host == "dns.google"
+        return httpx.Response(
+            200,
+            json={
+                "Status": 0,
+                "Answer": [
+                    {"name": "_mirror-verification.example.com", "type": 16, "data": '"mirror-verify=abc"'},
+                    {"name": "example.com", "type": 1, "data": "93.184.216.34"},
+                ],
+            },
+        )
+
+    records = verification_module._dns_over_https(
+        "_mirror-verification.example.com", timeout=5, transport=httpx.MockTransport(handler)
+    )
+    assert records == ['"mirror-verify=abc"']
+    assert seen["params"] == {"name": "_mirror-verification.example.com", "type": "TXT"}
+
+    nxdomain = httpx.MockTransport(lambda request: httpx.Response(200, json={"Status": 3}))
+    assert (
+        verification_module._dns_over_https(
+            "_mirror-verification.example.com", timeout=5, transport=nxdomain
+        )
+        == []
+    )
+
+    failing = httpx.MockTransport(lambda request: httpx.Response(500))
+    with pytest.raises(VerificationUnavailableError):
+        verification_module._dns_over_https(
+            "_mirror-verification.example.com", timeout=5, transport=failing
+        )
 
 
 def test_verify_challenge_uses_real_resolver_by_default(monkeypatch) -> None:
@@ -435,6 +494,7 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
         asyncio.run(_run())
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_dynamic_inspect_blocks_private_dns_through_api(tmp_path: Path, monkeypatch) -> None:
