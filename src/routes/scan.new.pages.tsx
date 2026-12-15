@@ -47,7 +47,7 @@ const depthPresets = [
 const MAX_DEPTH = 3;
 const MAX_PAGES = 25;
 
-export const Route = createFileRoute("/scan/new")({
+export const Route = createFileRoute("/scan/new/pages")({
   component: StaticScanWorkbench,
   head: () => ({
     meta: [

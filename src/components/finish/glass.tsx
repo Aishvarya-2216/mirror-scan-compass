@@ -1,5 +1,7 @@
 import { useId, type ReactNode } from "react";
 
+import { assetUrl } from "@/lib/asset";
+
 // LiquidGlass + GlassFilter, shader mode. The displacement field is baked
 // from upstream's shader-utils once. Zero aberration needs just one pass.
 // See REPOSITORY-INTEGRATION.md for the exact source and licence.
@@ -23,7 +25,7 @@ export function MirrorGlassNavbar({ children }: { children: ReactNode }) {
               width="100%"
               height="100%"
               result="DISPLACEMENT_MAP"
-              href="/navigation-glass.png"
+              href={assetUrl("navigation-glass.png")}
               preserveAspectRatio="none"
             />
             <feDisplacementMap

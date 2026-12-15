@@ -7,12 +7,8 @@ on:
     paths:
       - "pages.html"
       - "vite.pages.config.ts"
-      - "src/pages-entry.tsx"
-      - "src/routes/index.tsx"
-      - "src/routes/scan.new.pages.tsx"
-      - "src/routes/dashboard.pages.tsx"
-      - "src/routes/demo.tsx"
-      - "src/routes/results.tsx"
+      - "src/**"
+      - "public/**"
       - ".github/workflows/pages.yml"
 
 permissions:
@@ -49,6 +45,15 @@ jobs:
           test -s dist-pages/fonts/geist-serif.woff2
           grep -q "/mirror-scan-compass/assets/" dist-pages/index.html
           grep -q "/mirror-scan-compass/fonts/" dist-pages/assets/*.css
+          grep -q "/mirror-scan-compass/mirror.svg" dist-pages/index.html
+          grep -q "mirror-scan-compass/" dist-pages/assets/*.js
+          grep -q "mirror-paint.webp" dist-pages/assets/*.js
+          grep -q "mirror-wordmark.svg" dist-pages/assets/*.js
+          grep -q "navigation-glass.png" dist-pages/assets/*.js
+          if grep -q '"/mirror-paint.webp"' dist-pages/assets/*.js; then echo "Unbased /mirror-paint.webp reference would 404 on GitHub Pages"; exit 1; fi
+          if grep -q '"/mirror.svg"' dist-pages/assets/*.js; then echo "Unbased /mirror.svg reference would 404 on GitHub Pages"; exit 1; fi
+          if grep -q '"/mirror-wordmark.svg"' dist-pages/assets/*.js; then echo "Unbased /mirror-wordmark.svg reference would 404 on GitHub Pages"; exit 1; fi
+          if grep -q '"/navigation-glass.png"' dist-pages/assets/*.js; then echo "Unbased /navigation-glass.png reference would 404 on GitHub Pages"; exit 1; fi
           ls -la dist-pages/assets/
       - uses: actions/upload-pages-artifact@v3
         with:

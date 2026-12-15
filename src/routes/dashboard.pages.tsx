@@ -18,7 +18,7 @@ import { clearHistory, historyEntries, sessionSummary, type ScanHistoryEntry } f
 import { SEVERITY_ORDER, formatDuration, hostLabel, severityDot, severityLabel } from "@/lib/mirror-format";
 import type { Severity } from "@/lib/mirror-contracts";
 
-export const Route = createFileRoute("/dashboard")({
+export const Route = createFileRoute("/dashboard/pages")({
   component: StaticDashboardPage,
   head: () => ({
     meta: [

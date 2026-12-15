@@ -13,7 +13,9 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as ResultsRouteImport } from './routes/results'
+import { Route as DashboardPagesRouteImport } from './routes/dashboard.pages'
 import { Route as ScanNewRouteImport } from './routes/scan.new'
+import { Route as ScanNewPagesRouteImport } from './routes/scan.new.pages'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -35,48 +37,86 @@ const ResultsRoute = ResultsRouteImport.update({
   path: '/results',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardPagesRoute = DashboardPagesRouteImport.update({
+  id: '/pages',
+  path: '/pages',
+  getParentRoute: () => DashboardRoute,
+} as any)
 const ScanNewRoute = ScanNewRouteImport.update({
   id: '/scan/new',
   path: '/scan/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ScanNewPagesRoute = ScanNewPagesRouteImport.update({
+  id: '/pages',
+  path: '/pages',
+  getParentRoute: () => ScanNewRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/dashboard': typeof DashboardRoute
+  '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/results': typeof ResultsRoute
-  '/scan/new': typeof ScanNewRoute
+  '/dashboard/pages': typeof DashboardPagesRoute
+  '/scan/new': typeof ScanNewRouteWithChildren
+  '/scan/new/pages': typeof ScanNewPagesRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/dashboard': typeof DashboardRoute
+  '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/results': typeof ResultsRoute
-  '/scan/new': typeof ScanNewRoute
+  '/dashboard/pages': typeof DashboardPagesRoute
+  '/scan/new': typeof ScanNewRouteWithChildren
+  '/scan/new/pages': typeof ScanNewPagesRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/dashboard': typeof DashboardRoute
+  '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/results': typeof ResultsRoute
-  '/scan/new': typeof ScanNewRoute
+  '/dashboard/pages': typeof DashboardPagesRoute
+  '/scan/new': typeof ScanNewRouteWithChildren
+  '/scan/new/pages': typeof ScanNewPagesRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/dashboard' | '/demo' | '/results' | '/scan/new'
+  fullPaths:
+    | '/'
+    | '/dashboard'
+    | '/demo'
+    | '/results'
+    | '/dashboard/pages'
+    | '/scan/new'
+    | '/scan/new/pages'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dashboard' | '/demo' | '/results' | '/scan/new'
-  id: '__root__' | '/' | '/dashboard' | '/demo' | '/results' | '/scan/new'
+  to:
+    | '/'
+    | '/dashboard'
+    | '/demo'
+    | '/results'
+    | '/dashboard/pages'
+    | '/scan/new'
+    | '/scan/new/pages'
+  id:
+    | '__root__'
+    | '/'
+    | '/dashboard'
+    | '/demo'
+    | '/results'
+    | '/dashboard/pages'
+    | '/scan/new'
+    | '/scan/new/pages'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  DashboardRoute: typeof DashboardRoute
+  DashboardRoute: typeof DashboardRouteWithChildren
   DemoRoute: typeof DemoRoute
   ResultsRoute: typeof ResultsRoute
-  ScanNewRoute: typeof ScanNewRoute
+  ScanNewRoute: typeof ScanNewRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -109,6 +149,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ResultsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard/pages': {
+      id: '/dashboard/pages'
+      path: '/pages'
+      fullPath: '/dashboard/pages'
+      preLoaderRoute: typeof DashboardPagesRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/scan/new': {
       id: '/scan/new'
       path: '/scan/new'
@@ -116,15 +163,45 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ScanNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/scan/new/pages': {
+      id: '/scan/new/pages'
+      path: '/pages'
+      fullPath: '/scan/new/pages'
+      preLoaderRoute: typeof ScanNewPagesRouteImport
+      parentRoute: typeof ScanNewRoute
+    }
   }
 }
 
+interface DashboardRouteChildren {
+  DashboardPagesRoute: typeof DashboardPagesRoute
+}
+
+const DashboardRouteChildren: DashboardRouteChildren = {
+  DashboardPagesRoute: DashboardPagesRoute,
+}
+
+const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
+  DashboardRouteChildren,
+)
+
+interface ScanNewRouteChildren {
+  ScanNewPagesRoute: typeof ScanNewPagesRoute
+}
+
+const ScanNewRouteChildren: ScanNewRouteChildren = {
+  ScanNewPagesRoute: ScanNewPagesRoute,
+}
+
+const ScanNewRouteWithChildren =
+  ScanNewRoute._addFileChildren(ScanNewRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  DashboardRoute: DashboardRoute,
+  DashboardRoute: DashboardRouteWithChildren,
   DemoRoute: DemoRoute,
   ResultsRoute: ResultsRoute,
-  ScanNewRoute: ScanNewRoute,
+  ScanNewRoute: ScanNewRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

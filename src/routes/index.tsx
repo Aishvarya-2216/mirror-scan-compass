@@ -17,6 +17,7 @@ import {
   ScrollProgressHud,
 } from "@/components/finish/story-chapters";
 import { rememberDraft } from "@/lib/scan-validation";
+import { assetUrl } from "@/lib/asset";
 
 export const Route = createFileRoute("/")({
   component: LandingPage,
@@ -349,7 +350,7 @@ function LandingPage() {
         </section>
       </main>
       <div className="home-wrap painted-mark" aria-hidden="true">
-        <img src="/mirror-paint.webp" alt="" loading="lazy" width="1884" height="267" />
+        <img src={assetUrl("mirror-paint.webp")} alt="" loading="lazy" width="1884" height="267" />
       </div>
       <ScanPortalFinale />
       <footer className="home-wrap home-footer">

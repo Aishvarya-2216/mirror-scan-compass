@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { Toaster } from "../components/ui/sonner";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { assetUrl } from "../lib/asset";
 
 function NotFoundComponent() {
   return (
@@ -106,12 +107,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       {
         rel: "preload",
-        href: "/fonts/geist.woff2",
+        href: assetUrl("fonts/geist.woff2"),
         as: "font",
         type: "font/woff2",
         crossOrigin: "anonymous",
       },
-      { rel: "icon", href: "/mirror.svg", type: "image/svg+xml" },
+      { rel: "icon", href: assetUrl("mirror.svg"), type: "image/svg+xml" },
     ],
   }),
   shellComponent: RootShell,
