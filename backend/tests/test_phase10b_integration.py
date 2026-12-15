@@ -19,6 +19,7 @@ from threading import Thread
 import httpx
 import pytest
 
+import app.egress_proxy as egress_proxy
 import app.main as main_module
 import app.policy as policy_module
 import app.verification as verification_module
@@ -294,6 +295,82 @@ def test_verify_challenge_well_known_with_default_fetcher(monkeypatch) -> None:
     fetch = lambda url: fetch_well_known(url, transport=httpx.MockTransport(handler))  # noqa: E731
     ok, message = verify_challenge(challenge, http_fetch=fetch)
     assert ok and "verified" in message
+
+
+# --------------------------------------------------------------------------- #
+# Default resolver: system DNS first, DoH via egress proxy on internal nets
+# --------------------------------------------------------------------------- #
+
+
+def test_doh_ip_addresses_parses_a_and_aaaa() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["type"] == "A":
+            return httpx.Response(
+                200, json={"Status": 0, "Answer": [{"type": 1, "data": PUBLIC_IP}]}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "Status": 0,
+                "Answer": [{"type": 28, "data": "2606:2800:220:1:248:1893:1626:4878"}],
+            },
+        )
+
+    addresses = egress_proxy._doh_ip_addresses(
+        "example.com", proxy_url=None, transport=httpx.MockTransport(handler)
+    )
+    assert addresses == [PUBLIC_IP, "2606:2800:220:1:248:1893:1626:4878"]
+
+
+def test_default_resolver_uses_doh_through_proxy_when_configured(monkeypatch) -> None:
+    monkeypatch.setenv("MIRROR_EGRESS_PROXY_URL", "http://egress-proxy:8888")
+    seen: dict[str, object] = {}
+
+    def fake_doh(host, *, proxy_url, transport=None):
+        seen["proxy_url"] = proxy_url
+        return [PUBLIC_IP]
+
+    def forbidden_getaddrinfo(*args, **kwargs):
+        raise AssertionError("system DNS must not be consulted before DoH when a proxy is set")
+
+    monkeypatch.setattr(egress_proxy, "_doh_ip_addresses", fake_doh)
+    monkeypatch.setattr(egress_proxy.socket, "getaddrinfo", forbidden_getaddrinfo)
+    assert egress_proxy.default_dns_resolver("example.com", 443) == [PUBLIC_IP]
+    assert seen["proxy_url"] == "http://egress-proxy:8888"
+
+
+def test_default_resolver_falls_back_to_doh_when_system_dns_fails(monkeypatch) -> None:
+    monkeypatch.delenv("MIRROR_EGRESS_PROXY_URL", raising=False)
+    seen: dict[str, object] = {}
+
+    def fake_doh(host, *, proxy_url, transport=None):
+        seen["proxy_url"] = proxy_url
+        return [PUBLIC_IP]
+
+    def failing_getaddrinfo(*args, **kwargs):
+        raise OSError("Name or service not known")
+
+    monkeypatch.setattr(egress_proxy, "_doh_ip_addresses", fake_doh)
+    monkeypatch.setattr(egress_proxy.socket, "getaddrinfo", failing_getaddrinfo)
+    assert egress_proxy.default_dns_resolver("example.com", 443) == [PUBLIC_IP]
+    assert seen["proxy_url"] is None
+
+
+def test_default_resolver_prefers_system_dns_when_no_proxy(monkeypatch) -> None:
+    monkeypatch.delenv("MIRROR_EGRESS_PROXY_URL", raising=False)
+    monkeypatch.setattr(
+        egress_proxy,
+        "_doh_ip_addresses",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("DoH must not be consulted")),
+    )
+    monkeypatch.setattr(
+        egress_proxy.socket,
+        "getaddrinfo",
+        lambda host, port, type=None: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, port))
+        ],
+    )
+    assert egress_proxy.default_dns_resolver("example.com", 443) == [PUBLIC_IP]
 
 
 # --------------------------------------------------------------------------- #

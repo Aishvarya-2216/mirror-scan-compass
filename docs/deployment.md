@@ -27,7 +27,9 @@ Dynamic registrations (`/api/v1/registry/*`, Managed Sites UI) are authorised
 Ownership verification uses real resolvers: DNS TXT via dnspython against
 the deployment's configured nameservers, falling back to DNS-over-HTTPS
 through the egress proxy when the container's embedded DNS cannot answer
-TXT (the scanner network has no direct route to public resolvers), or an
+TXT or address queries (the scanner network has no direct route to public
+resolvers; the recorded-address check in `approve_dynamic` uses the same
+fallback), or an
 HTTPS `.well-known` fetch to
 a DNS-pinned public address. Failures are reported accurately — a missing
 record says which record is expected; "resolver unavailable" appears only

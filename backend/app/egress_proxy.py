@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import socket
 from dataclasses import dataclass
 from typing import Callable
+
+import httpx
 
 from .url_safety import UnsafeUrlError, canonicalise_public_url, is_public_ip
 
@@ -27,14 +30,75 @@ class EgressDecision:
     pinned_ipv4: str | None = None
 
 
+def _doh_ip_addresses(
+    host: str, *, proxy_url: str | None, transport: httpx.BaseTransport | None = None
+) -> list[str]:
+    """A/AAAA answers from DNS-over-HTTPS, via the egress proxy when set.
+
+    Raises `OSError` when the lookup cannot complete; returns [] for
+    NXDOMAIN/NODATA so callers can distinguish "does not resolve" from
+    "resolver failed".
+    """
+    addresses: list[str] = []
+    try:
+        with httpx.Client(
+            timeout=10.0,
+            follow_redirects=False,
+            trust_env=False,
+            proxy=proxy_url,
+            transport=transport,
+        ) as client:
+            for record_type, expected in (("A", 1), ("AAAA", 28)):
+                response = client.get(
+                    "https://dns.google/resolve",
+                    params={"name": host, "type": record_type},
+                    headers={"Accept": "application/dns-json"},
+                )
+                if response.status_code != 200:
+                    raise OSError(
+                        f"DNS-over-HTTPS lookup for '{host}' returned HTTP {response.status_code}."
+                    )
+                payload = response.json()
+                if payload.get("Status") == 3:  # NXDOMAIN
+                    continue
+                if payload.get("Status") != 0:
+                    raise OSError(
+                        f"DNS-over-HTTPS lookup for '{host}' returned status {payload.get('Status')!r}."
+                    )
+                for answer in payload.get("Answer") or []:
+                    data = answer.get("data")
+                    if answer.get("type") == expected and isinstance(data, str):
+                        addresses.append(data)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise OSError(f"DNS-over-HTTPS lookup failed for '{host}'.") from exc
+    return addresses
+
+
 def default_dns_resolver(host: str, port: int) -> list[str]:
-    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    """Resolve `host` to IP strings, preferring system DNS.
+
+    On the scanner's internal-only network the embedded Docker DNS may not
+    forward public queries at all (observed in CI: `getaddrinfo` fails for
+    public names). When an egress proxy is configured it is also the
+    sanctioned DNS path, so query DNS-over-HTTPS through it first; without
+    a proxy, fall back to direct DNS-over-HTTPS only if system DNS fails.
+    Raises `OSError` when no path can answer.
+    """
+    proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
+    if proxy_url:
+        return _doh_ip_addresses(host, proxy_url=proxy_url)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return _doh_ip_addresses(host, proxy_url=None)
     ips: list[str] = []
     for info in infos:
         sockaddr = info[4]
         if sockaddr:
             ips.append(str(sockaddr[0]))
-    return ips
+    if ips:
+        return ips
+    return _doh_ip_addresses(host, proxy_url=None)
 
 
 class EgressPolicy:
