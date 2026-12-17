@@ -213,7 +213,7 @@ def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
 @asynccontextmanager
 async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
-    dependencies: tuple[Target, ...] = (),
+    dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
     proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
@@ -235,6 +235,7 @@ async def open_page(
         ))
         network = Network(
             target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
+            observe_dependencies=observe_dependencies,
         )
         stack.push_async_callback(network.close)
         context.set_default_timeout(10_000)

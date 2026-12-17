@@ -140,6 +140,10 @@ async def test_bounded_spa_uses_only_explicitly_approved_assets(tmp_path, monkey
         assert any("loading indicator" in reason for reason in strict_report["rendering"]["reasons"])
         assert any("script request from " + ASSETS in reason for reason in strict_report["rendering"]["reasons"])
         assert not resolutions and not received
+        assert strict_report["rendering"]["timed_out"]
+        assert strict_report["dependency_suggestions"] == [{
+            "origin": ASSETS, "resource_types": ["script", "stylesheet"],
+        }]
 
         approved = await api.post(endpoint, json={
             **site, "dependency_origins": [ASSETS], "dependencies_confirmed": True,
@@ -433,3 +437,33 @@ async def test_readiness_reports_http_evidence_with_a_pending_parser_blocking_sc
         assert any("still being parsed" in line for line in rendering["reasons"])
         assert any("still active" in line for line in rendering["reasons"])
         assert stopped.is_set()
+
+@pytest.mark.anyio
+async def test_extended_render_window_observes_delayed_hydration(tmp_path, monkeypatch, spa_server):
+    def asset(request):
+        if request.url.path == "/app.css":
+            body, media = b"", "text/css"
+        else:
+            body, media = SCRIPT.replace(b"400);", b"5200);"), "text/javascript"
+        return httpx.Response(200, stream=httpx.ByteStream(body), headers={
+            "Content-Type": media, "Access-Control-Allow-Origin": "*",
+        })
+
+    app, _ = setup_app(tmp_path, monkeypatch, spa_server, asset)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+    ) as api:
+        site = await register(api)
+        endpoint = "/api/v1/registry/inspect"
+        invalid = await api.post(endpoint, json={**site, "render_wait_ms": 30_001})
+        assert invalid.status_code == 422
+        report = await api.post(endpoint, json={
+            **site, "render_wait_ms": 8_000,
+            "dependency_origins": [ASSETS], "dependencies_confirmed": True,
+        })
+        assert report.status_code == 200, report.text
+        evidence = report.json()
+        assert evidence["page"]["title"] == "Dashboard loaded"
+        assert evidence["rendering"]["load_event_ms"] < evidence["rendering"]["waited_ms"]
+        assert evidence["rendering"]["waited_ms"] >= 5_200
+        assert evidence["rendering"]["timed_out"] is False

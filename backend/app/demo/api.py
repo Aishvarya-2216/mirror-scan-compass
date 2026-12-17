@@ -231,6 +231,7 @@ async def demo_scan(body: DemoRunRequest) -> DemoScanResult:
         max_pages=body.max_pages,
         mobile=_device(body.path) == "mobile",
         probe_focus=True,
+        render_wait_ms=3_000,
         on_start_screenshot=screenshots.append if body.include_screenshot else None,
     )
 

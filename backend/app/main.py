@@ -50,6 +50,7 @@ from .policy import (
     MAX_DEPENDENCY_ORIGINS, Blocked, Policy, Target, parse_dependency_origins, parse_url,
 )
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
+from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
 from .scanner import scan
 from .inspection import Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, WebsiteRecord
@@ -138,6 +139,7 @@ class DynamicInspectionRequest(InspectionRequest):
     permission_confirmed: bool = False
     dependency_origins: list[str] = Field(default_factory=list, max_length=MAX_DEPENDENCY_ORIGINS)
     dependencies_confirmed: bool = False
+    render_wait_ms: int = Field(default=ENTRY_WINDOW_MS, ge=1_000, le=MAX_RENDER_WINDOW_MS)
 
 
 class DynamicSiteRef(BaseModel):
@@ -293,7 +295,7 @@ def create_app() -> FastAPI:
         return Health()
 
     @asynccontextmanager
-    async def scan_slot() -> AsyncIterator[None]:
+    async def scan_slot(extra_seconds: float = 0) -> AsyncIterator[None]:
         """One slot, one deadline and one error mapping for every live scan.
 
         The deadline covers authorisation DNS, all pages and browser cleanup
@@ -308,7 +310,7 @@ def create_app() -> FastAPI:
         async with running:
             starts.append(now)
             try:
-                async with asyncio.timeout(SCAN_TIMEOUT_SECONDS):
+                async with asyncio.timeout(SCAN_TIMEOUT_SECONDS + extra_seconds):
                     yield
             except Blocked as exc:
                 raise HTTPException(403, str(exc)) from exc
@@ -489,7 +491,8 @@ def create_app() -> FastAPI:
             dependency_urls = parse_dependency_origins(body.dependency_origins, record.origin)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        async with scan_slot():
+        extra_seconds = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
+        async with scan_slot(extra_seconds):
             revoked = asyncio.Event()
             active_inspections[body.id] = revoked
 
@@ -508,6 +511,7 @@ def create_app() -> FastAPI:
                     follow_links=(refreshed.verification_status == "verified"
                                   and refreshed.permitted_mode == "verified_owner"),
                     follow_redirects=True, adaptive_rendering=True, dependencies=dependencies,
+                    render_wait_ms=body.render_wait_ms,
                 )
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:

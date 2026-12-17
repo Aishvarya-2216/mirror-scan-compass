@@ -12,6 +12,7 @@ from .network import Network
 POLL_SECONDS = 0.15
 QUIET_SECONDS = 0.45
 ENTRY_WINDOW_MS = 4_500
+MAX_RENDER_WINDOW_MS = 30_000
 LINK_WINDOW_MS = 1_000
 
 READINESS_SCRIPT = r"""
@@ -20,13 +21,14 @@ READINESS_SCRIPT = r"""
     const visible = element => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 &&
-            getComputedStyle(element).visibility === 'visible';
+            getComputedStyle(element).visibility === 'visible' &&
+            getComputedStyle(element).opacity !== '0';
     };
     const text = body?.innerText.trim() ?? '';
     const onlyLoading = /^(loading|please wait|initiali[sz]ing|starting)(?:\s+(?:your\s+)?(?:app|dashboard|workspace|session))?[\s.…!]*$/i.test(text);
     const loadingStatus = /^(loading\b|please wait\b|signing in\b|checking (?:your )?session\b)/i;
     const marker = [...document.querySelectorAll(
-        '[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), .loading, ' +
+        '[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow]), .loading, ' +
         '.loading-screen, .spinner, [data-loading="true"], [role="status"]'
     )].slice(0, 64).some(element => visible(element) &&
         (element.getAttribute('role') !== 'status' || loadingStatus.test(element.textContent.trim())));
@@ -49,6 +51,8 @@ READINESS_SCRIPT = r"""
 class Rendering(BaseModel):
     status: Literal["settled", "partial", "incomplete"]
     waited_ms: int
+    timed_out: bool = False
+    quiet_ms: int | None = None
     load_event_ms: int | None
     reasons: list[str]
 
@@ -61,7 +65,7 @@ async def observe_rendering(page: Page, network: Network, window_ms: int) -> Ren
         "loading": False, "content": False, "parsing": True, "fontsPending": False,
         "signature": None, "loadEvent": None,
     }
-    settled = False
+    quiet_ms = None
     try:
         async with asyncio.timeout_at(asyncio.get_running_loop().time() + window_ms / 1000):
             while True:
@@ -77,7 +81,7 @@ async def observe_rendering(page: Page, network: Network, window_ms: int) -> Ren
                     quiet = now - max(stable_since, network.last_activity)
                     # Allow the app to begin hydration before accepting a quiet window.
                     if quiet >= QUIET_SECONDS and (now - started) >= min(window_ms / 2000, 1.05):
-                        settled = True
+                        quiet_ms = round(quiet * 1000)
                         break
                 else:
                     stable_since = None
@@ -96,12 +100,14 @@ async def observe_rendering(page: Page, network: Network, window_ms: int) -> Ren
         reasons.append("Web fonts were still loading at capture.")
     if network.in_flight:
         reasons.append("Resource requests were still active at capture.")
-    if not settled and not reasons:
+    if quiet_ms is None and not reasons:
         reasons.append("The page did not reach a quiet render window before capture.")
     if sample["loadEvent"] is None:
         reasons.append("The browser load event had not completed by the readiness check.")
     return Rendering(
-        status="incomplete" if not settled else "partial" if reasons else "settled",
+        status="incomplete" if quiet_ms is None else "partial" if reasons else "settled",
+        timed_out=quiet_ms is None,
+        quiet_ms=quiet_ms,
         waited_ms=round((monotonic() - started) * 1000),
         load_event_ms=sample["loadEvent"],
         reasons=reasons,

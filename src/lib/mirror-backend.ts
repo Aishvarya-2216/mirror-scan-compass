@@ -684,9 +684,12 @@ const inspectionSchema = z.object({
   failed_checks: z.array(z.string()).optional(),
   unsupported_checks: z.array(z.string()).optional(),
   approved_dependency_origins: z.array(z.string()).optional(),
+  dependency_suggestions: z.array(z.object({ origin: z.string(), resource_types: z.array(z.string()) })).optional(),
   rendering: z.object({
     status: z.enum(["settled", "partial", "incomplete"]),
     waited_ms: z.number().int().nonnegative(),
+    timed_out: z.boolean().optional(),
+    quiet_ms: z.number().int().nonnegative().nullable().optional(),
     load_event_ms: z.number().int().nonnegative().nullable(),
     reasons: z.array(z.string()),
   }).nullable().optional(),
@@ -788,9 +791,10 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   permission_confirmed: z.boolean().default(false),
   dependency_origins: z.array(z.string().min(1).max(266)).max(5).optional(),
   dependencies_confirmed: z.boolean().optional(),
+  render_wait_ms: z.number().int().min(1000).max(30000).optional(),
 });
 
 export function inspectDynamicSite(data: z.infer<typeof dynamicInspectionRequestSchema>, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
-    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options));
+    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS + Math.max(0, (data.render_wait_ms ?? 4500) - 4500), body: data }, options));
 }

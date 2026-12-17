@@ -15,6 +15,7 @@ from .asset_routes import ChromiumRoute, DependencyRedirect, RedirectHop, reques
 from .models import MAX_URL_LENGTH
 from .policy import Blocked, Target, origin, parse_url
 from .redaction import SENSITIVE_QUERY_KEYS
+from .url_safety import UnsafeUrlError, canonicalise_public_url
 
 MAX_REQUESTS = 40
 MAX_RESOURCE_BYTES = 2 * 1024 * 1024
@@ -103,6 +104,7 @@ class Network:
         budget: Budget | None = None,
         *,
         via_proxy: bool = False,
+        observe_dependencies: bool = False,
         dependencies: dict[str, DependencyClient] | None = None,
     ):
         self.target = target
@@ -111,10 +113,12 @@ class Network:
         # The proxy receives a signed grant for this exact origin and pin.
         self.via_proxy = via_proxy
         self.dependencies = dependencies or {}
+        self.observe_dependencies = observe_dependencies
         self.connections = asyncio.Semaphore(MAX_CONNECTIONS)
         self.active_routes: set[asyncio.Task[None]] = set()
         self.closed = False
         self.last_activity = monotonic()
+        self.dependency_suggestions: dict[str, set[str]] = {}
         self.resource_issues: dict[tuple[str, str, str], int] = {}
         self.document_url = str(target.url)
         self.initial_response: FetchResult | None = None
@@ -161,6 +165,16 @@ class Network:
         if key in self.resource_issues or len(self.resource_issues) < MAX_REQUESTS:
             self.resource_issues[key] = self.resource_issues.get(key, 0) + 1
 
+    def _suggest_dependency(self, url: httpx.URL, resource_type: str | None) -> None:
+        if resource_type not in DEPENDENCY_TYPES or len(self.dependency_suggestions) >= MAX_REQUESTS:
+            return
+        try:
+            approved_format = canonicalise_public_url(origin(url), require_https=True).origin
+        except UnsafeUrlError:
+            return
+        assert resource_type is not None
+        self.dependency_suggestions.setdefault(approved_format, set()).add(resource_type)
+
     def _dependency_redirect(
         self, response: httpx.Response, url: httpx.URL, resource_type: str,
         visited: frozenset[str] | None,
@@ -178,6 +192,7 @@ class Network:
         destination_origin = origin(destination)
         # Reports include only the origin. Paths, query values and fragments can contain secrets.
         if destination.scheme != "https" or destination_origin not in self.dependencies:
+            self._suggest_dependency(destination, resource_type)
             raise Blocked(f"Dependency redirect destination is outside the approved HTTPS origins · {destination_origin}")
         if any(key.lower() in CREDENTIAL_QUERY_KEYS for key in destination.params):
             raise Blocked(f"Dependency redirect destination contains a credential field · {destination_origin}")
@@ -223,6 +238,7 @@ class Network:
         if origin(url) != origin(self.target.url):
             dependency = self.dependencies.get(origin(url))
             if dependency is None:
+                self._suggest_dependency(url, resource_type)
                 raise Blocked("Cross-origin request blocked. The origin was not approved for this inspection.")
             if resource_type not in DEPENDENCY_TYPES or self.allowed_after_load is not None:
                 raise Blocked("Only public scripts, stylesheets, fonts and images can use dependency origins.")
@@ -357,7 +373,7 @@ class Network:
                     raise Blocked("Unexpected initial document request.")
                 status, headers, body = self.initial_response
                 self.initial_response = None
-            elif self.dependencies and not initial:
+            elif (self.dependencies or self.observe_dependencies) and not initial:
                 status, headers, body = await self.fetch(
                     request.method, request.url,
                     resource_type=request.resource_type,

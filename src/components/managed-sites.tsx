@@ -72,7 +72,12 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
         </fieldset>
       </SectionCard>
       {workflow === "dynamic" ? (
-        <DynamicRegistryPanel onInspect={setReport} mobile={mobile} generate={generate} />
+        <DynamicRegistryPanel
+          onInspect={setReport}
+          mobile={mobile}
+          generate={generate}
+          suggestions={report?.dependency_suggestions}
+        />
       ) : (
         <LegacyApprovalPanel onInspect={setReport} mobile={mobile} generate={generate} />
       )}
@@ -285,7 +290,12 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
   );
 }
 
-function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelProps) {
+function DynamicRegistryPanel({
+  onInspect,
+  mobile,
+  generate,
+  suggestions,
+}: InspectionPanelProps & { suggestions?: Inspection["dependency_suggestions"] }) {
   const [websites, setWebsites] = useState<DynamicWebsite[]>([]);
   const [urlInput, setUrlInput] = useState("");
   const [mode, setMode] = useState<"public_passive" | "verified_owner">("public_passive");
@@ -297,6 +307,7 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
   const [inspecting, setInspecting] = useState(false);
   const [permission, setPermission] = useState(false);
   const [dependencyText, setDependencyText] = useState("");
+  const [renderWait, setRenderWait] = useState(4500);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
   const dependencyOrigins = dependencyText
     .split("\n")
@@ -448,6 +459,22 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
         </label>
       )}
       {enabled && (
+        <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
+          Maximum render wait
+          <select
+            className="min-h-11 rounded-lg border border-border bg-background px-3"
+            value={renderWait}
+            disabled={busy}
+            onChange={(event) => setRenderWait(Number(event.target.value))}
+          >
+            <option value={4500}>4.5 seconds</option>
+            <option value={10000}>10 seconds</option>
+            <option value={20000}>20 seconds</option>
+            <option value={30000}>30 seconds</option>
+          </select>
+        </label>
+      )}
+      {enabled && (
         <details className="min-w-0 space-y-3 rounded-lg border border-border p-3">
           <summary className="cursor-pointer text-sm font-medium">Approved dependencies</summary>
           <p id="dependency-help" className="text-xs text-muted-foreground">
@@ -470,6 +497,36 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
               }}
             />
           </label>
+          {Boolean(suggestions?.length) && (
+            <div className="space-y-2">
+              <p className="text-xs">Origins observed in the last inspection</p>
+              <ul className="space-y-2">
+                {suggestions?.map(({ origin, resource_types }) => (
+                  <li
+                    key={origin}
+                    className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]"
+                  >
+                    <span className="text-xs">
+                      {origin} · {resource_types.join(", ")}
+                    </span>
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={
+                        busy || dependencyOrigins.length >= 5 || dependencyOrigins.includes(origin)
+                      }
+                      onClick={() => {
+                        setDependencyText([...dependencyOrigins, origin].join("\n"));
+                        setDependenciesConfirmed(false);
+                      }}
+                    >
+                      Add for review
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {invalidDependencies && (
             <p role="alert" className="text-xs text-destructive">
               Enter up to five HTTPS origins without paths, credentials, queries or wildcards.
@@ -613,6 +670,7 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
                               mobile,
                               generate_tests: generate,
                               permission_confirmed: permission,
+                              ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
                               ...(dependencyOrigins.length > 0
                                 ? {
                                     dependency_origins: dependencyOrigins,
@@ -703,7 +761,13 @@ function InspectionReport({ report }: { report: Inspection }) {
               }[report.rendering.status]
             }
           </h4>
-          <p>Observation window {report.rendering.waited_ms} ms</p>
+          <p>
+            Observed for {report.rendering.waited_ms} ms
+            {report.rendering.timed_out ? " · observation limit reached" : ""}
+            {report.rendering.quiet_ms != null
+              ? ` · quiet for ${report.rendering.quiet_ms} ms`
+              : ""}
+          </p>
           {report.rendering.reasons.length > 0 && (
             <ul className="list-disc space-y-1 pl-4">
               {report.rendering.reasons.map((reason) => (
