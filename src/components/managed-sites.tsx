@@ -8,6 +8,7 @@ import type {
   DynamicWebsite,
   Inspection,
   ManagedSite,
+  ScanHistory,
 } from "@/lib/mirror-backend";
 import { pngDataUrl } from "@/lib/mirror-format";
 import { NavGraph } from "./nav-graph";
@@ -316,6 +317,7 @@ function DynamicRegistryPanel({
   const [runningSite, setRunningSite] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
+  const [history, setHistory] = useState<ScanHistory>();
   const dependencyOrigins = dependencyText
     .split("\n")
     .map((value) => value.trim())
@@ -379,20 +381,73 @@ function DynamicRegistryPanel({
     };
   }, [reload, run]);
 
-  function handleRegister(e: React.FormEvent) {
+  async function refreshHistory(signal: AbortSignal) {
+    if (!Object.hasOwn(mirrorApi, "listScanHistory")) return;
+    const result = await mirrorApi.listScanHistory({ signal });
+    if (!signal.aborted) {
+      if (result.ok) setHistory(result.data);
+      else setError(result.error.message);
+    }
+  }
+
+  async function inspect(website: DynamicWebsite, signal: AbortSignal, quick = false) {
+    setInspecting(true);
+    setRunningSite(website.id);
+    setPaused(false);
+    setStaging(false);
+    setPermission(false);
+    setDependencyText("");
+    setDependenciesConfirmed(false);
+    onInspect(undefined);
+    const res = await mirrorApi.inspectDynamicSite({
+      data: {
+        id: website.id,
+        mobile,
+        generate_tests: generate,
+        permission_confirmed: permission,
+        ...(!quick && renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
+        ...(!quick && tablet ? { device: "tablet" as const } : {}),
+        ...(!quick && checkAccessibility ? { check_accessibility: true } : {}),
+        ...(!quick && website.verification_status === "verified"
+          ? {
+              max_pages: maxPages,
+              max_depth: maxDepth,
+              ...(staging ? { staging_confirmed: true } : {}),
+            }
+          : {}),
+        ...(!quick && dependencyOrigins.length > 0
+          ? { dependency_origins: dependencyOrigins, dependencies_confirmed: dependenciesConfirmed }
+          : {}),
+      },
+      signal,
+    });
+    if (signal.aborted) return;
+    if (res.ok) {
+      onInspect(res.data);
+      setStatusMsg("Inspection complete. View the evidence below.");
+      if (history !== undefined) await refreshHistory(signal);
+    } else setError(res.error.message);
+  }
+
+  function handleRegister(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const submitter = (e.nativeEvent as SubmitEvent).submitter;
+    const quick = submitter instanceof HTMLButtonElement && submitter.value === "inspect";
+    if (quick && (!enabled || !permission || mode !== "public_passive")) return;
     void run(async (signal) => {
       const res = await mirrorApi.registerDynamicSite({
         data: { url: urlInput.trim(), requested_mode: mode },
         signal,
       });
       if (signal.aborted) return;
-      if (!res.ok) setError(res.error.message);
-      else {
-        setUrlInput("");
-        setStatusMsg(`Registered ${res.data.canonical_url}.`);
-        await reload(signal);
+      if (!res.ok) {
+        setError(res.error.message);
+        return;
       }
+      setUrlInput("");
+      setStatusMsg(`Registered ${res.data.canonical_url}.`);
+      await reload(signal);
+      if (quick && !signal.aborted) await inspect(res.data, signal, true);
     });
   }
 
@@ -418,6 +473,17 @@ function DynamicRegistryPanel({
           }[availability]
         }
       </p>
+      {enabled && (
+        <label className="flex min-h-11 items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={permission}
+            disabled={busy}
+            onChange={(event) => setPermission(event.target.checked)}
+          />
+          I have permission to inspect the URL I enter or the website I select.
+        </label>
+      )}
       <form className="flex flex-col gap-2 sm:flex-row" onSubmit={handleRegister}>
         <input
           aria-label="Dynamic website URL"
@@ -441,6 +507,16 @@ function DynamicRegistryPanel({
         <button type="submit" className={primary} disabled={busy || !urlInput.trim()}>
           Register URL
         </button>
+        {enabled && mode === "public_passive" && (
+          <button
+            type="submit"
+            value="inspect"
+            className={button}
+            disabled={busy || !urlInput.trim() || !permission}
+          >
+            Register and inspect
+          </button>
+        )}
       </form>
       <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
         Ownership verification method
@@ -454,17 +530,6 @@ function DynamicRegistryPanel({
           <option value="well_known">HTTPS verification file</option>
         </select>
       </label>
-      {enabled && (
-        <label className="flex min-h-11 items-center gap-2 text-xs">
-          <input
-            type="checkbox"
-            checked={permission}
-            disabled={busy}
-            onChange={(event) => setPermission(event.target.checked)}
-          />
-          I have permission to run the next inspection on the website I select.
-        </label>
-      )}
       {enabled && (
         <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
           Maximum render wait
@@ -673,6 +738,33 @@ function DynamicRegistryPanel({
           </p>
         </div>
       )}
+      {Object.hasOwn(mirrorApi, "listScanHistory") && (
+        <details
+          className="space-y-2 rounded-lg border border-border p-3"
+          onToggle={(event) => {
+            if (event.currentTarget.open && history === undefined) void run(refreshHistory);
+          }}
+        >
+          <summary className="cursor-pointer text-sm font-medium">Scan history</summary>
+          {history?.length === 0 && (
+            <p className="text-xs">No completed scans saved in the last 30 days.</p>
+          )}
+          {history && history.length > 0 && (
+            <ol className="max-h-64 space-y-2 overflow-y-auto text-xs">
+              {history.map((entry) => (
+                <li key={entry.id} className="[overflow-wrap:anywhere]">
+                  <time dateTime={entry.completed_at}>
+                    {new Date(entry.completed_at).toLocaleString()}
+                  </time>
+                  {" · "}
+                  {entry.origin} · {entry.device} · {entry.rendering} · {entry.pages} visited ·{" "}
+                  {entry.findings} findings
+                </li>
+              ))}
+            </ol>
+          )}
+        </details>
+      )}
       {websites.length > 0 && (
         <ul className="space-y-2 text-xs">
           {websites.map((w) => (
@@ -745,48 +837,7 @@ function DynamicRegistryPanel({
                         w.verification_status === "expired" ||
                         (w.verification_status !== "verified" && (!permission || staging))
                       }
-                      onClick={() =>
-                        void run(async (signal) => {
-                          setInspecting(true);
-                          setRunningSite(w.id);
-                          setPaused(false);
-                          setStaging(false);
-                          setPermission(false);
-                          setDependencyText("");
-                          setDependenciesConfirmed(false);
-                          onInspect(undefined);
-                          const res = await mirrorApi.inspectDynamicSite({
-                            data: {
-                              id: w.id,
-                              mobile,
-                              generate_tests: generate,
-                              permission_confirmed: permission,
-                              ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
-                              ...(tablet ? { device: "tablet" as const } : {}),
-                              ...(checkAccessibility ? { check_accessibility: true } : {}),
-                              ...(w.verification_status === "verified"
-                                ? {
-                                    max_pages: maxPages,
-                                    max_depth: maxDepth,
-                                    ...(staging ? { staging_confirmed: true } : {}),
-                                  }
-                                : {}),
-                              ...(dependencyOrigins.length > 0
-                                ? {
-                                    dependency_origins: dependencyOrigins,
-                                    dependencies_confirmed: dependenciesConfirmed,
-                                  }
-                                : {}),
-                            },
-                            signal,
-                          });
-                          if (signal.aborted) return;
-                          if (res.ok) {
-                            onInspect(res.data);
-                            setStatusMsg("Inspection complete. View the evidence below.");
-                          } else setError(res.error.message);
-                        })
-                      }
+                      onClick={() => void run((signal) => inspect(w, signal))}
                     >
                       Inspect
                     </button>
@@ -828,6 +879,14 @@ function InspectionReport({ report }: { report: Inspection }) {
   const image = pngDataUrl(report.screenshot_base64);
   const [node, setNode] = useState(page.url);
   const [confirmed, setConfirmed] = useState(false);
+  const [severity, setSeverity] = useState("");
+  const severities = [...new Set(findings.map((finding) => finding.severity))];
+  const { screenshot_base64: _screenshot, ...reportData } = report;
+  const filters = findings.filter(
+    (finding) =>
+      (!confirmed || finding.verification === "confirmed") &&
+      (!severity || finding.severity === severity),
+  );
   const selected = report.graph.nodes.find((entry) => entry.url === node);
   const scanned = report.graph.nodes.filter((entry) => entry.state === "scanned").length;
   const rootFindings = findings.filter((finding) => finding.url === page.url);
@@ -837,7 +896,14 @@ function InspectionReport({ report }: { report: Inspection }) {
       className="min-w-0 max-w-full space-y-3 break-words text-xs leading-5 [overflow-wrap:anywhere]"
       aria-label="Live inspection evidence"
     >
-      <h3 className="text-sm font-semibold">{page.title || page.url}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="min-w-0 text-sm font-semibold">{page.title || page.url}</h3>
+        <DownloadButton
+          filename="mirror-report.json"
+          content={JSON.stringify(reportData, null, 2)}
+          label="Download report JSON"
+        />
+      </div>
       <p>
         {page.url} · HTTP {page.status_code} ·{" "}
         {report.rendering
@@ -969,18 +1035,34 @@ function InspectionReport({ report }: { report: Inspection }) {
         />{" "}
         Confirmed only
       </label>
-      {findings
-        .filter((f) => !confirmed || f.verification === "confirmed")
-        .map((f) => (
-          <p key={f.fingerprint}>
-            <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
-            {reproduction.get(f.fingerprint) && (
-              <span className="block text-muted-foreground">
-                {reproduction.get(f.fingerprint)?.reason}
-              </span>
-            )}
-          </p>
-        ))}
+      {severities.length > 1 && (
+        <label className="flex min-h-11 flex-wrap items-center gap-2">
+          Severity
+          <select
+            value={severity}
+            onChange={(event) => setSeverity(event.target.value)}
+            className="min-h-11 rounded-lg border border-border bg-background px-2"
+          >
+            <option value="">All severities</option>
+            {severities.map((level) => (
+              <option key={level}>{level}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {findings.length > 0 && filters.length === 0 && (
+        <p>No findings match the selected filters.</p>
+      )}
+      {filters.map((f) => (
+        <p key={f.fingerprint}>
+          <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
+          {reproduction.get(f.fingerprint) && (
+            <span className="block text-muted-foreground">
+              {reproduction.get(f.fingerprint)?.reason}
+            </span>
+          )}
+        </p>
+      ))}
       <p>
         {report.device ?? (report.mobile ? "Mobile" : "Desktop")} · {scanned}{" "}
         {scanned === 1 ? "page" : "pages"} observed · Sensitive query values are redacted.

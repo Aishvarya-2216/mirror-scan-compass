@@ -3,6 +3,7 @@
 import asyncio
 import os
 import secrets
+import sqlite3
 from pathlib import Path
 import re
 from collections import deque
@@ -54,7 +55,7 @@ from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
 from .scanner import Device, scan
 from .staging import reviewed_plan
 from .inspection import Inspection, inspect_root
-from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, WebsiteRecord
+from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, ScanHistoryEntry, WebsiteRecord
 from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
 from .url_safety import UnsafeUrlError
 from .verification import VerificationMethod
@@ -416,6 +417,10 @@ def create_app() -> FastAPI:
     async def list_dynamic_websites() -> list[dict[str, Any]]:
         return [_serialize_website(w) for w in dynamic_registry.list_websites(owner=dynamic_owner)]
 
+    @app.get("/api/v1/registry/history")
+    async def list_scan_history() -> list[ScanHistoryEntry]:
+        return dynamic_registry.list_scan_history(owner=dynamic_owner)
+
     @app.post("/api/v1/registry/register")
     async def register_dynamic_website(body: DynamicRegisterRequest) -> dict[str, Any]:
         try:
@@ -555,7 +560,19 @@ def create_app() -> FastAPI:
                 return result
 
             try:
-                return await connected(request, run_inspection(), revoked=revoked)
+                report = await connected(request, run_inspection(), revoked=revoked)
+                try:
+                    dynamic_registry.record_scan(
+                        body.id, owner=dynamic_owner, device=report.device,
+                        rendering=report.rendering.status if report.rendering else "incomplete",
+                        pages=report.coverage.visited_pages if report.coverage else 1,
+                        findings=len(report.findings), requests=report.requests_used,
+                    )
+                except RegistryError as exc:
+                    raise HTTPException(403, str(exc)) from exc
+                except sqlite3.Error:
+                    report.limitations.append("The scan completed, but its summary could not be saved to history.")
+                return report
             finally:
                 active_inspections.pop(body.id, None)
 

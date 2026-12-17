@@ -20,6 +20,20 @@ from .verification import (
 
 InspectionMode = Literal["public_passive", "verified_owner", "controlled_fixture"]
 VerificationStatus = Literal["unverified", "pending", "verified", "expired", "revoked"]
+HISTORY_RETENTION_DAYS = 30
+HISTORY_ENTRIES_PER_OWNER = 100
+
+
+@dataclass(frozen=True, slots=True)
+class ScanHistoryEntry:
+    id: int
+    origin: str
+    completed_at: str
+    device: str
+    rendering: str
+    pages: int
+    findings: int
+    requests: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,9 +94,60 @@ class DynamicRegistry:
                 well_known_url TEXT NOT NULL,
                 expires_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS scan_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                completed_at TEXT NOT NULL,
+                device TEXT NOT NULL,
+                rendering TEXT NOT NULL,
+                pages INTEGER NOT NULL,
+                findings INTEGER NOT NULL,
+                requests INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS scan_history_by_owner ON scan_history (owner, id DESC);
+            CREATE INDEX IF NOT EXISTS scan_history_by_age ON scan_history (completed_at);
             """
         )
-        self._conn.commit()
+        with self._conn:
+            self._expire_history(datetime.now(timezone.utc))
+
+    def _expire_history(self, now: datetime) -> None:
+        cutoff = now - timedelta(days=HISTORY_RETENTION_DAYS)
+        self._conn.execute("DELETE FROM scan_history WHERE completed_at <= ?", (cutoff.isoformat(),))
+
+    def record_scan(
+        self, site_id: str, *, owner: str, device: Literal["desktop", "tablet", "mobile"],
+        rendering: Literal["settled", "partial", "incomplete"], pages: int, findings: int,
+        requests: int, now: datetime | None = None,
+    ) -> None:
+        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        site = self.get_website(site_id, owner=owner, now=current)
+        if site.verification_status in {"revoked", "expired"}:
+            raise RegistryError("Website registration was revoked or expired.")
+        with self._conn:
+            self._expire_history(current)
+            self._conn.execute(
+                """INSERT INTO scan_history (owner, origin, completed_at, device, rendering, pages, findings, requests)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (owner, site.origin, current.isoformat(), device, rendering, pages, findings, requests),
+            )
+            self._conn.execute(
+                """DELETE FROM scan_history WHERE owner = ? AND id IN
+                   (SELECT id FROM scan_history WHERE owner = ? ORDER BY id DESC LIMIT -1 OFFSET ?)""",
+                (owner, owner, HISTORY_ENTRIES_PER_OWNER),
+            )
+
+    def list_scan_history(self, *, owner: str, now: datetime | None = None) -> list[ScanHistoryEntry]:
+        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        with self._conn:
+            self._expire_history(current)
+            rows = self._conn.execute(
+                """SELECT id, origin, completed_at, device, rendering, pages, findings, requests
+                   FROM scan_history WHERE owner = ? ORDER BY id DESC""",
+                (owner,),
+            ).fetchall()
+        return [ScanHistoryEntry(**dict(row)) for row in rows]
 
     def close(self) -> None:
         self._conn.close()

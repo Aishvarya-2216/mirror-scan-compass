@@ -794,6 +794,18 @@ export function listDynamicSites(options: CallOptions = {}) {
   return request(z.array(dynamicWebsiteSchema), { path: "/api/v1/registry/websites", method: "GET", timeoutMs: STATUS_TIMEOUT_MS }, options);
 }
 
+const scanHistorySchema = z.array(z.object({
+  id: z.number().int(), origin: z.string(), completed_at: z.string(),
+  device: z.enum(["desktop", "tablet", "mobile"]),
+  rendering: z.enum(["settled", "partial", "incomplete"]),
+  pages: z.number().int(), findings: z.number().int(), requests: z.number().int(),
+}));
+export type ScanHistory = z.infer<typeof scanHistorySchema>;
+
+export function listScanHistory(options: CallOptions = {}) {
+  return request(scanHistorySchema, { path: "/api/v1/registry/history", method: "GET", timeoutMs: STATUS_TIMEOUT_MS }, options);
+}
+
 export function registerDynamicSite(data: z.infer<typeof dynamicRegisterSchema>, options: CallOptions = {}) {
   return request(dynamicWebsiteSchema, { path: "/api/v1/registry/register", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
 }

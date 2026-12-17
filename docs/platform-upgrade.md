@@ -9,7 +9,7 @@ private scanner slot, controlled fixtures and an exact-origin network policy.
 | 2 · Exploration | Verified BFS limits, pause between pages or actions, reviewed offline staging states, and role-based fixture controls. | 19 exploration, persona, registry and deployment tests passed. |
 | 3 · Detection | Fourteen detectors, isolated automated accessibility checks, tablet emulation, performance timings and screenshot references. | 60 accessibility, dependency, deployment and detector tests passed. |
 | 4 · Verification | Fresh-context checks for supported entry-page signals, explicit repeat status, repeat-gated structured exports, and downloadable regression JSON. | 50 tests passed, including a recurring exception and a transient exception. |
-| 5 · Production hardening | Existing private gateway, rollback, and registry volume remain the deployment baseline. | Pending. |
+| 5 · Production hardening | URL-first passive inspection, retained summaries, report JSON, severity filters, and responsive graph. | Migration, layout, and integration verification in progress. |
 
 Verified staging plans are the only opt-in source of reviewed browser actions. Public inspection is passive. Session APIs, credentials and WebSockets are outside the
 supported release scope pending a separately reviewed design. Rendering uses browser signals
@@ -28,3 +28,49 @@ requires current ownership verification and explicit staging selection.
 Before an action it closes pending transport and denies new browser requests.
 It reports inconclusive actions and stops on repeated states. Only DOM-local
 behaviour and browser validity checks are supported in staging.
+
+## Public URL scans and evidence
+
+Choose **Dynamic registration**, enter a public URL, confirm permission, and use
+**Register and inspect** for a passive entry-page check. Ownership verification
+unlocks same-origin breadth-first exploration and reviewed staging plans.
+Blocked public dependency origins appear as suggestions. Add the needed origins
+for review and confirm them before running a new scan. The initial scan never
+contacts suggested origins.
+
+The report distinguishes the load event, render observation window, coverage,
+automated accessibility results, and repeat observations. History stores up to
+100 completed scan summaries per owner for 30 days. It records the exact origin,
+completion time, viewport, rendering status and counts. Page paths, titles,
+query values, dependency lists, screenshots and regression code are excluded
+from persistent history. The full report and test exports can contain private
+website evidence and should be shared only with authorized reviewers.
+
+Fresh-context verification covers supported entry findings and shares the
+original request, byte and time limits. Linked-page findings remain available
+in the report. Large pages, cross-origin frames and accessibility rules requiring
+human judgment have limited automated coverage. Performance evidence covers
+browser timings under the inspection policy. Lighthouse, credentials, session
+APIs, WebSockets and automated submissions are outside this release scope.
+
+## Azure release and rollback
+
+Use the existing private VM, named volume, and gateway. After review and merge,
+follow the systemd and Tailscale steps in [deployment.md](deployment.md) and
+run the reviewed release from the existing checkout:
+
+```bash
+cd /home/azureuser/mirror-scan-compass
+git fetch origin main
+git switch --detach <FULL_REVIEWED_MAIN_SHA>
+bash deploy/release.sh "$(git rev-parse HEAD)" dynamic
+bash deploy/stack.sh exec -T scanner python - < deploy/check_container.py
+bash deploy/stack.sh exec -T scanner python - < deploy/check_dynamic.py
+```
+
+To return specifically to this branch's baseline, follow
+[recovery.md](recovery.md) with
+`006549eb63192b67889d61ecb04f11e563a96297` and mode `dynamic`. The old
+version ignores the additive history table. Keep the existing `.env` and
+`mirror_registry` volume. Confirm the private gateway and resolver checks before
+reopening owner traffic.

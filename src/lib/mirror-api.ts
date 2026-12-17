@@ -105,6 +105,9 @@ export const fetchDynamicStatus = createServerFn({ method: "GET", strict: false 
 export const listDynamicSites = createServerFn({ method: "GET", strict: false })
   .handler(async () => backend.listDynamicSites({ signal: getRequest().signal }));
 
+export const listScanHistory = createServerFn({ method: "GET", strict: false })
+  .handler(async () => backend.listScanHistory({ signal: getRequest().signal }));
+
 export const registerDynamicSite = createServerFn({ method: "POST", strict: false })
   .validator(backend.dynamicRegisterSchema)
   .handler(async ({ data }) => backend.registerDynamicSite(data, { signal: getRequest().signal }));

@@ -168,6 +168,12 @@ async def test_bounded_spa_uses_only_explicitly_approved_assets(tmp_path, monkey
         assert strict_again.json()["approved_dependency_origins"] == []
         assert strict_again.json()["rendering"]["status"] == "incomplete"
         assert len(received) == 3
+        history = await api.get("/api/v1/registry/history")
+        assert history.status_code == 200
+        summaries = history.json()
+        assert [row["rendering"] for row in summaries] == ["incomplete", "partial", "incomplete"]
+        assert all(row["origin"] == REGISTERED for row in summaries)
+        assert all("screenshot_base64" not in row and "approved_dependency_origins" not in row for row in summaries)
 
 
 @pytest.mark.anyio

@@ -188,3 +188,18 @@ describe("severity sorting", () => {
     expect(sorted[sorted.length - 1]).toBe("info");
   });
 });
+
+it("keeps nodes on the same graph level separated on dense sites", () => {
+  const layout = layoutGraph({
+    nodes: Array.from({ length: 15 }, (_, index) => ({
+      url: `https://example.com/section-${index}`,
+      depth: 1,
+      state: "discovered" as const,
+      status_code: null,
+    })),
+    edges: [],
+  });
+  expect(layout.nodes[0]!.y).toBeGreaterThan(30);
+  expect(layout.height - layout.nodes.at(-1)!.y).toBeGreaterThan(30);
+  expect(layout.nodes[1]!.y - layout.nodes[0]!.y).toBeGreaterThan(44);
+});
