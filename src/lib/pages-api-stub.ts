@@ -25,3 +25,5 @@ export const startDynamicVerification = offline;
 export const completeDynamicVerification = offline;
 export const revokeDynamicSite = offline;
 export const inspectDynamicSite = offline;
+
+export const controlInspection = offline;

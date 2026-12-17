@@ -684,6 +684,17 @@ const inspectionSchema = z.object({
   failed_checks: z.array(z.string()).optional(),
   unsupported_checks: z.array(z.string()).optional(),
   approved_dependency_origins: z.array(z.string()).optional(),
+  coverage: z.object({
+    visited_pages: z.number(), discovered_pages: z.number(), page_limit: z.number(),
+    depth_limit: z.number(), limits: z.array(z.string()),
+  }).nullable().optional(),
+  staging_journey: z.object({
+    steps: z.array(z.object({
+      role: z.string(), name: z.string(), status: z.enum(["observed", "inconclusive"]),
+      url: z.string(), state: z.record(z.string(), z.number()),
+    })),
+    stopped_by: z.string().nullable(),
+  }).nullable().optional(),
   dependency_suggestions: z.array(z.object({ origin: z.string(), resource_types: z.array(z.string()) })).optional(),
   rendering: z.object({
     status: z.enum(["settled", "partial", "incomplete"]),
@@ -792,9 +803,21 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   dependency_origins: z.array(z.string().min(1).max(266)).max(5).optional(),
   dependencies_confirmed: z.boolean().optional(),
   render_wait_ms: z.number().int().min(1000).max(30000).optional(),
+  max_pages: z.number().int().min(1).max(8).optional(),
+  max_depth: z.number().int().min(0).max(3).optional(),
+  staging_confirmed: z.boolean().optional(),
 });
 
 export function inspectDynamicSite(data: z.infer<typeof dynamicInspectionRequestSchema>, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
     request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS + Math.max(0, (data.render_wait_ms ?? 4500) - 4500), body: data }, options));
+}
+
+
+export const inspectionControlSchema = siteKeySchema.extend({ paused: z.boolean() });
+
+export function controlInspection(data: z.infer<typeof inspectionControlSchema>, options: CallOptions = {}) {
+  return request(z.object({ paused: z.boolean() }), {
+    path: "/api/v1/registry/inspect/control", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data,
+  }, options);
 }

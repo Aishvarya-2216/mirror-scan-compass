@@ -308,6 +308,11 @@ function DynamicRegistryPanel({
   const [permission, setPermission] = useState(false);
   const [dependencyText, setDependencyText] = useState("");
   const [renderWait, setRenderWait] = useState(4500);
+  const [maxPages, setMaxPages] = useState(3);
+  const [maxDepth, setMaxDepth] = useState(1);
+  const [staging, setStaging] = useState(false);
+  const [runningSite, setRunningSite] = useState<string | null>(null);
+  const [paused, setPaused] = useState(false);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
   const dependencyOrigins = dependencyText
     .split("\n")
@@ -545,6 +550,48 @@ function DynamicRegistryPanel({
           )}
         </details>
       )}
+      {enabled && websites.some((website) => website.verification_status === "verified") && (
+        <details className="space-y-2">
+          <summary className="cursor-pointer text-xs font-medium">
+            Verified site exploration
+          </summary>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-xs">
+              Page limit
+              <select
+                value={maxPages}
+                disabled={busy}
+                onChange={(event) => setMaxPages(Number(event.target.value))}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((limit) => (
+                  <option key={limit}>{limit}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs">
+              Link depth
+              <select
+                value={maxDepth}
+                disabled={busy}
+                onChange={(event) => setMaxDepth(Number(event.target.value))}
+              >
+                {[0, 1, 2, 3].map((limit) => (
+                  <option key={limit}>{limit}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label className="flex min-h-11 items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={staging}
+              disabled={busy}
+              onChange={(event) => setStaging(event.target.checked)}
+            />
+            Run the operator-reviewed staging plan on this verified site
+          </label>
+        </details>
+      )}
       {statusMsg && (
         <p role="status" className="text-xs text-muted-foreground">
           {statusMsg}
@@ -558,8 +605,25 @@ function DynamicRegistryPanel({
       {inspecting && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="status" className="text-xs">
-            Inspecting the live site. Waiting for browser evidence…
+            {paused
+              ? "Paused between pages or reviewed actions."
+              : "Inspecting the live site. Waiting for browser evidence…"}
           </p>
+          {runningSite && Object.hasOwn(mirrorApi, "controlInspection") && (
+            <button
+              type="button"
+              className={button}
+              onClick={async () => {
+                const result = await mirrorApi.controlInspection({
+                  data: { id: runningSite, paused: !paused },
+                });
+                if (result.ok) setPaused(result.data.paused);
+                else setError(result.error.message);
+              }}
+            >
+              {paused ? "Resume inspection" : "Pause inspection"}
+            </button>
+          )}
           <button
             type="button"
             className={button}
@@ -655,11 +719,14 @@ function DynamicRegistryPanel({
                         invalidDependencies ||
                         (dependencyOrigins.length > 0 && !dependenciesConfirmed) ||
                         w.verification_status === "expired" ||
-                        (w.verification_status !== "verified" && !permission)
+                        (w.verification_status !== "verified" && (!permission || staging))
                       }
                       onClick={() =>
                         void run(async (signal) => {
                           setInspecting(true);
+                          setRunningSite(w.id);
+                          setPaused(false);
+                          setStaging(false);
                           setPermission(false);
                           setDependencyText("");
                           setDependenciesConfirmed(false);
@@ -671,6 +738,13 @@ function DynamicRegistryPanel({
                               generate_tests: generate,
                               permission_confirmed: permission,
                               ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
+                              ...(w.verification_status === "verified"
+                                ? {
+                                    max_pages: maxPages,
+                                    max_depth: maxDepth,
+                                    ...(staging ? { staging_confirmed: true } : {}),
+                                  }
+                                : {}),
                               ...(dependencyOrigins.length > 0
                                 ? {
                                     dependency_origins: dependencyOrigins,
@@ -746,6 +820,30 @@ function InspectionReport({ report }: { report: Inspection }) {
           : `Load event at ${page.load_duration_ms} ms`}{" "}
         · {report.requests_used} requests · {report.response_bytes} bytes
       </p>
+      {report.coverage && (
+        <p>
+          Coverage · {report.coverage.visited_pages} visited / {report.coverage.discovered_pages}{" "}
+          discovered
+          {report.coverage.limits.length > 0 &&
+            ` · stopped by ${report.coverage.limits.join(", ")}`}
+        </p>
+      )}
+      {report.staging_journey && (
+        <details>
+          <summary>Reviewed staging journey ({report.staging_journey.steps.length} steps)</summary>
+          <ol className="list-decimal pl-5">
+            {report.staging_journey.steps.map((step, index) => (
+              <li key={index}>
+                {step.role} {step.name} · {step.status} · {step.url}
+                {Object.entries(step.state).map(
+                  ([name, value]) => ` · ${name.replaceAll("_", " ")} ${value}`,
+                )}
+              </li>
+            ))}
+          </ol>
+          {report.staging_journey.stopped_by && <p>{report.staging_journey.stopped_by}</p>}
+        </details>
+      )}
       {report.rendering && (
         <div className="space-y-1 rounded-lg border border-border p-3">
           <h4

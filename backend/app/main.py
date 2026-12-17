@@ -52,6 +52,7 @@ from .policy import (
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
 from .scanner import scan
+from .staging import reviewed_plan
 from .inspection import Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, WebsiteRecord
 from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
@@ -140,11 +141,18 @@ class DynamicInspectionRequest(InspectionRequest):
     dependency_origins: list[str] = Field(default_factory=list, max_length=MAX_DEPENDENCY_ORIGINS)
     dependencies_confirmed: bool = False
     render_wait_ms: int = Field(default=ENTRY_WINDOW_MS, ge=1_000, le=MAX_RENDER_WINDOW_MS)
+    max_pages: int = Field(default=3, ge=1, le=8)
+    max_depth: int = Field(default=1, ge=0, le=3)
+    staging_confirmed: bool = False
 
 
 class DynamicSiteRef(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: str = Field(pattern="^[a-f0-9]{32}$")
+
+
+class InspectionControl(DynamicSiteRef):
+    paused: bool
 
 
 def _serialize_website(record: WebsiteRecord) -> dict[str, Any]:
@@ -205,7 +213,7 @@ def create_app() -> FastAPI:
         raise ValueError("Cloud dynamic inspection requires the internal egress proxy.")
     running = asyncio.Lock()
     verifying = asyncio.Lock()
-    active_inspections: dict[str, asyncio.Event] = {}
+    active_inspections: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
     demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
 
@@ -295,7 +303,7 @@ def create_app() -> FastAPI:
         return Health()
 
     @asynccontextmanager
-    async def scan_slot(extra_seconds: float = 0) -> AsyncIterator[None]:
+    async def scan_slot(extra_seconds: float = 0) -> AsyncIterator[float | None]:
         """One slot, one deadline and one error mapping for every live scan.
 
         The deadline covers authorisation DNS, all pages and browser cleanup
@@ -310,8 +318,8 @@ def create_app() -> FastAPI:
         async with running:
             starts.append(now)
             try:
-                async with asyncio.timeout(SCAN_TIMEOUT_SECONDS + extra_seconds):
-                    yield
+                async with asyncio.timeout(SCAN_TIMEOUT_SECONDS + extra_seconds) as timebox:
+                    yield timebox.when()
             except Blocked as exc:
                 raise HTTPException(403, str(exc)) from exc
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
@@ -456,10 +464,21 @@ def create_app() -> FastAPI:
         try:
             record = dynamic_registry.revoke_website(body.id, owner=dynamic_owner)
             if active := active_inspections.get(body.id):
-                active.set()
+                active[0].set()
             return _serialize_website(record)
         except RegistryError as exc:
             raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/v1/registry/inspect/control")
+    async def control_inspection(body: InspectionControl) -> dict[str, bool]:
+        active = active_inspections.get(body.id)
+        if active is None or active[0].is_set():
+            raise HTTPException(404, "No active inspection for this registration.")
+        if body.paused:
+            active[1].clear()
+        else:
+            active[1].set()
+        return {"paused": body.paused}
 
     @app.post("/api/v1/registry/inspect")
     async def inspect_dynamic_website(body: DynamicInspectionRequest, request: Request) -> Inspection:
@@ -485,6 +504,8 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "Registered URL is not an inspectable origin.") from exc
         if record.verification_status != "verified" and not body.permission_confirmed:
             raise HTTPException(403, "Confirm that you have permission to inspect this website.")
+        if body.staging_confirmed and record.verification_status != "verified":
+            raise HTTPException(403, "Staging journeys require current ownership verification.")
         if body.dependency_origins and not body.dependencies_confirmed:
             raise HTTPException(403, "Explicitly approve dependency origins for this inspection.")
         try:
@@ -492,9 +513,11 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         extra_seconds = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
-        async with scan_slot(extra_seconds):
+        async with scan_slot(extra_seconds) as deadline:
             revoked = asyncio.Event()
-            active_inspections[body.id] = revoked
+            resumed = asyncio.Event()
+            resumed.set()
+            active_inspections[body.id] = (revoked, resumed)
 
             async def run_inspection() -> Inspection:
                 target = await policy.approve_dynamic(
@@ -506,12 +529,22 @@ def create_app() -> FastAPI:
                     raise Blocked("Website registration was revoked or expired.")
                 if refreshed.verification_status != "verified" and not body.permission_confirmed:
                     raise Blocked("Confirm that you have permission to inspect this website.")
+                plan = None
+                if body.staging_confirmed:
+                    if refreshed.verification_status != "verified" or refreshed.verification_expires_at is None:
+                        raise Blocked("Staging journeys require current ownership verification.")
+                    plan = reviewed_plan(
+                        Path(os.getenv("MIRROR_STAGING_PLANS", "/approval/staging.json")), target
+                    )
+                    plan.expires_at = min(plan.expires_at, refreshed.verification_expires_at)
                 result = await inspect_root(
                     target, mobile=body.mobile, generate_tests=body.generate_tests,
                     follow_links=(refreshed.verification_status == "verified"
                                   and refreshed.permitted_mode == "verified_owner"),
                     follow_redirects=True, adaptive_rendering=True, dependencies=dependencies,
                     render_wait_ms=body.render_wait_ms,
+                    max_pages=body.max_pages, max_depth=body.max_depth,
+                    deadline=deadline, resumed=resumed, staging_plan=plan,
                 )
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:

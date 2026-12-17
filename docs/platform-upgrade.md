@@ -6,7 +6,7 @@ private scanner slot, controlled fixtures and an exact-origin network policy.
 | Phase | Implementation | Validation |
 | --- | --- | --- |
 | 1 · Rendering | Adaptive capture, per-run windows up to 30 seconds, elapsed and timeout evidence, safe dependency suggestions for explicit review, and bounded demo capture. | 36 controlled tests passed, including redirect, stalled parser and delayed hydration. |
-| 2 · Exploration | Existing BFS and six reviewed-fixture personas form the baseline. | Pending. |
+| 2 · Exploration | Verified BFS limits, pause between pages or actions, reviewed offline staging states, and role-based fixture controls. | 19 exploration, persona, registry and deployment tests passed. |
 | 3 · Detection | Existing fourteen detectors form the baseline. | Pending. |
 | 4 · Verification | Existing structured exports and buggy/fixed replay form the baseline. | Pending. |
 | 5 · Production hardening | Existing private gateway, rollback, and registry volume remain the deployment baseline. | Pending. |
@@ -16,3 +16,16 @@ supported release scope pending a separately reviewed design. Rendering uses bro
 common to ordinary websites. Project-specific selectors, rules or origin exceptions do
 not belong in the scanner. ExpenseAI, SenTinal and other real websites require their own
 authorized validation, separate from fixture benchmark results.
+
+
+## Reviewed staging plans
+
+An operator can place a small JSON array at `/approval/staging.json` in the
+existing read-only approval mount. A plan selects an exact HTTPS origin and
+encoded entry path, includes an ISO 8601 expiry, and lists up to 12 reviewed
+actions. Each action includes the rendered role, exact accessible name, and
+kind `activate` or `check_required`. Do not include credentials. The run
+requires current ownership verification and explicit staging selection.
+Before an action it closes pending transport and denies new browser requests.
+It reports inconclusive actions and stops on repeated states. Only DOM-local
+behaviour and browser validity checks are supported in staging.

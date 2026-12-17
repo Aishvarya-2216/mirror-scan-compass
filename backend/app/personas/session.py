@@ -76,7 +76,9 @@ class Session:
     async def activate(self, control: Control, *, touch: bool = False) -> None:
         self.require(control, "toggle", "preview")
         self.record("tap" if touch else "click", control.id)
-        button = self.page.locator(f'button[type="button"]#{control.id}:enabled')
+        button = self.page.get_by_role("button", name=control.label, exact=True).and_(
+            self.page.locator(f'button[type="button"]#{control.id}:enabled')
+        )
         if touch:
             await button.tap(timeout=1500)
         else:

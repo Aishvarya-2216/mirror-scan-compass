@@ -1,0 +1,112 @@
+"""Exercise bounded passive BFS and reviewed local state changes."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address
+from threading import Thread
+
+import httpx
+import pytest
+
+from app.inspection import inspect_root
+from app.network import Budget
+from app.policy import Blocked, Target
+from app.scanner import browser_session, observe, open_page
+from app.staging import ReviewedAction, StagingPlan, reviewed_plan, run_reviewed_journey
+
+
+@pytest.fixture
+def website():
+    pages = {
+        "/": '<a href="/category">Category</a><a href="/category#dup">Again</a>',
+        "/category": '<a href="/product">Product</a><a href="/">Home</a>',
+        "/product": '<a href="/details">Details</a><a href="/category">Category</a>',
+        "/staging": """<button type="button" aria-expanded="false" id="menu">Open menu</button>
+          <form><input type="email" required aria-label="Test email"></form>
+          <script>document.querySelector('#menu').onclick = function () {
+            this.setAttribute('aria-expanded', 'true');
+            fetch('/background').catch(() => {});
+          };</script>""",
+    }
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            payload = pages.get(self.path, "").encode()
+            self.send_response(200 if self.path in pages else 404)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", hits
+        finally:
+            server.shutdown()
+
+
+@pytest.mark.anyio
+async def test_verified_exploration_uses_bfs_and_reports_coverage(website):
+    origin, hits = website
+    target = Target(httpx.URL(origin + "/"), IPv4Address("127.0.0.1"))
+    report = await inspect_root(
+        target, follow_links=True, max_depth=2, max_pages=3,
+        adaptive_rendering=True, render_wait_ms=1000,
+    )
+    assert hits == ["/", "/category", "/product"]
+    assert report.coverage is not None
+    assert report.coverage.visited_pages == 3 and report.coverage.discovered_pages == 4
+    assert report.coverage.limits == ["depth"]
+    assert [node.depth for node in report.graph.nodes] == [0, 1, 2, 3]
+
+
+@pytest.mark.anyio
+async def test_reviewed_controls_run_after_pause_and_without_egress(website):
+    entry, hits = website
+    root = Target(httpx.URL(entry + "/staging"), IPv4Address("127.0.0.1"))
+    resumed = asyncio.Event()
+    plan = StagingPlan(
+        origin=entry, path="/staging", expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        actions=[
+            ReviewedAction(role="button", name="Open menu"),
+            ReviewedAction(role="textbox", name="Test email", kind="check_required"),
+            ReviewedAction(role="button", name="Open menu"),
+        ],
+    )
+    async with browser_session(root) as browser:
+        async with open_page(browser, root, Budget()) as (page, network):
+            await observe(page, network, crawl=True)
+            journey = asyncio.create_task(run_reviewed_journey(page, network, plan, resumed))
+            await asyncio.sleep(0.05)
+            assert not journey.done()
+            resumed.set()
+            report = await journey
+            assert report.steps[0].state["expanded"] == 1
+            assert report.steps[1].state["value_missing"] == 1
+            assert report.stopped_by is not None and "already observed" in report.stopped_by
+    assert hits == ["/staging"]
+
+
+def test_staging_requires_exact_https_entry_and_unexpired_review(tmp_path):
+    target = Target(httpx.URL("https://staging.example/stable"), IPv4Address("93.184.216.34"))
+    plan = StagingPlan(
+        origin="https://staging.example", path="/stable",
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        actions=[ReviewedAction(role="button", name="Details")],
+    )
+    path = tmp_path / "plans.json"
+    path.write_text("[" + plan.model_dump_json() + "]")
+    assert reviewed_plan(path, target) == plan
+    with pytest.raises(Blocked):
+        reviewed_plan(path, Target(target.url.copy_with(path="/other"), target.address))
+    plan.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    path.write_text("[" + plan.model_dump_json() + "]")
+    with pytest.raises(Blocked):
+        reviewed_plan(path, target)

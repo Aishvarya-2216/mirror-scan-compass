@@ -136,6 +136,11 @@ class Network:
     async def close(self) -> None:
         """Stop route work before closing the context and its HTTP clients."""
         self.closed = True
+        await self.freeze()
+
+    async def freeze(self) -> None:
+        """Deny new requests and cancel in-flight transports before a local action."""
+        self.allowed_after_load = frozenset()
         pending = tuple(self.active_routes)
         for task in pending:
             task.cancel()

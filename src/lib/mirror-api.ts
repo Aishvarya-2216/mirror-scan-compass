@@ -124,3 +124,7 @@ export const revokeDynamicSite = createServerFn({ method: "POST", strict: false 
 export const inspectDynamicSite = createServerFn({ method: "POST", strict: false })
   .validator(backend.dynamicInspectionRequestSchema)
   .handler(async ({ data }) => backend.inspectDynamicSite(data, { signal: getRequest().signal }));
+
+export const controlInspection = createServerFn({ method: "POST", strict: false })
+  .validator(backend.inspectionControlSchema)
+  .handler(async ({ data }) => backend.controlInspection(data, { signal: getRequest().signal }));

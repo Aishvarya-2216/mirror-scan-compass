@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from collections import deque
 
 import httpx
 from playwright.async_api import Browser, Error as BrowserError
@@ -27,14 +28,23 @@ from .portable_regression import (
 from .readiness import ENTRY_WINDOW_MS, LINK_WINDOW_MS, Rendering, observe_rendering
 from .redaction import redact_text, redact_url
 from .regression.api import RegressionSuite, build_suite
-from .network import MAX_REQUESTS, Budget
+from .network import MAX_REQUESTS, Budget, BudgetExceeded
 from .policy import Blocked, Target, origin
 from .scanner import MAX_SETTLE_MS, browser_session, observe, open_page
+from .staging import StagingJourney, StagingPlan, run_reviewed_journey
 
 
 class DependencySuggestion(BaseModel):
     origin: str
     resource_types: list[str]
+
+
+class Coverage(BaseModel):
+    visited_pages: int
+    discovered_pages: int
+    page_limit: int
+    depth_limit: int
+    limits: list[str]
 
 
 class Inspection(BaseModel):
@@ -55,6 +65,8 @@ class Inspection(BaseModel):
     approved_dependency_origins: list[str] = Field(default_factory=list)
     rendering: Rendering | None = None
     dependency_suggestions: list[DependencySuggestion] = Field(default_factory=list)
+    coverage: Coverage | None = None
+    staging_journey: StagingJourney | None = None
 
 
 def passive_suite(page: PageObservation, findings: list[BugFinding]) -> RegressionSuite:
@@ -83,6 +95,8 @@ async def inspect_root(
     follow_links: bool = False, follow_redirects: bool = False,
     adaptive_rendering: bool = False, dependencies: tuple[Target, ...] = (),
     render_wait_ms: int = ENTRY_WINDOW_MS,
+    max_pages: int = 3, max_depth: int = 1, deadline: float | None = None,
+    resumed: asyncio.Event | None = None, staging_plan: StagingPlan | None = None,
 ) -> Inspection:
     budget = Budget()
     limitations: list[str] = []
@@ -91,10 +105,17 @@ async def inspect_root(
     blocked: list[str] = []
     suggestions: dict[str, set[str]] = {}
     findings: dict[str, BugFinding] = {}
+    page_limit = max_pages if follow_links else 1
+    depth_limit = max_depth if follow_links else 0
+    limits: set[str] = set()
+    if resumed is None:
+        resumed = asyncio.Event()
+        resumed.set()
     async with browser_session(target) as browser:
-        observation, screenshot, root_findings, rendering = await _inspect_page(
+        observation, screenshot, root_findings, rendering, journey = await _inspect_page(
             browser, target, budget, mobile, [], limitations, unsupported_checks, blocked,
             follow_redirects, adaptive_rendering, dependencies, render_wait_ms, suggestions,
+            staging_plan=staging_plan, resumed=resumed,
         )
         findings.update((finding.fingerprint, finding) for finding in root_findings)
         start = document_url(target.url)
@@ -112,27 +133,60 @@ async def inspect_root(
                     edges.append(edge)
 
         record_links(start, observation.internal_links)
-        if follow_links:
-            for link in list(nodes)[1:3]:
-                node = nodes[link]
-                try:
-                    budget.check_available()
-                    child = Target(target.check_request(link), target.address)
-                    async with asyncio.timeout(5):
-                        details, _, child_findings, _ = await _inspect_page(
-                            browser, child, budget, mobile, [observation.url],
-                            limitations, unsupported_checks, blocked, follow_redirects, adaptive_rendering,
-                            dependencies, LINK_WINDOW_MS, suggestions,
-                        )
-                except (Blocked, BrowserError, httpx.HTTPError, OSError, TimeoutError) as exc:
-                    node.state = "blocked" if isinstance(exc, Blocked) else "failed"
-                    reason = str(exc) if isinstance(exc, Blocked) else "could not load within the inspection budget."
-                    failed_checks.append(f"{node.url}: {reason}")
-                    continue
-                node.state = "scanned"
-                node.status_code = details.status_code
-                for finding in child_findings:
-                    findings.setdefault(finding.fingerprint, finding)
+        visited = {start}
+        paths = deque([[start, url] for url in dict.fromkeys(observation.internal_links) if url != start])
+        if paths and follow_links and depth_limit == 0:
+            limits.add("depth")
+        while paths and follow_links and depth_limit > 0:
+            path = paths.popleft()
+            link = path[-1]
+            if link in visited:
+                continue
+            if len(visited) >= page_limit:
+                limits.add("pages")
+                break
+            remaining = deadline - asyncio.get_running_loop().time() - 0.8 if deadline else 5.0
+            if remaining < 1:
+                limits.add("time")
+                break
+            node = nodes[link]
+            try:
+                budget.check_available()
+                async with asyncio.timeout(remaining):
+                    await resumed.wait()
+                remaining = deadline - asyncio.get_running_loop().time() - 0.7 if deadline else 5.0
+                if remaining <= 0:
+                    raise TimeoutError
+            except TimeoutError:
+                limits.add("time")
+                break
+            except BudgetExceeded:
+                limits.add("resources")
+                break
+            visited.add(link)
+            try:
+                child = Target(target.check_request(link), target.address)
+                async with asyncio.timeout(min(5.0, remaining)):
+                    details, _, child_findings, _, _ = await _inspect_page(
+                        browser, child, budget, mobile, [nodes[item].url for item in path[:-1]],
+                        limitations, unsupported_checks, blocked, follow_redirects, adaptive_rendering,
+                        dependencies, LINK_WINDOW_MS, suggestions,
+                    )
+            except (Blocked, BrowserError, httpx.HTTPError, OSError, TimeoutError) as exc:
+                node.state = "blocked" if isinstance(exc, Blocked) else "failed"
+                reason = str(exc) if isinstance(exc, Blocked) else "could not load within the inspection budget."
+                failed_checks.append(f"{node.url}: {reason}")
+                continue
+            node.state = "scanned"
+            node.status_code = details.status_code
+            for finding in child_findings:
+                findings.setdefault(finding.fingerprint, finding)
+            record_links(link, details.internal_links)
+            unseen = [url for url in details.internal_links if url not in visited]
+            if unseen and node.depth >= depth_limit:
+                limits.add("depth")
+            elif unseen:
+                paths.extend([*path, url] for url in unseen)
 
     if budget.stopped_by:
         limitations.append(f"Stopped by the {budget.stopped_by} budget.")
@@ -186,6 +240,12 @@ async def inspect_root(
         findings=list(findings.values()),
         approved_dependency_origins=[origin(item.url) for item in dependencies],
         rendering=rendering,
+        coverage=Coverage(
+            visited_pages=sum(node.state == "scanned" for node in nodes.values()),
+            discovered_pages=len(nodes), page_limit=page_limit, depth_limit=depth_limit,
+            limits=sorted(limits),
+        ),
+        staging_journey=journey,
         dependency_suggestions=[
             DependencySuggestion(origin=site, resource_types=sorted(kinds))
             for site, kinds in suggestions.items()
@@ -198,8 +258,9 @@ async def _inspect_page(
     parent_path: list[str], limitations: list[str],
     unsupported_checks: list[str], blocked: list[str], follow_redirects: bool,
     adaptive_rendering: bool, dependencies: tuple[Target, ...],
-    render_wait_ms: int, suggestions: dict[str, set[str]],
-) -> tuple[PageObservation, bytes | None, list[BugFinding], Rendering | None]:
+    render_wait_ms: int, suggestions: dict[str, set[str]], *,
+    staging_plan: StagingPlan | None = None, resumed: asyncio.Event | None = None,
+) -> tuple[PageObservation, bytes | None, list[BugFinding], Rendering | None, StagingJourney | None]:
     async with open_page(
         browser, target, budget, mobile=mobile, dependencies=dependencies,
         observe_dependencies=adaptive_rendering,
@@ -275,4 +336,10 @@ async def _inspect_page(
                 finding.verification = VerificationStatus.suspected
                 finding.confidence = Confidence.low
         observation.internal_links = links
-        return observation, screenshot, findings, rendering
+        journey = await run_reviewed_journey(page, network, staging_plan, resumed) if (
+            staging_plan is not None and resumed is not None and not incomplete
+            and observation.status_code < 400 and document_url(httpx.URL(page.url)) == document_url(target.url)
+        ) else None
+        if staging_plan is not None and journey is None:
+            journey = StagingJourney(stopped_by="The reviewed entry did not render at its exact approved URL.")
+        return observation, screenshot, findings, rendering, journey
