@@ -26,6 +26,7 @@ async def managed(monkeypatch, tmp_path):
         "SERVICE_TOKEN": "a" * 64,
         "OWNER": "owner",
         "STATE": str(tmp_path / "state"),
+        "DYNAMIC_STATE": str(tmp_path / "dynamic.db"),
         "GRANTS": str(tmp_path / "grants"),
         "ALLOWED_ORIGINS": ORIGIN,
         "EGRESS_IPV4": PIN,
@@ -66,6 +67,22 @@ async def test_cloud_auth(monkeypatch, managed):
         assert (await managed.get(path)).status_code == 401
     monkeypatch.delenv("MIRROR_SERVICE_TOKEN")
     with pytest.raises(ValueError):
+        main.create_app()
+
+
+@pytest.mark.anyio
+async def test_cloud_registry_default_does_not_fall_back_to_temporary_storage(managed, monkeypatch):
+    import sqlite3
+    from pathlib import Path
+
+    monkeypatch.delenv("MIRROR_DYNAMIC_STATE")
+
+    def unavailable(path):
+        assert path == Path("/state/dynamic-registry.db")
+        raise sqlite3.OperationalError("persistent volume is unavailable")
+
+    monkeypatch.setattr(main, "DynamicRegistry", unavailable)
+    with pytest.raises(sqlite3.OperationalError, match="persistent volume"):
         main.create_app()
 
 
