@@ -356,8 +356,9 @@ completely unchanged against the corrected build.
   Wildcards, credentials and IPv6 literals are unsupported. Restart after changing
   settings. Clients cannot change the list.
 - Each scan, crawl or simulation stays on its original origin, even if others are approved.
-  Only GET and HEAD are sent. Redirects, extra navigations within a visit, frames, service workers,
-  WebSockets and compressed responses are blocked. Supply the final page URL.
+  Only GET and HEAD are sent. Dynamic inspections can follow up to three same-origin entry
+  redirects. Supply the final URL for other redirects. Extra document navigations, frames,
+  service workers, WebSockets and compressed responses are blocked.
   Third-party assets and some apps that detect offline mode may render differently.
   Late activity after capture can be missed.
 - Requests must come from loopback. Browser submissions are disabled. Use one

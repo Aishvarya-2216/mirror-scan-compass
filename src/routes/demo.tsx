@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowUpRight, CheckCircle2, Shield, Terminal } from "lucide-react";
+import { ArrowUpRight, Shield, Terminal } from "lucide-react";
 
 import { AppShell } from "@/components/mirror-ui";
 import {
@@ -33,8 +33,8 @@ function PublicDemoPage() {
           <div className="space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-tight">Public Recruiter Demonstration</h1>
             <p className="text-xs text-muted-foreground">
-              Isolated interactive showcase using reviewed fixture data. Private scanning and site
-              registries remain locked.
+              Explore an illustrative storefront report. The private deployment runs fresh inspections
+              and fixture replays.
             </p>
           </div>
           <Link
@@ -50,14 +50,11 @@ function PublicDemoPage() {
           <Pill className="border-border bg-secondary text-foreground">
             <Shield className="size-3" /> Isolated from private scanner
           </Pill>
-          <Pill className="border-border bg-secondary text-foreground">
-            8 / 8 buggy reproduced · 8 / 8 corrected passed
-          </Pill>
         </div>
 
         <div className="grid gap-5 lg:grid-cols-2">
           <SectionCard className="p-5 space-y-4">
-            <h2 className="text-sm font-semibold">1. Evidence-backed findings ({bugs.length})</h2>
+            <h2 className="text-sm font-semibold">Example findings ({bugs.length})</h2>
             <ul className="space-y-2.5 text-xs">
               {bugs.map((bug) => (
                 <li
@@ -76,7 +73,7 @@ function PublicDemoPage() {
           </SectionCard>
 
           <SectionCard className="p-5 space-y-4">
-            <h2 className="text-sm font-semibold">2. Crawled navigation graph</h2>
+            <h2 className="text-sm font-semibold">Example navigation graph</h2>
             <NavGraph
               graph={SAMPLE_RUN.crawl.graph}
               onSelect={setSelectedUrl}
@@ -92,17 +89,13 @@ function PublicDemoPage() {
           <SectionCard className="p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-semibold">
-                <Terminal className="size-4 text-primary" /> 3. Generated Playwright regression test
+                <Terminal className="size-4 text-primary" /> Example Playwright regression test
               </h2>
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                <CheckCircle2 className="size-3.5 text-primary" /> Verified against buggy &amp;
-                corrected fixtures
-              </span>
             </div>
             <CodeBlock
               filename="mirror-regression.spec.ts"
               code={code}
-              meta="Playwright · Controlled replay"
+              meta="Playwright · Sample code"
             />
           </SectionCard>
         )}
