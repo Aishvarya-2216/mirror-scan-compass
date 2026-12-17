@@ -21,6 +21,18 @@ if [[ ${1:-} == --origin ]]; then
   exit 0
 fi
 
+require_private_https() {
+  sudo tailscale serve status --json | python3 -c '
+import json
+import sys
+
+config = json.load(sys.stdin) or {}
+if (config.get("AllowFunnel") or {}).get(sys.argv[1]):
+    sys.exit("Funnel is enabled for the MIRROR HTTPS endpoint. Resolve that before configuring private Serve.")
+' "${dns_name}:443"
+}
+
+require_private_https
 # The gateway health check uses the expected Host. Confirm the active release
 # agrees before changing Tailscale's persistent Serve configuration.
 bash deploy/stack.sh exec -T gateway node -e '
@@ -30,5 +42,6 @@ bash deploy/stack.sh exec -T gateway node -e '
   }
 ' "$origin"
 sudo tailscale serve --bg http://127.0.0.1:3400
+require_private_https
 sudo tailscale serve status
 echo "Private HTTPS active at: https://${dns_name}"
