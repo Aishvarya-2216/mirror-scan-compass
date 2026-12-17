@@ -5,6 +5,7 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
 from threading import Thread
+from time import sleep
 
 import httpx
 import pytest
@@ -18,6 +19,13 @@ def catalog():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             body = b"<!doctype html><title>Catalog</title><main><h1>Catalog</h1></main>"
+            if self.path == "/heavy":
+                body += b'<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">'
+                body += b"<span>Catalog item</span>" * 1800
+            if self.path == "/routes":
+                body += b'<a href="/slow-route">Slow route</a><a href="/fast">Fast route</a>'
+            if self.path == "/slow-route":
+                sleep(7)
             if self.path.startswith("/stall"):
                 body += b"""<progress></progress><script>
                 setTimeout(() => {
@@ -29,7 +37,10 @@ def catalog():
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def log_message(self, *_):
             pass
@@ -74,7 +85,7 @@ async def test_renderer_stall_keeps_http_evidence_and_releases_browser_slot(cata
         assert report["coverage"]["complete"] is False
         assert "time" in report["coverage"]["limits"]
         timings = {item["stage"]: item["outcome"] for item in report["timings"]}
-        assert timings["page_title"] == "timeout"
+        assert timings["page_metadata"] == "timeout"
         assert timings["browser_close"] == timings["playwright_stop"] == "ok"
         next_scan = await api.post("/api/v1/registry/inspect", json=await register(api, "/fast"))
         assert next_scan.status_code == 200 and next_scan.json()["screenshot_base64"]
@@ -116,13 +127,15 @@ async def test_cancel_during_stalled_browser_operation_cleans_up(catalog, tmp_pa
 
     app = configure(tmp_path, monkeypatch, catalog)
     capturing = asyncio.Event()
-    original = Page.title
+    from app.scanner import LINKS_SCRIPT
+    original = Page.evaluate
 
-    async def title(page):
-        capturing.set()
-        return await original(page)
+    async def evaluate(page, expression, arg=None):
+        if expression == LINKS_SCRIPT:
+            capturing.set()
+        return await original(page, expression, arg)
 
-    monkeypatch.setattr(Page, "title", title)
+    monkeypatch.setattr(Page, "evaluate", evaluate)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
         slow = await register(api, "/stall")
         task = asyncio.create_task(api.post("/api/v1/registry/inspect", json=slow))
@@ -166,3 +179,58 @@ async def test_commit_timeout_returns_validated_http_response(catalog, tmp_path,
         item["stage"] == "document_commit" and item["outcome"] == "timeout"
         for item in report["timings"]
     )
+
+
+@pytest.mark.anyio
+async def test_adaptive_capture_uses_compositor_and_audits_larger_page(catalog, tmp_path, monkeypatch):
+    from playwright.async_api import CDPSession, Page
+    from app.scanner import LINKS_SCRIPT
+
+    original_evaluate = Page.evaluate
+    original_send = CDPSession.send
+
+    async def delayed_metadata(page, expression, arg=None):
+        if expression == LINKS_SCRIPT:
+            await asyncio.sleep(0.75)
+        return await original_evaluate(page, expression, arg)
+
+    async def delayed_cdp(session, method, params=None):
+        if method == "Page.captureScreenshot":
+            await asyncio.sleep(1.5)
+        if method == "Runtime.evaluate" and "await axe.run(" in (params or {}).get("expression", ""):
+            await asyncio.sleep(2.05)
+        return await original_send(session, method, params)
+
+    async def reject_font_wait(*args, **kwargs):
+        pytest.fail("Dynamic screenshot must use the compositor.")
+
+    monkeypatch.setattr(Page, "evaluate", delayed_metadata)
+    monkeypatch.setattr(Page, "screenshot", reject_font_wait)
+    monkeypatch.setattr(CDPSession, "send", delayed_cdp)
+    app = configure(tmp_path, monkeypatch, catalog)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+        body = await register(api, "/heavy")
+        result = await api.post("/api/v1/registry/inspect", json={**body, "check_accessibility": True})
+    assert result.status_code == 200, result.text
+    report = result.json()
+    assert report["page"]["title"] == "Catalog"
+    assert report["screenshot_base64"]
+    assert report["accessibility"]["status"] == "complete", report["accessibility"]
+    assert any(rule["rule"] == "image-alt" for rule in report["accessibility"]["violations"])
+    evidence = {entry["stage"]: entry for entry in report["timings"]}
+    for name, old_limit in [("page_metadata", 650), ("screenshot", 1400), ("accessibility", 2000)]:
+        assert evidence[name]["outcome"] == "ok" and evidence[name]["elapsed_ms"] > old_limit
+
+
+@pytest.mark.anyio
+async def test_route_deadline_does_not_starve_the_next_route(catalog, tmp_path, monkeypatch):
+    app = configure(tmp_path, monkeypatch, catalog)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+        body = await register(api, "/routes")
+        result = await api.post("/api/v1/registry/inspect", json={**body, "max_pages": 3, "max_depth": 1})
+    assert result.status_code == 200, result.text
+    report = result.json()
+    states = [(httpx.URL(node["url"]).path, node["state"]) for node in report["graph"]["nodes"]]
+    assert states == [("/routes", "scanned"), ("/slow-route", "failed"), ("/fast", "scanned")]
+    assert report["routes"][0]["screenshot_jpeg"]
+    assert not report["coverage"]["complete"]

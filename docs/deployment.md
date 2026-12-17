@@ -144,14 +144,19 @@ Run the existing deployment log command to see these lines.
 bash deploy/stack.sh logs --tail=120 scanner
 ```
 
-The scanner's default hard limit is 15 seconds. Only an explicitly requested
-render window above 4.5 seconds extends it, by the difference, to a maximum of
-40.5 seconds. The last 2.5 seconds are reserved for cleanup and returning the
-report. DNS, document fetch, browser startup, and individual browser evidence
-operations have their own smaller limits within that allocation. The web
-request allows five additional seconds for cleanup overruns and report
-delivery. The private gateway already has an idle timeout above those web
-deadlines and the longer demonstration replay deadline.
+A one-page scan starts with a 15-second hard deadline. An explicitly longer
+render window adds the difference from 4.5 seconds. A multi-page batch adds
+2.5 seconds per additional configured page, and an opt-in accessibility audit
+adds four seconds. The maximum is 62 seconds. Keep the scanner's cleanup
+reserve inside that deadline. The web request allows five additional seconds
+for report delivery, and the private gateway's existing idle timeout covers
+that maximum.
+
+Title and links share a single DOM sample. Viewport evidence comes from the
+Chromium compositor and does not wait for web fonts. Metadata, viewport capture,
+detector signals, and optional axe-core execution divide the remaining page
+allocation. Unused time flows to the next stage. The next queued route keeps a
+share of the batch, so one slow route cannot consume every remaining visit.
 
 A timeout before initial HTTP evidence is available returns HTTP 504 with
 a stage description. After a validated HTTP response reaches the scanner,

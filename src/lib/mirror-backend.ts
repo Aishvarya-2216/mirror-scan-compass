@@ -206,8 +206,11 @@ const DYNAMIC_RENDER_DEFAULT_MS = 4500;
 
 // The scanner reserves cleanup within its deadline. Keep an additional 5s on
 // the web hop for transmitting and parsing the evidence, including partial reports.
-function dynamicInspectionTimeout(renderWaitMs = DYNAMIC_RENDER_DEFAULT_MS) {
-  return LIVE_TIMEOUT_MS + Math.max(0, renderWaitMs - DYNAMIC_RENDER_DEFAULT_MS);
+function dynamicInspectionTimeout({ render_wait_ms = DYNAMIC_RENDER_DEFAULT_MS, max_pages = 3,
+  max_depth = 1, check_accessibility = false }: DynamicInspectionInput) {
+  const renderExtra = Math.max(0, render_wait_ms - DYNAMIC_RENDER_DEFAULT_MS);
+  const routeExtra = max_depth > 0 ? 2500 * (max_pages - 1) : 0;
+  return LIVE_TIMEOUT_MS + renderExtra + routeExtra + (check_accessibility ? 4000 : 0);
 }
 const DEMO_TIMEOUT_MS = 100_000; // backend allows a demonstration 180s
 const DEMO_REPLAY_TIMEOUT_MS = 210_000; // a replay drives several browser runs
@@ -676,6 +679,12 @@ const sitesSchema = z.array(z.object({
 }));
 export type ManagedSite = z.infer<typeof sitesSchema>[number];
 
+const inspectionAccessibilitySchema = z.object({
+    status: z.enum(["complete", "unsupported", "inconclusive"]), rules_checked: z.number(),
+    violations: z.array(z.object({ rule: z.string(), impact: z.string().nullable(), elements: z.array(z.string()) })),
+    manual_review: z.array(z.string()), reason: z.string().nullable(),
+  }).nullable().optional();
+
 const inspectionSchema = z.object({
   page: pageObservationSchema,
   graph: navigationGraphSchema,
@@ -696,11 +705,7 @@ const inspectionSchema = z.object({
     finding_id: z.string(), status: z.enum(["reproduced", "not_reproduced", "inconclusive"]),
     reason: z.string(),
   })).optional(),
-  accessibility: z.object({
-    status: z.enum(["complete", "unsupported", "inconclusive"]), rules_checked: z.number(),
-    violations: z.array(z.object({ rule: z.string(), impact: z.string().nullable(), elements: z.array(z.string()) })),
-    manual_review: z.array(z.string()), reason: z.string().nullable(),
-  }).nullable().optional(),
+  accessibility: inspectionAccessibilitySchema,
   resume_token: z.string().nullable().optional(),
   timings: z.array(z.object({
     stage: z.string(), elapsed_ms: z.number().int(), remaining_ms: z.number().int(),
@@ -708,6 +713,7 @@ const inspectionSchema = z.object({
   })).optional(),
   routes: z.array(z.object({
     url: z.string(), page: pageObservationSchema, screenshot_jpeg: z.string().nullable(),
+    accessibility: inspectionAccessibilitySchema,
     requests: z.number().optional(), response_bytes: z.number().optional(),
     rendering: z.object({
       status: z.enum(["settled", "partial", "incomplete"]), reasons: z.array(z.string()),
@@ -860,7 +866,7 @@ export type DynamicInspectionInput = z.infer<typeof dynamicInspectionRequestSche
 
 export function inspectDynamicSite(data: DynamicInspectionInput, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
-    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: dynamicInspectionTimeout(data.render_wait_ms), body: data }, options));
+    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: dynamicInspectionTimeout(data), body: data }, options));
 }
 
 
