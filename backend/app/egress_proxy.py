@@ -7,6 +7,7 @@ import hmac
 import ipaddress
 import os
 import socket
+import sys
 from time import time
 from dataclasses import dataclass
 from typing import Callable
@@ -37,7 +38,7 @@ def _proxy_signature(key: str, origin: str, pin: str, expiry: int) -> str:
     return hmac.digest(key.encode(), message, "sha256").hex()
 
 
-def _authorized_pin(key: str, authority: str, authorization: str) -> str:
+def _authorized_pin(key: str, authority: str, authorization: str) -> tuple[str, int]:
     try:
         scheme, pin, expiry_text, signature = authorization.split()
         expiry = int(expiry_text)
@@ -48,11 +49,11 @@ def _authorized_pin(key: str, authority: str, authorization: str) -> str:
         ):
             raise ValueError
         if pin == "-" and authority == DNS_ORIGIN:
-            return "-"
+            return "-", expiry
         address = ipaddress.IPv4Address(pin)
         if not is_public_ip(address):
             raise ValueError
-        return str(address)
+        return str(address), expiry
     except ValueError as exc:
         raise EgressBlockedError("Invalid or expired proxy authorization.") from exc
 
@@ -213,6 +214,16 @@ async def _relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
         await writer.drain()
 
 
+async def _until_either(*transfers: asyncio.Task) -> None:
+    """Close both halves when transfer, peer disconnect, or cancellation wins."""
+    try:
+        await asyncio.wait(transfers, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in transfers:
+            task.cancel()
+        await asyncio.gather(*transfers, return_exceptions=True)
+
+
 async def handle_proxy_client(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
@@ -222,7 +233,7 @@ async def handle_proxy_client(
     upstream_writer: asyncio.StreamWriter | None = None
     established = False
     try:
-        async with asyncio.timeout(PROXY_LIFETIME_SECONDS):
+        async with asyncio.timeout(PROXY_LIFETIME_SECONDS) as connection_deadline:
             raw_head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
             line, *header_lines, _, _ = raw_head.decode("ascii").split("\r\n")
             method, target, version = line.split(" ")
@@ -249,7 +260,9 @@ async def handle_proxy_client(
             else:
                 raise EgressBlockedError("Method denied by proxy policy.")
 
-            pin = _authorized_pin(key, canonical.origin, headers.get("proxy-authorization", ""))
+            pin, expires = _authorized_pin(key, canonical.origin, headers.get("proxy-authorization", ""))
+            # A connection admitted near expiry must not extend the signed grant.
+            connection_deadline.reschedule(asyncio.get_running_loop().time() + max(0, expires - time()))
             if pin == "-":
                 decision = await asyncio.to_thread(policy.validate_destination, DNS_ORIGIN)
                 if decision.pinned_ipv4 is None:
@@ -264,17 +277,10 @@ async def handle_proxy_client(
             if method == "CONNECT":
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await writer.drain()
-                # A client disconnect or transfer limit closes both sides.
-                relays = (
+                await _until_either(
                     asyncio.create_task(_relay(reader, remote)),
                     asyncio.create_task(_relay(upstream, writer)),
                 )
-                try:
-                    await asyncio.wait(relays, return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    for task in relays:
-                        task.cancel()
-                    await asyncio.gather(*relays, return_exceptions=True)
             else:
                 # Build origin-form GET/HEAD. Proxy authorization and arbitrary
                 # client headers must never reach the public origin.
@@ -285,7 +291,12 @@ async def handle_proxy_client(
                     + b"\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
                 )
                 await remote.drain()
-                await _relay(upstream, writer)
+                # This branch accepts one bodyless request. Stop using the
+                # upstream socket as soon as the scanner closes its client.
+                await _until_either(
+                    asyncio.create_task(reader.read(1)),
+                    asyncio.create_task(_relay(upstream, writer)),
+                )
     except asyncio.IncompleteReadError:
         pass  # TCP health probe or disconnected client.
     except (EgressBlockedError, TimeoutError, OSError, ValueError, asyncio.LimitOverrunError) as exc:
@@ -300,6 +311,22 @@ async def handle_proxy_client(
         writer.close()
         if upstream_writer is not None:
             upstream_writer.close()
+
+
+async def proxy_rejects_unsigned_request(host: str, port: int) -> bool:
+    """Check default denial and the HTTP protocol without doing a DNS lookup."""
+    try:
+        async with asyncio.timeout(1):
+            reader, writer = await asyncio.open_connection(host, port)
+            try:
+                writer.write(b"CONNECT health.example:443 HTTP/1.1\r\nHost: health.example:443\r\n\r\n")
+                await writer.drain()
+                return (await reader.readline()).startswith(b"HTTP/1.1 403 ")
+            finally:
+                writer.close()
+                await writer.wait_closed()
+    except (OSError, TimeoutError, ValueError):
+        return False
 
 
 async def serve_egress_proxy(
@@ -335,4 +362,6 @@ if __name__ == "__main__":
         async with server:
             await server.serve_forever()
 
+    if sys.argv[1:] == ["--check"]:
+        raise SystemExit(0 if asyncio.run(proxy_rejects_unsigned_request("127.0.0.1", 8888)) else 1)
     asyncio.run(_main())

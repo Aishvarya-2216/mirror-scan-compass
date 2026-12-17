@@ -6,7 +6,7 @@ import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
-from time import perf_counter
+from time import monotonic, perf_counter
 from typing import Any, Literal, overload
 
 import httpx
@@ -22,7 +22,7 @@ from playwright.async_api import (
 from playwright.async_api import Error as BrowserError
 
 from .asset_routes import intercept_chromium
-from .egress_proxy import scoped_proxy
+from .egress_proxy import PROXY_LIFETIME_SECONDS, scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
 from .network import MAX_CONNECTIONS, Budget, DependencyClient, Network
 from .policy import Target, origin
@@ -246,21 +246,21 @@ async def strip_cookie(request: httpx.Request) -> None:
 
 
 def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
-    proxy = (
-        scoped_proxy(proxy_url, origin(target.url), str(target.address))
-        if proxy_url and not target.address.is_loopback
-        else None
-    )
-    return DependencyClient(
-        target,
-        httpx.AsyncClient(
+    use_proxy = bool(proxy_url and not target.address.is_loopback)
+
+    def connect() -> httpx.AsyncClient:
+        proxy = scoped_proxy(proxy_url, origin(target.url), str(target.address)) if proxy_url and use_proxy else None
+        return httpx.AsyncClient(
             trust_env=False,
             timeout=5,
             limits=httpx.Limits(max_connections=MAX_CONNECTIONS),
             proxy=proxy,
             event_hooks={"request": [strip_cookie]},
-        ),
-        proxy is not None,
+        )
+
+    return DependencyClient(
+        target, connect(), use_proxy, renew=connect if use_proxy else None,
+        renew_after=monotonic() + PROXY_LIFETIME_SECONDS - 6,
     )
 
 
@@ -303,7 +303,7 @@ async def open_page(
             ))
             network = Network(
                 target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
-                observe_dependencies=observe_dependencies,
+                observe_dependencies=observe_dependencies, primary_scope=primary,
             )
             stack.push_async_callback(network.close)
             context.set_default_timeout(10_000)
