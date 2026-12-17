@@ -1,13 +1,14 @@
-# Phase 10B: Policy-enforcing egress proxy overlay.
-# Scanner remains on `network_mode: service:web` (internal `private` network only);
-# its only route to the internet is CONNECT through `egress-proxy` on `edge`.
-# Chromium itself has no egress at all (dead proxy + resolver rules in
-# scanner.py); public fetches are authorised per scan in the scanner and
-# revalidated/pinned by the proxy at connect time.
+# The scanner shares web's network namespace and reaches this proxy on a
+# dedicated internal network. Only the proxy joins the outbound network.
 services:
+  web:
+    networks:
+      private: {}
+      proxy-link: {}
   egress-proxy:
     image: mirror-scanner:${MIRROR_RELEASE:-8a}
     init: true
+    restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -15,7 +16,9 @@ services:
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.25
-    networks: [private, edge]
+    networks: [proxy-link, proxy-outbound]
+    environment:
+      MIRROR_SERVICE_TOKEN: ${MIRROR_SERVICE_TOKEN:?configure private token}
     command: ["python", "-m", "app.egress_proxy"]
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8888), 2).close()"]
@@ -28,3 +31,8 @@ services:
     environment:
       MIRROR_DYNAMIC_EGRESS: "1"
       MIRROR_EGRESS_PROXY_URL: http://egress-proxy:8888
+
+networks:
+  proxy-link:
+    internal: true
+  proxy-outbound: {}

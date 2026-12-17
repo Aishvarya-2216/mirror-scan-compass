@@ -7,6 +7,9 @@ const api = vi.hoisted(() => ({
   listSites: vi.fn(),
   revokeSite: vi.fn(),
   inspectSite: vi.fn(),
+  fetchDynamicStatus: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true } }),
+  listDynamicSites: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+  inspectDynamicSite: vi.fn(),
 }));
 vi.mock("@/lib/mirror-api", () => api);
 
@@ -67,5 +70,40 @@ it("requires approval, sends only a selected ID and clears evidence on revoke", 
     data: { id: site.id },
     signal: expect.any(AbortSignal),
   });
+  expect(inspect).toBeDisabled();
+});
+
+it("waits for consent, reports live progress and aborts a cancelled inspection", async () => {
+  api.listSites.mockResolvedValue({ ok: true, data: [] });
+  api.listDynamicSites.mockResolvedValueOnce({
+    ok: true,
+    data: [
+      {
+        id: "b".repeat(32),
+        canonical_url: "https://fixture.example/",
+        permitted_mode: "public_passive",
+        verification_status: "unverified",
+      },
+    ],
+  });
+  api.inspectDynamicSite.mockImplementationOnce(
+    ({ signal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      ),
+  );
+  render(<ManagedSites onDemo={vi.fn()} />);
+  const inspect = await screen.findByRole("button", { name: "Inspect", exact: true });
+  expect(inspect).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/I have permission/));
+  fireEvent.click(inspect);
+  await screen.findByText(/Waiting for browser evidence/);
+  expect(api.inspectDynamicSite).toHaveBeenCalledWith({
+    data: { id: "b".repeat(32), mobile: false, generate_tests: false, permission_confirmed: true },
+    signal: expect.any(AbortSignal),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel inspection" }));
+  await screen.findByText("Stopped waiting for the inspection.");
+  expect(api.inspectDynamicSite.mock.calls[0][0].signal.aborted).toBe(true);
   expect(inspect).toBeDisabled();
 });

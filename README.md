@@ -4,7 +4,7 @@ MIRROR is a local website testing workbench. It helps a developer answer three q
 
 Chromium visits an approved site, records the navigation graph and collects evidence. The workbench separates confirmed observations from suspicions. For supported defects it generates Playwright tests and lets you compare two reviewed local builds. No account, database, external AI service or paid API is required.
 
-**Phase 7 status** — Local demonstration and validation. External-site validation is pending. Keep both services private and bound to loopback.
+Private live inspection uses registered origins, a bounded Chromium session and an optional egress proxy. Live evidence depends on the target's authorization, reachable same-origin assets and the capture window. The [public GitHub Pages demo](https://aishvarya-2216.github.io/mirror-scan-compass/) runs from bundled examples without private infrastructure.
 
 ## Run locally
 
@@ -35,6 +35,10 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 Open [New scan](http://127.0.0.1:5173/scan/new). The banner should read **Local scanner online**. If another port is required, set `MIRROR_BACKEND_URL` to the matching bare loopback origin for the frontend server. Never put it in a browser-exposed environment variable.
+
+### Private release
+
+Use the [Azure deployment guide](docs/deployment.md) for authenticated live mode, Tailscale Serve, persistent release settings and the optional proxy. The [recovery guide](docs/recovery.md) covers disabling egress and retaining registry data through rollback.
 
 ### Cloud development
 

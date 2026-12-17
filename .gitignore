@@ -9,6 +9,10 @@ lerna-debug.log*
 
 .venv/
 .env
+/.mirror-release
+/.mirror-release.lock
+/.mirror-release.tmp
+/dist-pages/
 deploy/approval/*
 !deploy/approval/.gitkeep
 node_modules

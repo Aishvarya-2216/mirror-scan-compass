@@ -160,7 +160,7 @@ class DynamicRegistry:
             status = "expired"
             mode = "public_passive"
             self._conn.execute(
-                "UPDATE websites SET verification_status = ?, permitted_mode = ? WHERE id = ?",
+                "UPDATE websites SET verification_status = ?, permitted_mode = ? WHERE id = ? AND verification_status = 'verified'",
                 (status, mode, site_id),
             )
             self._conn.commit()
@@ -197,6 +197,8 @@ class DynamicRegistry:
         site = self.get_website(site_id, owner=owner, now=now)
         if site.verification_status == "revoked":
             raise RegistryError("Revoked websites cannot be re-verified without re-registration.")
+        if not site.origin.startswith("https://"):
+            raise RegistryError("Ownership verification requires an HTTPS registration.")
         challenge = create_challenge(site.id, site.host, method, now=now)
         self._conn.execute(
             """
@@ -221,6 +223,13 @@ class DynamicRegistry:
         )
         self._conn.commit()
         return challenge
+
+    def complete_verification_in_worker(self, site_id: str, *, owner: str) -> tuple[bool, str, WebsiteRecord]:
+        worker_registry = DynamicRegistry(self.db_path)
+        try:
+            return worker_registry.complete_verification(site_id, owner=owner)
+        finally:
+            worker_registry.close()
 
     def complete_verification(
         self,
@@ -256,7 +265,9 @@ class DynamicRegistry:
         )
         current = now or datetime.now(timezone.utc)
         if not ok:
-            return False, message, site
+            return False, message, self.get_website(site.id, owner=owner, now=current)
+        if current >= challenge.expires_at:
+            return False, "Verification challenge has expired.", site
 
         expires_at = current + timedelta(days=verification_days)
         scope = (
@@ -266,12 +277,13 @@ class DynamicRegistry:
             "regression_export",
         )
         decisions = list(site.security_decisions) + [f"verified:{challenge.method}"]
-        self._conn.execute(
+        cursor = self._conn.execute(
             """
             UPDATE websites
             SET verification_status = ?, permitted_mode = ?, allowed_scope = ?,
                 verification_expires_at = ?, security_decisions = ?
-            WHERE id = ? AND owner = ?
+            WHERE id = ? AND owner = ? AND verification_status = 'pending'
+                AND EXISTS (SELECT 1 FROM challenges WHERE website_id = websites.id AND token = ?)
             """,
             (
                 "verified",
@@ -281,10 +293,18 @@ class DynamicRegistry:
                 json.dumps(decisions),
                 site.id,
                 owner,
+                challenge.token,
             ),
         )
+        if cursor.rowcount:
+            self._conn.execute(
+                "DELETE FROM challenges WHERE website_id = ? AND token = ?", (site.id, challenge.token)
+            )
         self._conn.commit()
-        return True, message, self.get_website(site.id, owner=owner, now=current)
+        updated = self.get_website(site.id, owner=owner, now=current)
+        if not cursor.rowcount:
+            return False, "Ownership challenge is no longer active.", updated
+        return True, message, updated
 
     def revoke_website(
         self, site_id: str, *, owner: str, now: datetime | None = None

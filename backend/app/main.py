@@ -77,26 +77,33 @@ async def wait_for_disconnect(request: Request) -> None:
 T = TypeVar("T")
 
 
-async def connected(request: Request, job: Coroutine[Any, Any, T]) -> T:
+async def connected(
+    request: Request, job: Coroutine[Any, Any, T], *, revoked: asyncio.Event | None = None
+) -> T:
     """Keep the slot until the browser has closed, even on client disconnect."""
     run = asyncio.create_task(job)
     disconnected = asyncio.create_task(wait_for_disconnect(request))
+    tasks: list[asyncio.Task[Any]] = [run, disconnected]
+    if revoked is not None:
+        tasks.append(asyncio.create_task(revoked.wait()))
     try:
-        await asyncio.wait((run, disconnected), return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if revoked is not None and revoked.is_set():
+            raise HTTPException(403, "Website registration was revoked.")
         if disconnected.done():
             raise HTTPException(499, "Client disconnected.")
         return await run
     finally:
         # The shared scan slot stays occupied until Chromium closes,
         # including on deadline, disconnect or caller cancellation.
-        for task in (run, disconnected):
+        for task in tasks:
             if not task.done():
                 task.cancel()
         # Starlette cancels the request's entire AnyIO scope when the
         # server task is cancelled. Shield only the cleanup wait so a
         # second cancellation cannot interrupt Playwright shutdown.
         with CancelScope(shield=True):
-            await asyncio.gather(run, disconnected, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @asynccontextmanager
@@ -123,6 +130,10 @@ class DynamicVerifyStartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: str = Field(pattern="^[a-f0-9]{32}$")
     method: VerificationMethod = "dns_txt"
+
+
+class DynamicInspectionRequest(InspectionRequest):
+    permission_confirmed: bool = False
 
 
 class DynamicSiteRef(BaseModel):
@@ -176,11 +187,19 @@ def create_app() -> FastAPI:
     proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip()
     if proxy_url:
         parsed_proxy = httpx.URL(proxy_url)
-        if parsed_proxy.scheme != "http" or not parsed_proxy.host or parsed_proxy.username:
+        if (
+            parsed_proxy.scheme != "http" or not parsed_proxy.host or parsed_proxy.userinfo
+            or parsed_proxy.path != "/" or parsed_proxy.query or parsed_proxy.fragment
+        ):
             raise ValueError(
                 "MIRROR_EGRESS_PROXY_URL must be a plain http://host:port proxy URL without credentials."
             )
+    dynamic_enabled = os.getenv("MIRROR_DYNAMIC_EGRESS") == "1"
+    if dynamic_enabled and os.getenv("MIRROR_CLOUD") == "1" and not proxy_url:
+        raise ValueError("Cloud dynamic inspection requires the internal egress proxy.")
     running = asyncio.Lock()
+    verifying = asyncio.Lock()
+    active_inspections: dict[str, asyncio.Event] = {}
     demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
 
@@ -363,6 +382,20 @@ def create_app() -> FastAPI:
                 sites.require(body)  # do not release evidence after revocation
                 return result
 
+    @app.get("/api/v1/registry/status")
+    async def dynamic_status() -> dict[str, bool]:
+        ready = dynamic_enabled
+        if dynamic_enabled and proxy_url:
+            try:
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(parsed_proxy.host, parsed_proxy.port or 80), 1
+                )
+                writer.close()
+                await writer.wait_closed()
+            except (OSError, TimeoutError):
+                ready = False
+        return {"enabled": dynamic_enabled, "ready": ready}
+
     @app.get("/api/v1/registry/websites")
     async def list_dynamic_websites() -> list[dict[str, Any]]:
         return [_serialize_website(w) for w in dynamic_registry.list_websites(owner=dynamic_owner)]
@@ -397,35 +430,40 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/registry/verify/complete")
     async def complete_dynamic_verification(body: DynamicSiteRef) -> dict[str, Any]:
-        try:
-            ok, message, record = dynamic_registry.complete_verification(
-                body.id, owner=dynamic_owner
-            )
-            return {
-                "verified": ok,
-                "message": message,
-                "website": _serialize_website(record),
-            }
-        except RegistryError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        if verifying.locked():
+            raise HTTPException(429, "Ownership verification is busy. Try again shortly.")
+        async with verifying:
+            try:
+                ok, message, record = await asyncio.to_thread(
+                    dynamic_registry.complete_verification_in_worker, body.id, owner=dynamic_owner
+                )
+            except RegistryError as exc:
+                raise HTTPException(404, str(exc)) from exc
+        return {
+            "verified": ok,
+            "message": message,
+            "website": _serialize_website(record),
+        }
 
     @app.post("/api/v1/registry/revoke")
     async def revoke_dynamic_website(body: DynamicSiteRef) -> dict[str, Any]:
         try:
             record = dynamic_registry.revoke_website(body.id, owner=dynamic_owner)
+            if active := active_inspections.get(body.id):
+                active.set()
             return _serialize_website(record)
         except RegistryError as exc:
             raise HTTPException(404, str(exc)) from exc
 
     @app.post("/api/v1/registry/inspect")
-    async def inspect_dynamic_website(body: InspectionRequest, request: Request) -> Inspection:
+    async def inspect_dynamic_website(body: DynamicInspectionRequest, request: Request) -> Inspection:
         try:
             record = dynamic_registry.get_website(body.id, owner=dynamic_owner)
         except RegistryError as exc:
             raise HTTPException(404, str(exc)) from exc
         if record.verification_status in {"revoked", "expired"}:
             raise HTTPException(403, f"Website registration is {record.verification_status}.")
-        if os.getenv("MIRROR_DYNAMIC_EGRESS") != "1":
+        if not dynamic_enabled:
             # Fail closed with the reason: dynamic registrations are authorised
             # per scan (below), and the legacy static allowlist/infra pins
             # must never silently substitute for that authorisation.
@@ -439,25 +477,36 @@ def create_app() -> FastAPI:
             url = parse_url(record.canonical_url)
         except ValueError as exc:
             raise HTTPException(403, "Registered URL is not an inspectable origin.") from exc
+        if record.verification_status != "verified" and not body.permission_confirmed:
+            raise HTTPException(403, "Confirm that you have permission to inspect this website.")
         async with scan_slot():
-            target = await policy.approve_dynamic(
-                url, registered_host=record.host, registered_origin=record.origin
-            )
-            refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
-            if refreshed.verification_status in {"revoked", "expired"}:
-                raise HTTPException(403, "Website registration was revoked or expired.")
-            result = await connected(
-                request,
-                inspect_root(target, mobile=body.mobile, generate_tests=body.generate_tests),
-            )
-            if refreshed.permitted_mode == "verified_owner":
-                crawl_res = await connected(request, crawl(target, max_depth=1, max_pages=3))
-                result.graph = crawl_res.graph
-                result.findings = crawl_res.bugs
-            final_check = dynamic_registry.get_website(body.id, owner=dynamic_owner)
-            if final_check.verification_status in {"revoked", "expired"}:
-                raise HTTPException(403, "Website registration was revoked or expired.")
-            return result
+            revoked = asyncio.Event()
+            active_inspections[body.id] = revoked
+
+            async def run_inspection() -> Inspection:
+                target = await policy.approve_dynamic(
+                    url, registered_host=record.host, registered_origin=record.origin
+                )
+                refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
+                if refreshed.verification_status in {"revoked", "expired"}:
+                    raise Blocked("Website registration was revoked or expired.")
+                if refreshed.verification_status != "verified" and not body.permission_confirmed:
+                    raise Blocked("Confirm that you have permission to inspect this website.")
+                result = await inspect_root(
+                    target, mobile=body.mobile, generate_tests=body.generate_tests,
+                    follow_links=(refreshed.verification_status == "verified"
+                                  and refreshed.permitted_mode == "verified_owner"),
+                    follow_redirects=True,
+                )
+                final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
+                if final.verification_status in {"revoked", "expired"}:
+                    raise Blocked("Website registration was revoked or expired.")
+                return result
+
+            try:
+                return await connected(request, run_inspection(), revoked=revoked)
+            finally:
+                active_inspections.pop(body.id, None)
 
     @app.get("/api/v1/demo/fixtures")
     async def demo_fixtures() -> DemoFixtureList:

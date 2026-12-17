@@ -18,6 +18,7 @@ export const listSites = offline;
 export const addSite = offline;
 export const revokeSite = offline;
 export const inspectSite = offline;
+export const fetchDynamicStatus = offline;
 export const listDynamicSites = offline;
 export const registerDynamicSite = offline;
 export const startDynamicVerification = offline;

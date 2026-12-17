@@ -1,60 +1,102 @@
-# MIRROR Deployment Guide (Azure Ubuntu 24.04)
+# Private Azure deployment
 
-Target VM: `mirror-server` (`mirror-rg`, India South Central, `Standard_B2als_v2`, 2 vCPU, 4 GB RAM, 30 GiB).
+Use the existing Ubuntu VM and tailnet. The gateway listens on host loopback
+port 3400. Scanner and web ports stay inside Docker. Keep the Azure inbound
+network rules private and use Tailscale Serve for HTTPS.
 
-1. **Bootstrap**: `python3 deploy/init.py` (generates `.env` secrets).
-2. **Release**: `bash deploy/release.sh <REVIEWED_MAIN_SHA>`.
-3. **Private HTTPS**: Run `sudo tailscale up` interactively, then `bash deploy/tailscale-serve.sh`, set `MIRROR_ORIGIN=https://<tailscale-dns>` in `.env`, and re-run `deploy/release.sh`.
-4. **Boot Persistence**: Copy `deploy/mirror.service` to `/etc/systemd/system/mirror.service` and run `sudo systemctl enable --now mirror.service`.
-5. **Cost Control**: Deallocate the VM when idle (`az vm deallocate -g mirror-rg -n mirror-server`). A stopped VM cannot serve live scans.
+## Release a reviewed commit
 
-## Dynamic website inspection (Phase 10B)
-
-Dynamic registrations (`/api/v1/registry/*`, Managed Sites UI) are authorised
-**per scan** — never by `MIRROR_ALLOWED_ORIGINS`. The flow is:
-
-1. The registered origin is re-canonicalised and matched exactly.
-2. `EgressPolicy` resolves the host once; if **any** A/AAAA answer is
-   non-public (private, loopback, link-local, cloud metadata
-   `169.254.169.254`/`168.63.129.16` included) the scan is refused.
-3. The first public IPv4 answer is pinned and used for every connection
-   (no re-resolution → no DNS-rebinding window), or the connection is made
-   via the egress proxy, which revalidates and pins again at CONNECT time.
-4. Chromium has no network egress at all (dead proxy, `MAP * ~NOTFOUND`,
-   offline contexts, route interception); only the scanner's bounded
-   fetcher (40 requests / 8 MiB per scan) reaches the pinned address.
-
-Ownership verification uses real resolvers: DNS TXT via dnspython against
-the deployment's configured nameservers, falling back to DNS-over-HTTPS
-through the egress proxy when the container's embedded DNS cannot answer
-TXT or address queries (the scanner network has no direct route to public
-resolvers; the recorded-address check in `approve_dynamic` uses the same
-fallback), or an
-HTTPS `.well-known` fetch to
-a DNS-pinned public address. Failures are reported accurately — a missing
-record says which record is expected; "resolver unavailable" appears only
-when DNS genuinely cannot be reached.
-
-### Enable on the Azure VM
+Run as `azureuser` in the existing checkout. Docker Engine, Compose v2,
+Tailscale and membership in the Docker group are prerequisites. During the
+first managed release, record the running image tags and active Compose files
+before upgrading. Keep those images and the existing `.env` and
+`mirror_registry` volume.
 
 ```bash
-git pull
-export MIRROR_RELEASE=$(git rev-parse HEAD)
-docker compose -f compose.yaml -f deploy/egress-proxy.yaml build scanner
-docker compose -f compose.yaml -f deploy/egress-proxy.yaml up -d --wait
-docker compose -f compose.yaml -f deploy/egress-proxy.yaml exec -T scanner python - < deploy/check_dynamic.py
+cd /home/azureuser/mirror-scan-compass
+git fetch origin main
+git switch --detach <FULL_REVIEWED_MAIN_SHA>
+
+# Create secrets on a new installation. Reuse .env on an existing VM.
+test -f .env || python3 deploy/init.py
+chmod 600 .env
+
+# If this VM has yet to join the tailnet, run sudo tailscale up first.
+bash deploy/tailscale-serve.sh --origin
+# Set MIRROR_ORIGIN in .env to the exact HTTPS origin printed above.
+
+# Choose dynamic after review, or fixtures for the base private stack.
+bash deploy/release.sh "$(git rev-parse HEAD)" dynamic
+sudo install -m 0644 deploy/mirror.service /etc/systemd/system/mirror.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now mirror.service
+bash deploy/tailscale-serve.sh
+bash deploy/stack.sh ps
 ```
 
-The overlay sets `MIRROR_DYNAMIC_EGRESS=1` and
-`MIRROR_EGRESS_PROXY_URL=http://egress-proxy:8888` on the scanner and runs
-the proxy on `private` + `edge`. The scanner otherwise stays on the
-internal-only network. Dynamic inspect without the flag fails closed with
-“Dynamic website inspection is disabled on this deployment” — the static
-allowlist never substitutes.
+The release script stores the full image tag and chosen mode in
+`.mirror-release` after the health checks and browser fixture smoke pass.
+Later releases can omit the mode argument to reuse that choice. systemd and
+operator commands read the same state through `deploy/stack.sh`.
+Compose keeps the `mirror_registry` volume across service stops, restarts
+and updates. Keep previous images for rollback. On a 4 GB VM, the runtime
+targets one live scan at a time and caps the scanner at 1536 MiB and the
+optional proxy at 128 MiB. Build during a maintenance window if the host is
+already under memory pressure.
 
-### Rollback
+## Verify the running release
 
-Bring the stack up with only `compose.yaml` (no overlay). Registrations in
-the `registry` volume are preserved; dynamic inspection then returns the
-disabled message above, while fixture/demo and legacy static-approval flows
-are unaffected.
+```bash
+sudo systemctl status mirror.service --no-pager
+bash deploy/stack.sh exec -T scanner python - < deploy/check_container.py
+# Run the following only in dynamic mode.
+bash deploy/stack.sh exec -T scanner python - < deploy/check_dynamic.py
+sudo tailscale serve status
+```
+
+The dynamic smoke test above checks the authenticated API, metadata rejection
+and the proxy's default-deny behavior, with zero traffic to a target website.
+From a device on the tailnet, open the Serve URL, sign in and run the reviewed
+demonstration. Reboot during a maintenance window and repeat the health and
+private HTTPS checks to verify the VM's boot path.
+
+To validate a live site, substitute a target whose owner has explicitly
+authorized passive inspection. The smoke creates a registration and revokes it
+afterward, retaining its registry record.
+
+```bash
+bash deploy/stack.sh exec -T \
+  -e CHECK_DYNAMIC_TARGET='<OWNER_AUTHORIZED_URL>' \
+  -e CHECK_DYNAMIC_PERMISSION=yes scanner python - < deploy/check_dynamic.py
+```
+
+For ownership verification in the UI, select DNS TXT or the HTTPS verification
+file and publish the challenge as shown. An unverified registration requires
+explicit permission confirmation before each passive inspection. Verified
+ownership permits an entry-page inspection and up to two same-origin links in
+the same viewport, under one request and byte budget. Layout and script
+observations on partially rendered pages are marked as suspected where
+appropriate. The screenshot is entry-page evidence.
+
+## Network policy and compatibility
+
+- The scanner checks the registered origin and public A/AAAA answers, then
+  pins a public IPv4 address. The proxy accepts an authenticated, expiring grant
+  for exactly that origin and pin. DNS-over-HTTPS uses a separate grant for
+  the fixed resolver. Proxy connections, transfer sizes and lifetime are bounded.
+- Chromium stays offline. The bounded request handler fetches same-origin
+  GET/HEAD resources and strips cookies. The gateway shares one internal
+  network with the web app, while the proxy uses a separate internal network
+  with the scanner namespace. The proxy alone joins the dedicated outbound
+  network. Keep the dynamic overlay separate from the legacy static
+  `deploy/live.yaml` deployment.
+- Dynamic inspection follows up to three same-origin entry redirects. Use the final URL for cross-origin redirects or test export. Cross-origin assets,
+  WebSockets, service workers, form actions and document transitions outside
+  the inspected navigation graph remain blocked. Streamlit evidence is limited
+  to the HTTP-rendered shell when it needs a WebSocket. React and other SPA
+  evidence depends on same-origin resources and rendering within the capture
+  window.
+- Cloud releases mount the registry at `/state`. The public GitHub Pages demo
+  uses bundled fixtures and works independently of the VM.
+
+See [recovery and rollback](recovery.md).

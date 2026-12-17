@@ -175,7 +175,7 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
             {error}
           </p>
         )}
-        {report && <InspectionReport report={report} />}
+        {report && <InspectionReport key={report.page.url} report={report} />}
       </SectionCard>
       <SectionCard className="space-y-4 p-5 text-xs leading-5">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
@@ -232,66 +232,129 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
           Back to demonstration
         </button>
       </SectionCard>
-      <DynamicRegistryPanel onInspect={(res) => setReport(res)} />
+      <DynamicRegistryPanel onInspect={setReport} mobile={mobile} generate={generate} />
     </div>
   );
 }
 
-function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) => void }) {
+function DynamicRegistryPanel({
+  onInspect,
+  mobile,
+  generate,
+}: {
+  onInspect: (report: Inspection | undefined) => void;
+  mobile: boolean;
+  generate: boolean;
+}) {
   const [websites, setWebsites] = useState<DynamicWebsite[]>([]);
   const [urlInput, setUrlInput] = useState("");
   const [mode, setMode] = useState<"public_passive" | "verified_owner">("public_passive");
+  const [method, setMethod] = useState<"dns_txt" | "well_known">("dns_txt");
   const [challenge, setChallenge] = useState<DynamicChallenge | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [permission, setPermission] = useState(false);
+  const [availability, setAvailability] = useState<
+    "ready" | "disabled" | "unreachable" | "unknown"
+  >("unknown");
+  const enabled = availability === "ready";
+  const active = useRef<AbortController | null>(null);
 
-  const hasDynamic =
-    Object.hasOwn(mirrorApi, "registerDynamicSite") &&
-    Object.hasOwn(mirrorApi, "listDynamicSites");
+  const hasDynamic = Object.hasOwn(mirrorApi, "fetchDynamicStatus");
+  const reload = useCallback(async (signal: AbortSignal) => {
+    const [sites, status] = await Promise.all([
+      mirrorApi.listDynamicSites({ signal }),
+      mirrorApi.fetchDynamicStatus({ signal }),
+    ]);
+    if (signal.aborted) return;
+    if (sites.ok) setWebsites(sites.data);
+    else setError(sites.error.message);
+    setAvailability(
+      status.ok
+        ? !status.data.enabled
+          ? "disabled"
+          : status.data.ready === false
+            ? "unreachable"
+            : "ready"
+        : "unknown",
+    );
+    if (!status.ok) setError(status.error.message);
+  }, []);
 
-  const reload = useCallback(async () => {
-    if (!hasDynamic) return;
-    const res = await mirrorApi.listDynamicSites();
-    if (res.ok) setWebsites(res.data);
-  }, [hasDynamic]);
+  const run = useCallback(async (action: (signal: AbortSignal) => Promise<void>) => {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setError("");
+    setStatusMsg("");
+    try {
+      await action(controller.signal);
+    } catch {
+      if (!controller.signal.aborted) setError("Could not reach the private scanner.");
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+        setInspecting(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    if (!hasDynamic) return;
+    void run(reload);
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [hasDynamic, reload, run]);
 
   if (!hasDynamic) return null;
 
-  async function handleRegister(e: React.FormEvent) {
+  function handleRegister(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setStatusMsg("");
-    try {
+    void run(async (signal) => {
       const res = await mirrorApi.registerDynamicSite({
         data: { url: urlInput.trim(), requested_mode: mode },
+        signal,
       });
-      if (!res.ok) {
-        setStatusMsg(res.error.message);
-      } else {
+      if (signal.aborted) return;
+      if (!res.ok) setError(res.error.message);
+      else {
         setUrlInput("");
-        setStatusMsg(`Registered ${res.data.canonical_url} (${res.data.permitted_mode}).`);
-        await reload();
+        setStatusMsg(`Registered ${res.data.canonical_url}.`);
+        await reload(signal);
       }
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
     <SectionCard className="xl:col-span-2 min-w-0 space-y-4 p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <ShieldCheck className="size-4 text-primary" /> Dynamic registration & ownership verification
+          <ShieldCheck className="size-4 text-primary" /> Dynamic registration & ownership
+          verification
         </h3>
-        <button type="button" className={button} disabled={busy} onClick={() => void reload()}>
+        <button type="button" className={button} disabled={busy} onClick={() => void run(reload)}>
           Refresh registry
         </button>
       </div>
-      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => void handleRegister(e)}>
+      <p className="text-xs text-muted-foreground">
+        {
+          {
+            ready:
+              "Private live inspection enabled. Inspect controls use the viewport and test settings above.",
+            disabled: "Private live inspection is disabled on this deployment.",
+            unreachable:
+              "Private live inspection is unavailable. The egress proxy did not respond.",
+            unknown: "Private live inspection availability is unknown.",
+          }[availability]
+        }
+      </p>
+      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={handleRegister}>
         <input
           aria-label="Dynamic website URL"
           type="url"
@@ -315,7 +378,59 @@ function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) =
           Register URL
         </button>
       </form>
-      {statusMsg && <p className="text-xs text-muted-foreground">{statusMsg}</p>}
+      <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
+        Ownership verification method
+        <select
+          className="min-h-11 rounded-lg border border-border bg-background px-3"
+          value={method}
+          disabled={busy}
+          onChange={(event) => setMethod(event.target.value as "dns_txt" | "well_known")}
+        >
+          <option value="dns_txt">DNS TXT record</option>
+          <option value="well_known">HTTPS verification file</option>
+        </select>
+      </label>
+      {enabled && (
+        <label className="flex min-h-11 items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={permission}
+            disabled={busy}
+            onChange={(event) => setPermission(event.target.checked)}
+          />
+          I have permission to run the next inspection on the website I select.
+        </label>
+      )}
+      {statusMsg && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {statusMsg}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      {inspecting && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="status" className="text-xs">
+            Inspecting the live site. Waiting for browser evidence…
+          </p>
+          <button
+            type="button"
+            className={button}
+            onClick={() => {
+              active.current?.abort();
+              active.current = null;
+              setInspecting(false);
+              setBusy(false);
+              setStatusMsg("Stopped waiting for the inspection.");
+            }}
+          >
+            Cancel inspection
+          </button>
+        </div>
+      )}
       {challenge && (
         <div className="rounded-lg border border-border bg-background p-3 text-xs space-y-1">
           <p className="font-semibold">Ownership challenge ({challenge.method})</p>
@@ -346,31 +461,40 @@ function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) =
                       type="button"
                       className={button}
                       disabled={busy}
-                      onClick={async () => {
-                        const res = await mirrorApi.startDynamicVerification({
-                          data: { id: w.id, method: "dns_txt" },
-                        });
-                        if (res.ok) setChallenge(res.data);
-                        else setStatusMsg(res.error.message);
-                      }}
+                      onClick={() =>
+                        void run(async (signal) => {
+                          const res = await mirrorApi.startDynamicVerification({
+                            data: { id: w.id, method },
+                            signal,
+                          });
+                          if (signal.aborted) return;
+                          if (res.ok) {
+                            setChallenge(res.data);
+                            await reload(signal);
+                          } else setError(res.error.message);
+                        })
+                      }
                     >
-                      Start DNS challenge
+                      Start ownership challenge
                     </button>
                     <button
                       type="button"
                       className={button}
-                      disabled={busy}
-                      onClick={async () => {
-                        const res = await mirrorApi.completeDynamicVerification({
-                          data: { id: w.id },
-                        });
-                        if (res.ok) {
-                          setStatusMsg(res.data.message);
-                          await reload();
-                        } else {
-                          setStatusMsg(res.error.message);
-                        }
-                      }}
+                      disabled={busy || w.verification_status !== "pending"}
+                      onClick={() =>
+                        void run(async (signal) => {
+                          const res = await mirrorApi.completeDynamicVerification({
+                            data: { id: w.id },
+                            signal,
+                          });
+                          if (signal.aborted) return;
+                          if (res.ok) {
+                            setStatusMsg(res.data.message);
+                            if (res.data.verified) setChallenge(null);
+                            await reload(signal);
+                          } else setError(res.error.message);
+                        })
+                      }
                     >
                       Verify now
                     </button>
@@ -381,14 +505,33 @@ function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) =
                     <button
                       type="button"
                       className={button}
-                      disabled={busy}
-                      onClick={async () => {
-                        const res = await mirrorApi.inspectDynamicSite({
-                          data: { id: w.id, mobile: false, generate_tests: true },
-                        });
-                        if (res.ok) onInspect(res.data);
-                        else setStatusMsg(res.error.message);
-                      }}
+                      disabled={
+                        busy ||
+                        !enabled ||
+                        w.verification_status === "expired" ||
+                        (w.verification_status !== "verified" && !permission)
+                      }
+                      onClick={() =>
+                        void run(async (signal) => {
+                          setInspecting(true);
+                          setPermission(false);
+                          onInspect(undefined);
+                          const res = await mirrorApi.inspectDynamicSite({
+                            data: {
+                              id: w.id,
+                              mobile,
+                              generate_tests: generate,
+                              permission_confirmed: permission,
+                            },
+                            signal,
+                          });
+                          if (signal.aborted) return;
+                          if (res.ok) {
+                            onInspect(res.data);
+                            setStatusMsg("Inspection complete. View the evidence above.");
+                          } else setError(res.error.message);
+                        })
+                      }
                     >
                       Inspect
                     </button>
@@ -396,10 +539,21 @@ function DynamicRegistryPanel({ onInspect }: { onInspect: (report: Inspection) =
                       type="button"
                       className={button}
                       disabled={busy}
-                      onClick={async () => {
-                        await mirrorApi.revokeDynamicSite({ data: { id: w.id } });
-                        await reload();
-                      }}
+                      onClick={() =>
+                        void run(async (signal) => {
+                          const res = await mirrorApi.revokeDynamicSite({
+                            data: { id: w.id },
+                            signal,
+                          });
+                          if (signal.aborted) return;
+                          if (!res.ok) setError(res.error.message);
+                          else {
+                            if (challenge?.website_id === w.id) setChallenge(null);
+                            setStatusMsg("Registration revoked.");
+                            await reload(signal);
+                          }
+                        })
+                      }
                     >
                       Revoke
                     </button>
@@ -419,26 +573,39 @@ function InspectionReport({ report }: { report: Inspection }) {
   const image = pngDataUrl(report.screenshot_base64);
   const [node, setNode] = useState(page.url);
   const [confirmed, setConfirmed] = useState(false);
+  const selected = report.graph.nodes.find((entry) => entry.url === node);
+  const scanned = report.graph.nodes.filter((entry) => entry.state === "scanned").length;
+  const rootFindings = findings.filter((finding) => finding.url === page.url);
   return (
     <section
       className="space-y-3 break-words border-t border-border pt-5 text-xs leading-5 [overflow-wrap:anywhere]"
-      aria-label="Homepage evidence"
+      aria-label="Live inspection evidence"
     >
       <h3 className="text-sm font-semibold">{page.title || page.url}</h3>
       <p>
-        {page.url} · HTTP {page.status_code} · Load event at {page.load_duration_ms} ms · {report.requests_used}{" "}
-        requests · {report.response_bytes} bytes
+        {page.url} · HTTP {page.status_code} · Load event at {page.load_duration_ms} ms ·{" "}
+        {report.requests_used} requests · {report.response_bytes} bytes
       </p>
       {limitations.map((line) => (
         <p key={line} className="text-warning">
           {line}
         </p>
       ))}
+      {report.unsupported_checks?.map((line) => (
+        <p key={line} className="text-warning">
+          Unsupported check · {line}
+        </p>
+      ))}
+      {report.failed_checks?.map((line) => (
+        <p key={line} className="text-warning">
+          Failed check · {line}
+        </p>
+      ))}
       {image && (
         <img
           className="w-full rounded-lg border border-border"
           src={image}
-          alt="Homepage at capture"
+          alt="Entry page at capture"
         />
       )}
       <h4 className="font-semibold">Findings ({findings.length})</h4>
@@ -458,26 +625,30 @@ function InspectionReport({ report }: { report: Inspection }) {
           </p>
         ))}
       <p>
-        {report.mobile ? "Mobile" : "Desktop"} · Only the homepage was visited. Other nodes are
-        discovered links with query strings removed.
+        {report.mobile ? "Mobile" : "Desktop"} · {scanned} {scanned === 1 ? "page" : "pages"}{" "}
+        observed · Sensitive query values are redacted.
       </p>
       <NavGraph graph={report.graph} onSelect={setNode} selectedUrl={node} />
       <p>
-        {node} · {node === page.url ? "Visited" : "Not visited"}
+        {node} · {selected?.state ?? "discovered"}
+        {selected?.status_code ? ` · HTTP ${selected.status_code}` : ""}
       </p>
       {report.suite && (
         <>
           <p>
-            Export supports confirmed homepage HTTP errors and mobile overflow only.{" "}
-            {findings.length - report.suite.generated} findings excluded. No automatic replay.
+            Export supports confirmed entry-page HTTP errors and mobile overflow.{" "}
+            {rootFindings.length - report.suite.generated} entry-page findings excluded. No
+            automatic replay.
           </p>
-          <RegressionPanel suite={report.suite} bugs={findings} />
+          <RegressionPanel suite={report.suite} bugs={rootFindings} />
         </>
       )}
       {report.portable_specs && report.portable_specs.length > 0 && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="font-semibold">Portable Playwright specs ({report.portable_specs.length})</h4>
+            <h4 className="font-semibold">
+              Portable Playwright specs ({report.portable_specs.length})
+            </h4>
             <DownloadButton
               filename="mirror-portable.spec.ts"
               content={report.combined_portable_spec ?? report.portable_specs.join("\n")}

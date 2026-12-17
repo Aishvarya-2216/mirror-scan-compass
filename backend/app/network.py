@@ -13,6 +13,9 @@ from .policy import Blocked, Target
 MAX_REQUESTS = 40
 MAX_RESOURCE_BYTES = 2 * 1024 * 1024
 MAX_SCAN_BYTES = 8 * 1024 * 1024
+MAX_DOCUMENT_REDIRECTS = 3
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+FetchResult = tuple[int, dict[str, str], bytes]
 
 # Do not relay cookies, redirect instructions, connection hints or reporting URLs.
 RESPONSE_HEADERS = {
@@ -26,6 +29,11 @@ RESPONSE_HEADERS = {
 
 class BudgetExceeded(Blocked):
     """Stop exploration without labelling a skipped page as broken."""
+
+
+class DocumentRedirect(Exception):
+    def __init__(self, location: str):
+        self.location = location
 
 
 @dataclass
@@ -66,12 +74,10 @@ class Network:
         self.target = target
         self.client = client
         self.budget = budget if budget is not None else Budget()
-        # With an egress proxy, the proxy resolves and pins the destination
-        # at CONNECT time after revalidating it as public. Requests then use
-        # the real host (TLS SNI/certificates stay host-based) instead of the
-        # scanner-pinned IP. Authorisation already happened per scan; the
-        # proxy is the network-layer second check, never a substitute.
+        # The proxy receives a signed grant for this exact origin and pin.
         self.via_proxy = via_proxy
+        self.document_url = str(target.url)
+        self.initial_response: FetchResult | None = None
         self.document_started = False
         self.navigation_error: Exception | None = None
         self.document_digest: bytes | None = None
@@ -94,8 +100,8 @@ class Network:
             self.blocked.append(f"{reason} · {resource}")
 
     async def fetch(
-        self, method: str, raw_url: str
-    ) -> tuple[int, dict[str, str], bytes]:
+        self, method: str, raw_url: str, *, preflight: bool = False
+    ) -> FetchResult:
         self.budget.check_available()
         self.budget.requests += 1
         if method not in {"GET", "HEAD"}:
@@ -109,8 +115,7 @@ class Network:
 
         # Connect to the pinned IP, retaining the real host for HTTP and TLS
         # certificate verification. Never forward arbitrary browser headers.
-        # Via the egress proxy, CONNECT to the real host instead and let the
-        # proxy pin its own validated address.
+        # Via the proxy, retain the host for TLS and use the signed address pin.
         if self.via_proxy:
             request_url = url
             extensions: dict[str, object] | None = None
@@ -126,7 +131,9 @@ class Network:
         ) as response:
             # Passing a redirect to Chromium could bypass Playwright routing.
             if 300 <= response.status_code < 400:
-                raise Blocked("HTTP redirects are disabled. Use the final URL.")
+                if preflight and response.status_code in REDIRECT_STATUSES and (location := response.headers.get("location")):
+                    raise DocumentRedirect(location)
+                raise Blocked("This request redirects. Inspect its final URL to check it directly.")
             if (
                 response.headers.get("content-encoding", "identity").lower()
                 != "identity"
@@ -154,6 +161,23 @@ class Network:
                 body.extend(chunk)
             return response.status_code, headers, bytes(body)
 
+    async def prepare_document(self) -> None:
+        """Follow only bounded same-origin HTTP redirects before Chromium navigates."""
+        url = self.target.url
+        visited = {str(url)}
+        for _ in range(MAX_DOCUMENT_REDIRECTS + 1):
+            try:
+                self.initial_response = await self.fetch("GET", str(url), preflight=True)
+            except DocumentRedirect as redirect:
+                url = self.target.check_request(str(url.join(redirect.location))).copy_with(fragment=None)
+                if str(url) in visited:
+                    raise Blocked("Document redirect loop.")
+                visited.add(str(url))
+            else:
+                self.document_url = str(url)
+                return
+        raise Blocked("Document redirect limit reached.")
+
     async def handle(self, route: Route) -> None:
         request = route.request
         # A fresh context permits exactly one document, regardless of how much
@@ -164,7 +188,13 @@ class Network:
                 raise Blocked("Extra navigations and frames are disabled.")
             if initial:
                 self.document_started = True
-            status, headers, body = await self.fetch(request.method, request.url)
+            if initial and self.initial_response is not None:
+                if request.method != "GET" or request.url != self.document_url:
+                    raise Blocked("Unexpected initial document request.")
+                status, headers, body = self.initial_response
+                self.initial_response = None
+            else:
+                status, headers, body = await self.fetch(request.method, request.url)
             if initial:
                 self.document_digest = sha256(body).digest()
         except (Blocked, httpx.HTTPError, httpx.InvalidURL) as exc:

@@ -2,6 +2,7 @@
 # Phase 11A: Configure private HTTPS via Tailscale Serve (never Funnel).
 # Prerequisite: owner has interactively run `sudo tailscale up`.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
 if ! command -v tailscale >/dev/null 2>&1; then
   echo "Install Tailscale first: https://tailscale.com/download/linux" >&2
@@ -14,7 +15,20 @@ if [ -z "$dns_name" ]; then
   exit 1
 fi
 
+origin="https://${dns_name}"
+if [[ ${1:-} == --origin ]]; then
+  printf '%s\n' "$origin"
+  exit 0
+fi
+
+# The gateway health check uses the expected Host. Confirm the active release
+# agrees before changing Tailscale's persistent Serve configuration.
+bash deploy/stack.sh exec -T gateway node -e '
+  if (process.env.MIRROR_ORIGIN !== process.argv[1]) {
+    console.error("Set MIRROR_ORIGIN in .env and release the stack before configuring Serve.");
+    process.exit(1);
+  }
+' "$origin"
 sudo tailscale serve --bg http://127.0.0.1:3400
 sudo tailscale serve status
 echo "Private HTTPS active at: https://${dns_name}"
-echo "Ensure MIRROR_ORIGIN=https://${dns_name} is set in .env and re-run deploy/release.sh."

@@ -1,15 +1,17 @@
 [Unit]
 Description=MIRROR Private Website Testing Stack
 Requires=docker.service
+Wants=network-online.target
 After=docker.service network-online.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+User=azureuser
+SupplementaryGroups=docker
 WorkingDirectory=/home/azureuser/mirror-scan-compass
-EnvironmentFile=/home/azureuser/mirror-scan-compass/.env
-ExecStart=/usr/bin/docker compose -f compose.yaml up -d --wait --wait-timeout 150 --pull never --no-build
-ExecStop=/usr/bin/docker compose -f compose.yaml down
+ExecStart=/bin/bash /home/azureuser/mirror-scan-compass/deploy/stack.sh up -d --wait --wait-timeout 150 --pull never --no-build --remove-orphans
+ExecStop=/bin/bash /home/azureuser/mirror-scan-compass/deploy/stack.sh down --remove-orphans
 TimeoutStartSec=240
 
 [Install]
