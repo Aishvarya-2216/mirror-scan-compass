@@ -978,6 +978,18 @@ function InspectionReport({ report }: { report: Inspection }) {
           : `Load event at ${page.load_duration_ms} ms`}{" "}
         · {report.requests_used} requests · {report.response_bytes} bytes
       </p>
+      {!!report.timings?.length && (
+        <details>
+          <summary>Scan timing</summary>
+          <ul className="space-y-1">
+            {report.timings.map((timing, index) => (
+              <li key={index}>
+                {timing.stage.replaceAll("_", " ")} · {timing.elapsed_ms} ms · {timing.outcome}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {report.coverage && (
         <p>
           Coverage · {report.coverage.visited_pages} visited / {report.coverage.discovered_pages}{" "}

@@ -173,16 +173,9 @@ def failed_request_signal(request) -> FailedRequestSignal:
     )
 
 
-async def capture_signals(
-    page: Page, observation, *, device: str = "desktop", probe_focus: bool = False
-) -> PageSignals:
-    """Return detector signals for the current page state.
-
-    ``observation`` is the crawler's :class:`PageObservation`; only its plain
-    fields are read. Any browser error yields empty signals with the observation
-    data still attached.
-    """
-    signals = PageSignals(
+def observation_signals(observation, *, device: str) -> PageSignals:
+    """Build HTTP and console signals without accessing the renderer."""
+    return PageSignals(
         url=observation.url,
         title=observation.title,
         status_code=observation.status_code,
@@ -195,6 +188,18 @@ async def capture_signals(
         device=device,
         loading=LoadingSignal(pending=False, completed=True),
     )
+
+
+async def capture_signals(
+    page: Page, observation, *, device: str = "desktop", probe_focus: bool = False
+) -> PageSignals:
+    """Return detector signals for the current page state.
+
+    ``observation`` is the crawler's :class:`PageObservation`; only its plain
+    fields are read. Any browser error yields empty signals with the observation
+    data still attached.
+    """
+    signals = observation_signals(observation, device=device)
 
     try:
         raw = await page.evaluate(

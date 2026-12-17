@@ -229,6 +229,20 @@ jobs:
             --read-only --tmpfs /tmp:size=256m,mode=1777 --shm-size 256m --memory 1536m \
             --cpus 1.5 --pids-limit 192 -e CHECK_PASSWORD -e MIRROR_OWNER -e MIRROR_GATEWAY_KEY \
             -e MIRROR_SERVICE_TOKEN mirror-scanner:8a python - < deploy/check_mobile.py
+      - name: Verify dynamic inspection deadlines through the signed proxy
+        run: |
+          export MIRROR_DYNAMIC_FIXTURE_TLS="$RUNNER_TEMP/mirror-dynamic-tls"
+          mkdir -p "$MIRROR_DYNAMIC_FIXTURE_TLS"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+            -subj '/CN=Local MIRROR CI' \
+            -addext 'subjectAltName=DNS:dns.google,DNS:catalog.mirror-test.example' \
+            -keyout "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" \
+            -out "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
+          chmod 0444 "$MIRROR_DYNAMIC_FIXTURE_TLS/"*.pem
+          stack=(docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml)
+          trap 'status=$?; if [ "$status" -ne 0 ]; then "${stack[@]}" logs --tail=50 scanner egress-proxy; fi; "${stack[@]}" rm -sf dynamic-fixture' EXIT
+          "${stack[@]}" up -d --wait --wait-timeout 120 --pull never --no-build
+          "${stack[@]}" exec -T scanner python - < deploy/check_dynamic_timeout.py
       - name: Report peak memory
         if: always()
         run: docker compose exec -T scanner sh -c 'echo "Scanner memory peak bytes $(cat /sys/fs/cgroup/memory.peak)"'

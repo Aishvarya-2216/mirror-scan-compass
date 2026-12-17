@@ -202,6 +202,13 @@ export function targetDecision(url: string, allowed: readonly string[] = allowed
  * ------------------------------------------------------------------ */
 
 const LIVE_TIMEOUT_MS = 20_000; // backend aborts a live scan after 15s
+const DYNAMIC_RENDER_DEFAULT_MS = 4500;
+
+// The scanner reserves cleanup within its deadline. Keep an additional 5s on
+// the web hop for transmitting and parsing the evidence, including partial reports.
+function dynamicInspectionTimeout(renderWaitMs = DYNAMIC_RENDER_DEFAULT_MS) {
+  return LIVE_TIMEOUT_MS + Math.max(0, renderWaitMs - DYNAMIC_RENDER_DEFAULT_MS);
+}
 const DEMO_TIMEOUT_MS = 100_000; // backend allows a demonstration 180s
 const DEMO_REPLAY_TIMEOUT_MS = 210_000; // a replay drives several browser runs
 const STATUS_TIMEOUT_MS = 5_000;
@@ -695,6 +702,10 @@ const inspectionSchema = z.object({
     manual_review: z.array(z.string()), reason: z.string().nullable(),
   }).nullable().optional(),
   resume_token: z.string().nullable().optional(),
+  timings: z.array(z.object({
+    stage: z.string(), elapsed_ms: z.number().int(), remaining_ms: z.number().int(),
+    outcome: z.enum(["ok", "timeout", "cancelled", "error"]),
+  })).optional(),
   routes: z.array(z.object({
     url: z.string(), page: pageObservationSchema, screenshot_jpeg: z.string().nullable(),
     requests: z.number().optional(), response_bytes: z.number().optional(),
@@ -849,7 +860,7 @@ export type DynamicInspectionInput = z.infer<typeof dynamicInspectionRequestSche
 
 export function inspectDynamicSite(data: DynamicInspectionInput, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
-    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS + Math.max(0, (data.render_wait_ms ?? 4500) - 4500), body: data }, options));
+    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: dynamicInspectionTimeout(data.render_wait_ms), body: data }, options));
 }
 
 

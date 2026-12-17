@@ -5,9 +5,9 @@ import base64
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from time import perf_counter
-from typing import Literal, overload
+from typing import Any, Literal, overload
 
 import httpx
 from anyio import CancelScope
@@ -26,6 +26,7 @@ from .egress_proxy import scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
 from .network import MAX_CONNECTIONS, Budget, DependencyClient, Network
 from .policy import Target, origin
+from .scan_timing import ScanTiming
 
 MAX_EVENTS = 50
 MAX_LINKS = 100
@@ -75,7 +76,8 @@ LINKS_SCRIPT = r"""
 async def observe(
     page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
-    discover_hash_routes: bool = False,
+    discover_hash_routes: bool = False, timing: ScanTiming | None = None,
+    evidence_limits: list[str] | None = None,
 ) -> PageObservation: ...
 
 
@@ -88,7 +90,8 @@ async def observe(
 async def observe(
     page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
-    discover_hash_routes: bool = False,
+    discover_hash_routes: bool = False, timing: ScanTiming | None = None,
+    evidence_limits: list[str] | None = None,
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -125,9 +128,10 @@ async def observe(
     navigation = str(httpx.URL(network.document_url).copy_with(fragment=route or None)) if route else network.document_url
     started = perf_counter()
     try:
-        response = await page.goto(
-            navigation, wait_until="commit" if after_commit else "load",
-        )
+        async with timing.stage("document_commit", limit=4) if timing else nullcontext():
+            response = await page.goto(
+                navigation, wait_until="commit" if after_commit else "load",
+            )
     except BrowserError as exc:
         if network.navigation_error:
             raise network.navigation_error from exc
@@ -142,11 +146,26 @@ async def observe(
         # Only the passive inspection path requests a short, fixed observation
         # window for delayed hydration. All network gates remain in force.
         await asyncio.sleep(min(MAX_SETTLE_MS, settle_ms) / 1000)
-    title = await page.title()
-    discovery = await page.evaluate(
-        LINKS_SCRIPT,
-        {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS + 1, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
-    )
+    title = ""
+    discovery: dict[str, Any] = {"urls": [], "nofollow": False, "truncated": False}
+    try:
+        async with timing.stage("page_title", limit=0.65) if timing else nullcontext():
+            title = await page.title()
+    except (TimeoutError, BrowserError):
+        if evidence_limits is None:
+            raise
+        evidence_limits.append("The page title could not be captured within the browser evidence budget.")
+    try:
+        async with timing.stage("route_discovery", limit=0.85) if timing else nullcontext():
+            discovery = await page.evaluate(
+                LINKS_SCRIPT,
+                {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS + 1, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
+            )
+    except (TimeoutError, BrowserError):
+        if evidence_limits is None:
+            raise
+        discovery["truncated"] = True
+        evidence_limits.append("Route discovery did not finish within the browser evidence budget.")
     nofollow = discover_hash_routes and (
         discovery["nofollow"] or bool(re.search(
             r"(?:^|[\s,])(?:nofollow|none)(?=$|[\s,])", response.headers.get("x-robots-tag", ""), re.I,
@@ -180,38 +199,45 @@ async def observe(
 
 
 @asynccontextmanager
-async def browser_session(target: Target) -> AsyncIterator[Browser]:
+async def browser_session(target: Target, *, timing: ScanTiming | None = None) -> AsyncIterator[Browser]:
     # Cancellation during driver bootstrap used to abandon the initialization
     # task before __aenter__ could register cleanup. Finish the hand-off first.
     startup = asyncio.create_task(async_playwright().start())
     try:
-        playwright = await asyncio.shield(startup)
-    except asyncio.CancelledError:
+        async with timing.stage("playwright_start", limit=4) if timing else nullcontext():
+            playwright = await asyncio.shield(startup)
+    except (asyncio.CancelledError, TimeoutError):
         with CancelScope(shield=True):
             driver = await startup
             await driver.stop()
         raise
     try:
-        browser = await playwright.chromium.launch(
-            headless=True,
-            # Only the explicitly enabled, trusted development fixture can
-            # run on machines without Chromium's process sandbox.
-            chromium_sandbox=os.getenv("MIRROR_CLOUD") == "1" or not target.address.is_loopback,
-            # Do not inherit service credentials into the browser process.
-            env={key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR") if key in os.environ},
-            proxy={"server": "http://offline.invalid:80", "bypass": "<-loopback>"},
-            args=[
-                "--host-resolver-rules=MAP * ~NOTFOUND",
-                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                "--disable-quic",
-            ],
-        )
+        async with timing.stage("browser_launch", limit=4) if timing else nullcontext():
+            browser = await playwright.chromium.launch(
+                headless=True,
+                # Only the explicitly enabled, trusted development fixture can
+                # run on machines without Chromium's process sandbox.
+                chromium_sandbox=os.getenv("MIRROR_CLOUD") == "1" or not target.address.is_loopback,
+                # Do not inherit service credentials into the browser process.
+                env={key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR") if key in os.environ},
+                proxy={"server": "http://offline.invalid:80", "bypass": "<-loopback>"},
+                args=[
+                    "--host-resolver-rules=MAP * ~NOTFOUND",
+                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                    "--disable-quic",
+                ],
+            )
         # Each context manager closes its resource, including on cancellation.
-        async with browser:
+        try:
             yield browser
+        finally:
+            with CancelScope(shield=True):
+                async with timing.stage("browser_close") if timing else nullcontext():
+                    await browser.close()
     finally:
         with CancelScope(shield=True):
-            await playwright.stop()
+            async with timing.stage("playwright_stop") if timing else nullcontext():
+                await playwright.stop()
 
 
 async def strip_cookie(request: httpx.Request) -> None:
@@ -239,15 +265,26 @@ def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
 
 
 @asynccontextmanager
+async def page_resources(timing: ScanTiming | None) -> AsyncIterator[AsyncExitStack]:
+    stack = AsyncExitStack()
+    try:
+        yield stack
+    finally:
+        with CancelScope(shield=True):
+            async with timing.stage("page_cleanup") if timing else nullcontext():
+                await stack.aclose()
+
+
+@asynccontextmanager
 async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
     dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
-    device: Device | None = None,
+    device: Device | None = None, timing: ScanTiming | None = None,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
     device = device or ("mobile" if mobile else "desktop")
     proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
-    async with AsyncExitStack() as stack:
+    async with page_resources(timing) as stack:
         primary = target_client(target, proxy_url)
         await stack.enter_async_context(primary.client)
         approved = {}
@@ -255,27 +292,28 @@ async def open_page(
             scoped = target_client(dependency, proxy_url)
             await stack.enter_async_context(scoped.client)
             approved[origin(dependency.url)] = scoped
-        context = await stack.enter_async_context(await browser.new_context(
-            offline=True,
-            service_workers="block",
-            accept_downloads=False,
-            viewport=VIEWPORTS[device],
-            is_mobile=device != "desktop",
-            has_touch=device != "desktop",
-        ))
-        network = Network(
-            target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
-            observe_dependencies=observe_dependencies,
-        )
-        stack.push_async_callback(network.close)
-        context.set_default_timeout(10_000)
-        await context.route_web_socket("**/*", network.block_websocket)
-        if approved:
-            page = await context.new_page()
-            await intercept_chromium(await context.new_cdp_session(page), network.handle)
-        else:
-            await context.route("**/*", network.handle)
-            page = await context.new_page()
+        async with timing.stage("browser_context", limit=3) if timing else nullcontext():
+            context = await stack.enter_async_context(await browser.new_context(
+                offline=True,
+                service_workers="block",
+                accept_downloads=False,
+                viewport=VIEWPORTS[device],
+                is_mobile=device != "desktop",
+                has_touch=device != "desktop",
+            ))
+            network = Network(
+                target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
+                observe_dependencies=observe_dependencies,
+            )
+            stack.push_async_callback(network.close)
+            context.set_default_timeout(10_000)
+            await context.route_web_socket("**/*", network.block_websocket)
+            if approved:
+                page = await context.new_page()
+                await intercept_chromium(await context.new_cdp_session(page), network.handle)
+            else:
+                await context.route("**/*", network.handle)
+                page = await context.new_page()
         yield page, network
 
 

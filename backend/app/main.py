@@ -55,6 +55,7 @@ from .policy import (
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
 from .scanner import Device, scan
+from .scan_timing import ScanTiming
 from .staging import reviewed_plan
 from .inspection import MAX_PUBLIC_DEPTH, TARGET_RATE_LIMIT, CrawlCheckpoint, Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, ScanHistoryEntry, WebsiteRecord
@@ -322,7 +323,7 @@ def create_app() -> FastAPI:
         return Health()
 
     @asynccontextmanager
-    async def scan_slot(extra_seconds: float = 0) -> AsyncIterator[float | None]:
+    async def scan_slot(extra_seconds: float = 0) -> AsyncIterator[float]:
         """One slot, one deadline and one error mapping for every live scan.
 
         The deadline covers authorisation DNS, all pages and browser cleanup
@@ -338,7 +339,9 @@ def create_app() -> FastAPI:
             starts.append(now)
             try:
                 async with asyncio.timeout(SCAN_TIMEOUT_SECONDS + extra_seconds) as timebox:
-                    yield timebox.when()
+                    deadline = timebox.when()
+                    assert deadline is not None
+                    yield deadline
             except Blocked as exc:
                 raise HTTPException(403, str(exc)) from exc
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
@@ -543,6 +546,7 @@ def create_app() -> FastAPI:
             raise HTTPException(422, str(exc)) from exc
         extra_seconds = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
         async with scan_slot(extra_seconds) as deadline:
+            timing = ScanTiming(deadline)
             device = body.device or ("mobile" if body.mobile else "desktop")
             profile = (device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))))
             checkpoint = CrawlCheckpoint()
@@ -572,10 +576,12 @@ def create_app() -> FastAPI:
             active_inspections[body.id] = (revoked, resumed)
 
             async def run_inspection() -> Inspection:
-                target = await policy.approve_dynamic(
-                    url, registered_host=record.host, registered_origin=record.origin
-                )
-                dependencies = await policy.approve_dependencies(dependency_urls)
+                async with timing.stage("target_dns", limit=6):
+                    target = await policy.approve_dynamic(
+                        url, registered_host=record.host, registered_origin=record.origin
+                    )
+                async with timing.stage("dependency_dns", limit=6):
+                    dependencies = await policy.approve_dependencies(dependency_urls)
                 refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if refreshed.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
@@ -594,15 +600,17 @@ def create_app() -> FastAPI:
                     render_wait_ms=body.render_wait_ms,
                     max_pages=body.max_pages, max_depth=body.max_depth,
                     deadline=deadline, resumed=resumed, staging_plan=plan,
-                    device=device, check_accessibility=body.check_accessibility, checkpoint=checkpoint,
+                    device=device, check_accessibility=body.check_accessibility, checkpoint=checkpoint, timing=timing,
                 )
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
                 return result
 
+            outcome = "error"
             try:
                 report = await connected(request, run_inspection(), revoked=revoked)
+                report.timings = timing.entries
                 try:
                     dynamic_registry.record_scan(
                         body.id, owner=dynamic_owner, device=report.device,
@@ -626,9 +634,25 @@ def create_app() -> FastAPI:
                     )
                 elif checkpoint.has_pending and batches >= MAX_SCAN_BATCHES and report.coverage:
                     report.coverage.limits.append("continuation capacity")
+                outcome = "complete" if report.coverage and report.coverage.complete else "partial"
                 return report
+            except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
+                outcome = "timeout"
+                stage = timing.last_timeout
+                detail = f"Scan timed out during {stage.replace('_', ' ')}." if stage else "Scan timed out."
+                raise HTTPException(504, detail) from exc
+            except asyncio.CancelledError:
+                outcome = "timeout" if asyncio.get_running_loop().time() >= deadline else "cancelled"
+                raise
+            except HTTPException as exc:
+                if exc.status_code == 499:
+                    outcome = "cancelled"
+                elif revoked.is_set():
+                    outcome = "revoked"
+                raise
             finally:
                 active_inspections.pop(body.id, None)
+                timing.log(outcome)
 
     @app.get("/api/v1/demo/fixtures")
     async def demo_fixtures() -> DemoFixtureList:
