@@ -53,3 +53,65 @@ async def test_passive_inspection_captures_delayed_exception(sites):
     assert [bug.category.value for bug in result.findings] == ["javascript_exception"]
     assert result.suite is not None and result.suite.generated == 0
     assert site.hits == [path] and not other.hits
+
+
+@pytest.mark.anyio
+async def test_legacy_revocation_stops_running_approved_inspection(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timedelta, timezone
+    from ipaddress import IPv4Address
+
+    import httpx
+
+    from app import main
+    from app.policy import Target
+
+    host = "https://reviewed.example"
+    pin = "93.184.216.34"
+    owner = "owner"
+    token = "a" * 64
+    for name, value in {
+        "MIRROR_CLOUD": "1",
+        "MIRROR_OWNER": owner,
+        "MIRROR_SERVICE_TOKEN": token,
+        "MIRROR_ALLOWED_ORIGINS": host,
+        "MIRROR_EGRESS_IPV4": pin,
+        "MIRROR_STATE": str(tmp_path / "requests.json"),
+        "MIRROR_GRANTS": str(tmp_path / "grants.json"),
+        "MIRROR_DYNAMIC_STATE": str(tmp_path / "dynamic.db"),
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("MIRROR_FIXTURE_PORT", raising=False)
+
+    entered = asyncio.Event()
+    released = asyncio.Event()
+
+    async def approve(self, url):
+        return Target(url, IPv4Address(pin))
+
+    async def inspect(*args, **kwargs):
+        entered.set()
+        try:
+            await asyncio.Future()
+        finally:
+            released.set()
+
+    monkeypatch.setattr(Policy, "approve", approve)
+    monkeypatch.setattr(main, "inspect_root", inspect)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=main.create_app()),
+        base_url="http://127.0.0.1",
+        headers={"Authorization": f"Bearer {token}"},
+    ) as api:
+        registered = await api.post("/api/v1/sites/add", json={"origin": host})
+        key = {"id": registered.json()[0]["id"]}
+        (tmp_path / "grants.json").write_text(json.dumps([{
+            **key, "owner": owner, "origin": host, "scope": "passive-root",
+            "reference": "controlled", "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+        }]))
+        async with asyncio.timeout(3):
+            running = asyncio.create_task(api.post("/api/v1/sites/inspect", json=key))
+            await entered.wait()
+            assert (await api.post("/api/v1/sites/revoke", json=key)).status_code == 200
+            assert (await running).status_code == 403 and released.is_set()
+            assert (await api.post("/api/v1/sites/inspect", json=key)).status_code == 403

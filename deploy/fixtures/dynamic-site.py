@@ -15,16 +15,29 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         if parsed.path == "/resolve":
             params = parse_qs(parsed.query)
-            if self.headers.get("Host") != "dns.google" or params.get("name") != [FIXTURE_HOST]:
+            answers = []
+            if self.headers.get("Host") != "dns.google":
                 self.send_error(404)
                 return
-            answers = [{"type": 1, "data": FIXTURE_ADDRESS}] if params.get("type") == ["A"] else []
+            if params.get("name") == ["_mirror-verification." + FIXTURE_HOST] and params.get("type") == ["TXT"]:
+                answers.append({"type": 16, "data": '"mirror-verify=controlled-fixture"'})
+            elif params.get("name") == [FIXTURE_HOST] and params.get("type") == ["A"]:
+                answers.append({"type": 1, "data": FIXTURE_ADDRESS})
             self.send_payload("application/dns-json", json.dumps({"Status": 0, "Answer": answers}))
             return
         if self.headers.get("Host") != FIXTURE_HOST:
             self.send_error(404)
             return
 
+        if parsed.path == "/.well-known/mirror-verification.txt":
+            self.send_payload("text/plain", "mirror-verify=controlled-fixture\n")
+            return
+        if parsed.path == "/late.js":
+            self.send_payload("text/javascript", """
+                document.title = 'Late asset loaded';
+                fetch('/slow.js').catch(() => {});
+            """)
+            return
         if parsed.path == "/slow.js":
             time.sleep(5.5)
             self.send_payload("text/javascript", "document.title = 'Late script executed';")
@@ -38,7 +51,12 @@ class Handler(BaseHTTPRequestHandler):
               }, 1700);</script>""",
             "/details": "<title>Details</title><h1>Details</h1>",
             "/more": "<title>More</title><h1>More</h1>",
-            "/slow": '<title>Slow resource</title><h1>Slow resource</h1><script src="/slow.js"></script>',
+            "/slow": """<title>Slow resource</title><h1>Slow resource</h1><progress></progress>
+                <script>setTimeout(() => {
+                    const script = document.createElement('script');
+                    script.src = '/late.js';
+                    document.head.appendChild(script);
+                }, 25_300);</script>""",
             "/stalled": """<title>Stalled</title><h1>Stalled</h1><progress></progress>
               <script>setTimeout(() => {
                 const until = performance.now() + 16000;

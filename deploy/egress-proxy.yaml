@@ -21,7 +21,7 @@ services:
       MIRROR_SERVICE_TOKEN: ${MIRROR_SERVICE_TOKEN:?configure private token}
     command: ["python", "-m", "app.egress_proxy"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8888), 2).close()"]
+      test: ["CMD", "python", "-m", "app.egress_proxy", "--check"]
       interval: 5s
       timeout: 3s
       retries: 6

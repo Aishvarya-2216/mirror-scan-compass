@@ -44,14 +44,19 @@ async def check() -> None:
         site_id = registered.json()["id"]
         try:
             report = await api.post("/api/v1/registry/inspect", json={
-                "id": site_id, "permission_confirmed": True,
+                "id": site_id, "permission_confirmed": True, "max_pages": 1, "max_depth": 0,
             })
             report.raise_for_status()
             evidence = report.json()
-            assert evidence["screenshot_base64"] and evidence["requests_used"] >= 1
-            print(f"Captured live evidence with HTTP {evidence['page']['status_code']}.")
-            for limitation in evidence["limitations"] + evidence["unsupported_checks"]:
-                print(limitation)
+            status = evidence["page"]["status_code"]
+            rendering = evidence.get("rendering") or {}
+            print(f"Observed HTTP {status}, render {rendering.get('status', 'unavailable')}.")
+            for stage in evidence.get("timings", []):
+                print(f"{stage['stage']} {stage['elapsed_ms']} ms {stage['outcome']}")
+            assert (
+                200 <= status < 300 and rendering.get("status") == "settled"
+                and evidence["screenshot_base64"] and evidence["requests_used"] >= 1
+            ), "Live smoke requires a successful HTTP response, a settled render and a screenshot."
         finally:
             (await api.post("/api/v1/registry/revoke", json={"id": site_id})).raise_for_status()
 

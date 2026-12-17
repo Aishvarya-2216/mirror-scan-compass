@@ -27,8 +27,15 @@ esac
 
 compose_release "$sha" "$profile" config --quiet
 compose_release "$sha" "$profile" build web scanner
-if ! compose_release "$sha" "$profile" up -d --wait --wait-timeout 150 --pull never --no-build --remove-orphans ||
-   ! compose_release "$sha" "$profile" exec -T scanner python - < deploy/check_container.py; then
+verify_release() {
+  compose_release "$sha" "$profile" up -d --wait --wait-timeout 150 --pull never --no-build --remove-orphans &&
+    compose_release "$sha" "$profile" exec -T scanner python - < deploy/check_container.py &&
+    { [[ $profile != dynamic ]] || compose_release "$sha" "$profile" exec -T scanner python - < deploy/check_dynamic.py; }
+}
+umask 077
+trap 'rm -f .mirror-release.tmp' EXIT
+printf '%s %s\n' "$sha" "$profile" > .mirror-release.tmp
+if ! verify_release || ! mv -f .mirror-release.tmp .mirror-release; then
   if [[ -n $previous_sha ]]; then
     echo "Candidate failed. Restoring $previous_sha ($previous_mode)." >&2
     compose_release "$previous_sha" "$previous_mode" up -d --wait --wait-timeout 150 --pull never --no-build --remove-orphans
@@ -39,8 +46,5 @@ if ! compose_release "$sha" "$profile" up -d --wait --wait-timeout 150 --pull ne
   exit 1
 fi
 
-umask 077
-printf '%s %s\n' "$sha" "$profile" > .mirror-release.tmp
-mv -f .mirror-release.tmp .mirror-release
 compose_release "$sha" "$profile" ps
 echo "Healthy private release $sha ($profile). Complete the authenticated smoke test."

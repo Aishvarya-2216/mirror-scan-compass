@@ -55,6 +55,7 @@ from .policy import (
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
 from .scanner import Device, scan
+from .egress_proxy import proxy_rejects_unsigned_request
 from .scan_timing import ScanTiming
 from .staging import reviewed_plan
 from .inspection import MAX_PUBLIC_DEPTH, TARGET_RATE_LIMIT, CrawlCheckpoint, Inspection, inspect_root
@@ -211,7 +212,7 @@ def create_app() -> FastAPI:
         )
     default_db = (
         "/state/dynamic-registry.db"
-        if os.getenv("MIRROR_CLOUD") == "1" and os.access("/state", os.W_OK)
+        if os.getenv("MIRROR_CLOUD") == "1"
         else "/tmp/mirror-dynamic-registry.db"
     )
     dynamic_registry = DynamicRegistry(Path(os.getenv("MIRROR_DYNAMIC_STATE", default_db)))
@@ -233,6 +234,7 @@ def create_app() -> FastAPI:
     running = asyncio.Lock()
     verifying = asyncio.Lock()
     active_inspections: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
+    legacy_inspections: dict[str, asyncio.Event] = {}
     pending_crawl: PendingCrawl | None = None
     demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
@@ -402,7 +404,10 @@ def create_app() -> FastAPI:
 
         @app.post("/api/v1/sites/revoke")
         async def revoke_site(body: SiteKey) -> list[Site]:
-            return sites.remove(body)
+            remaining = sites.remove(body)
+            if active := legacy_inspections.get(body.id):
+                active.set()
+            return remaining
 
         @app.post("/api/v1/sites/inspect")
         async def inspect_site(body: InspectionRequest, request: Request) -> Inspection:
@@ -412,24 +417,23 @@ def create_app() -> FastAPI:
                 if str(target.address) not in sites.pins or target.address.is_loopback:
                     raise HTTPException(403, "DNS does not match the egress policy.")
                 sites.require(body)  # recheck after asynchronous DNS
-                result = await connected(
-                    request, inspect_root(target, mobile=body.mobile, generate_tests=body.generate_tests)
-                )
-                sites.require(body)  # do not release evidence after revocation
-                return result
+                revoked = asyncio.Event()
+                legacy_inspections[body.id] = revoked
+                try:
+                    result = await connected(
+                        request, inspect_root(target, mobile=body.mobile, generate_tests=body.generate_tests),
+                        revoked=revoked,
+                    )
+                    sites.require(body)  # do not release evidence after revocation
+                    return result
+                finally:
+                    legacy_inspections.pop(body.id, None)
 
     @app.get("/api/v1/registry/status")
     async def dynamic_status() -> dict[str, bool]:
         ready = dynamic_enabled
         if dynamic_enabled and proxy_url:
-            try:
-                _, writer = await asyncio.wait_for(
-                    asyncio.open_connection(parsed_proxy.host, parsed_proxy.port or 80), 1
-                )
-                writer.close()
-                await writer.wait_closed()
-            except (OSError, TimeoutError):
-                ready = False
+            ready = await proxy_rejects_unsigned_request(parsed_proxy.host, parsed_proxy.port or 80)
         return {"enabled": dynamic_enabled, "ready": ready}
 
     @app.get("/api/v1/registry/websites")

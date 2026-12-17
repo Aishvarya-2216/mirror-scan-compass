@@ -20,7 +20,8 @@ Pass `dynamic` again on a reviewed release to re-enable it.
 
 Keep the previous commit SHA, release mode and images from the last successful
 deployment. On a failed update, the release script tries to restore the saved
-SHA and mode using the retained images. To perform a manual rollback, use the
+SHA and mode using the retained images and the Compose configuration stored
+at that commit. To perform a manual rollback, use the
 previous reviewed checkout and its chosen mode.
 
 ```bash

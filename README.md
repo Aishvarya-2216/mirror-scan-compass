@@ -38,7 +38,7 @@ Open [New scan](http://127.0.0.1:5173/scan/new). The banner should read **Local 
 
 ### Private release
 
-Use the [Azure deployment guide](docs/deployment.md) for authenticated live mode, Tailscale Serve, persistent release settings and the optional proxy. The [recovery guide](docs/recovery.md) covers disabling egress and retaining registry data through rollback.
+Use the [Azure deployment guide](docs/deployment.md) for authenticated live mode, Tailscale Serve, persistent release settings and the optional proxy. The [production engineering review](docs/production-hardening.md) covers the audit, test scope and live validation gates. The [recovery guide](docs/recovery.md) covers disabling egress and retaining registry data through rollback.
 
 ### Cloud development
 

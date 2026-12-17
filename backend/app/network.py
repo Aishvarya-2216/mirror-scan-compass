@@ -1,6 +1,8 @@
 """The only path from a browser request to the approved HTTP server."""
 
 import asyncio
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 import re
 from hashlib import sha256
@@ -89,6 +91,16 @@ class DependencyClient:
     target: Target
     client: httpx.AsyncClient
     via_proxy: bool
+    renew: Callable[[], httpx.AsyncClient] | None = None
+    renew_after: float = float("inf")
+
+    @asynccontextmanager
+    async def connection_client(self) -> AsyncIterator[httpx.AsyncClient]:
+        if self.renew is not None and monotonic() >= self.renew_after:
+            async with self.renew() as connection:
+                yield connection
+        else:
+            yield self.client
 
 
 class Network:
@@ -101,12 +113,14 @@ class Network:
         via_proxy: bool = False,
         observe_dependencies: bool = False,
         dependencies: dict[str, DependencyClient] | None = None,
+        primary_scope: DependencyClient | None = None,
     ):
         self.target = target
         self.client = client
         self.budget = budget if budget is not None else Budget()
         # The proxy receives a signed grant for this exact origin and pin.
         self.via_proxy = via_proxy
+        self.primary_scope = primary_scope
         self.dependencies = dependencies or {}
         self.observe_dependencies = observe_dependencies
         self.connections = asyncio.Semaphore(MAX_CONNECTIONS)
@@ -256,7 +270,8 @@ class Network:
         # certificate verification. Never forward arbitrary browser headers.
         # Via the proxy, retain the host for TLS and use the signed address pin.
         via_proxy = dependency.via_proxy if dependency else self.via_proxy
-        client = dependency.client if dependency else self.client
+        scope = dependency or self.primary_scope
+        client_scope = scope.connection_client() if scope else nullcontext(self.client)
         address = dependency.target.address if dependency else self.target.address
         request_headers = {"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"}
         cors_origin = "null" if visited and request_origin == "null" else origin(self.target.url)
@@ -268,7 +283,7 @@ class Network:
         else:
             request_url = url.copy_with(host=str(address))
             extensions = {"sni_hostname": url.raw_host.decode("ascii")}
-        async with self.connections, client.stream(
+        async with self.connections, client_scope as client, client.stream(
             method,
             request_url,
             headers=request_headers,

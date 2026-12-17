@@ -29,6 +29,7 @@ async def main(folder: Path):
         MIRROR_OWNER="test",
         MIRROR_SERVICE_TOKEN=token,
         MIRROR_STATE=str(folder / "state.json"),
+        MIRROR_DYNAMIC_STATE=str(folder / "dynamic.db"),
         MIRROR_GRANTS=str(grants),
         MIRROR_ALLOWED_ORIGINS=ORIGIN,
         MIRROR_EGRESS_IPV4=PIN,
