@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+import re
 from hashlib import sha256
 from time import monotonic
 from typing import Literal
@@ -10,6 +11,8 @@ import httpx
 from anyio import CancelScope
 from playwright.async_api import Route, WebSocketRoute
 
+from .asset_routes import ChromiumRoute, DependencyRedirect, RedirectHop, request_key
+from .models import MAX_URL_LENGTH
 from .policy import Blocked, Target, origin, parse_url
 from .redaction import SENSITIVE_QUERY_KEYS
 
@@ -17,6 +20,7 @@ MAX_REQUESTS = 40
 MAX_RESOURCE_BYTES = 2 * 1024 * 1024
 MAX_SCAN_BYTES = 8 * 1024 * 1024
 MAX_DOCUMENT_REDIRECTS = 3
+MAX_DEPENDENCY_REDIRECTS = 3
 MAX_CONNECTIONS = 6
 DEPENDENCY_TYPES = {
     "script": frozenset({
@@ -28,6 +32,13 @@ DEPENDENCY_TYPES = {
         "application/font-woff", "application/font-woff2", "application/vnd.ms-fontobject",
     }),
     "image": frozenset(),
+}
+CREDENTIAL_QUERY_KEYS = SENSITIVE_QUERY_KEYS | {
+    "access_key", "auth_token", "authorization", "client_secret", "client_token",
+    "code_verifier", "credential", "jwt", "session_id", "session_token", "sig",
+    "signature", "__session",
+    "x-amz-credential", "x-amz-security-token", "x-amz-signature",
+    "x-goog-credential", "x-goog-signature",
 }
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 FetchResult = tuple[int, dict[str, str], bytes]
@@ -150,9 +161,55 @@ class Network:
         if key in self.resource_issues or len(self.resource_issues) < MAX_REQUESTS:
             self.resource_issues[key] = self.resource_issues.get(key, 0) + 1
 
+    def _dependency_redirect(
+        self, response: httpx.Response, url: httpx.URL, resource_type: str,
+        visited: frozenset[str] | None,
+    ) -> DependencyRedirect:
+        locations = response.headers.get_list("location")
+        if response.status_code not in REDIRECT_STATUSES or len(locations) != 1:
+            raise Blocked("Dependency redirect has no single valid destination.")
+        location = locations[0]
+        if not location or len(location) > MAX_URL_LENGTH or re.search(r"[\x00-\x20\x7f\\]", location):
+            raise Blocked("Dependency redirect has an invalid destination.")
+        try:
+            destination = parse_url(str(url.join(location)))
+        except (ValueError, httpx.InvalidURL) as exc:
+            raise Blocked("Dependency redirect has an invalid destination.") from exc
+        destination_origin = origin(destination)
+        # Reports include only the origin. Paths, query values and fragments can contain secrets.
+        if destination.scheme != "https" or destination_origin not in self.dependencies:
+            raise Blocked(f"Dependency redirect destination is outside the approved HTTPS origins · {destination_origin}")
+        if any(key.lower() in CREDENTIAL_QUERY_KEYS for key in destination.params):
+            raise Blocked(f"Dependency redirect destination contains a credential field · {destination_origin}")
+        if visited is None or len(visited) >= MAX_DEPENDENCY_REDIRECTS:
+            raise Blocked(f"Dependency redirect limit reached · {destination_origin}")
+        chain = visited | {request_key(url)}
+        destination_key = request_key(destination)
+        if destination_key in chain:
+            raise Blocked(f"Dependency redirect loop · {destination_origin}")
+        return DependencyRedirect(
+            response.status_code, {"location": destination_key}, RedirectHop(destination_key, resource_type, chain),
+        )
+
+    @staticmethod
+    def _dependency_headers(
+        response: httpx.Response, cors_origin: str, cors_required: bool,
+    ) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        allowed_origin = response.headers.get("access-control-allow-origin")
+        if allowed_origin in ("*", cors_origin):
+            headers["access-control-allow-origin"] = allowed_origin
+        elif cors_required:
+            raise Blocked("The dependency response did not allow this page under CORS.")
+        resource_policy = response.headers.get("cross-origin-resource-policy")
+        if resource_policy in ("same-origin", "same-site", "cross-origin"):
+            headers["cross-origin-resource-policy"] = resource_policy
+        return headers
+
     async def fetch(
         self, method: str, raw_url: str, *, preflight: bool = False,
         resource_type: str | None = None, authorization: bool = False, cors_required: bool = False,
+        visited: frozenset[str] | None = None, request_origin: str | None = None,
     ) -> FetchResult:
         self.budget.check_available()
         self.budget.requests += 1
@@ -169,7 +226,7 @@ class Network:
                 raise Blocked("Cross-origin request blocked. The origin was not approved for this inspection.")
             if resource_type not in DEPENDENCY_TYPES or self.allowed_after_load is not None:
                 raise Blocked("Only public scripts, stylesheets, fonts and images can use dependency origins.")
-            if authorization or any(key.lower() in SENSITIVE_QUERY_KEYS for key in url.params.keys()):
+            if authorization or any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params):
                 raise Blocked("A dependency request contained a credential field.")
             dependency.target.check_request(raw_url)
         if (
@@ -185,8 +242,9 @@ class Network:
         client = dependency.client if dependency else self.client
         address = dependency.target.address if dependency else self.target.address
         request_headers = {"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"}
+        cors_origin = "null" if visited and request_origin == "null" else origin(self.target.url)
         if dependency:
-            request_headers["Origin"] = origin(self.target.url)
+            request_headers["Origin"] = cors_origin
         if via_proxy:
             request_url = url
             extensions: dict[str, object] | None = None
@@ -200,10 +258,16 @@ class Network:
             extensions=extensions,
             follow_redirects=False,
         ) as response:
-            # Passing a redirect to Chromium could bypass Playwright routing.
             if 300 <= response.status_code < 400:
                 if dependency:
-                    raise Blocked("Dependency redirects are blocked. Use the final asset URL on the website.")
+                    assert resource_type is not None
+                    redirect = self._dependency_redirect(response, url, resource_type, visited)
+                    try:
+                        redirect.headers.update(self._dependency_headers(response, cors_origin, cors_required))
+                    except Blocked as exc:
+                        destination_origin = origin(httpx.URL(redirect.hop.destination))
+                        raise Blocked(f"{exc} Redirect destination · {destination_origin}") from exc
+                    raise redirect
                 if preflight and response.status_code in REDIRECT_STATUSES and (location := response.headers.get("location")):
                     raise DocumentRedirect(location)
                 raise Blocked("This request redirects. Inspect its final URL to check it directly.")
@@ -229,14 +293,7 @@ class Network:
                 )
                 if not valid_type:
                     raise Blocked("Dependency response type does not match the requested public asset.")
-                allowed_origin = response.headers.get("access-control-allow-origin")
-                if allowed_origin in ("*", origin(self.target.url)):
-                    headers["access-control-allow-origin"] = allowed_origin
-                elif cors_required:
-                    raise Blocked("The dependency response did not allow this page under CORS.")
-                resource_policy = response.headers.get("cross-origin-resource-policy")
-                if resource_policy in ("same-origin", "same-site", "cross-origin"):
-                    headers["cross-origin-resource-policy"] = resource_policy
+                headers.update(self._dependency_headers(response, cors_origin, cors_required))
                 headers["x-content-type-options"] = "nosniff"
             # Decline known oversize bodies before consuming them. Still check
             # every raw chunk for concurrent transfers and unknown lengths.
@@ -273,7 +330,7 @@ class Network:
                 return
         raise Blocked("Document redirect limit reached.")
 
-    async def handle(self, route: Route) -> None:
+    async def handle(self, route: Route | ChromiumRoute) -> None:
         if self.closed:
             return
         task = asyncio.create_task(self._handle(route))
@@ -285,7 +342,7 @@ class Network:
             self.active_routes.discard(task)
             self.last_activity = monotonic()
 
-    async def _handle(self, route: Route) -> None:
+    async def _handle(self, route: Route | ChromiumRoute) -> None:
         request = route.request
         # A fresh context permits exactly one document, regardless of how much
         # of the shared budget previous pages have used.
@@ -307,6 +364,8 @@ class Network:
                     authorization="authorization" in request.headers,
                     cors_required=(request.headers.get("sec-fetch-mode") == "cors"
                                    or "origin" in request.headers),
+                    visited=route.visited if isinstance(route, ChromiumRoute) else None,
+                    request_origin=request.headers.get("origin"),
                 )
             else:
                 status, headers, body = await self.fetch(request.method, request.url)
@@ -314,9 +373,16 @@ class Network:
                 self.record_resource_issue(request.resource_type, request.url, f"HTTP {status}")
             if initial:
                 self.document_digest = sha256(body).digest()
+        except DependencyRedirect as redirect:
+            assert isinstance(route, ChromiumRoute)
+            await route.redirect(redirect)
+            return
         except (Blocked, httpx.HTTPError, httpx.InvalidURL) as exc:
             if isinstance(exc, Blocked):
-                self.record_block(str(exc), request.url)
+                evidence_url = request.url
+                if isinstance(route, ChromiumRoute) and route.visited:
+                    evidence_url = origin(httpx.URL(request.url)) + "/"
+                self.record_block(str(exc), evidence_url)
             if initial:
                 self.navigation_error = exc
             else:

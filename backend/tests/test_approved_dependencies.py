@@ -11,11 +11,18 @@ import pytest
 
 from app import policy, scanner
 from app.main import create_app
-from app.network import MAX_RESOURCE_BYTES, Budget, DependencyClient, Network
+from app.asset_routes import DependencyRedirect
+from app.network import (
+    MAX_DEPENDENCY_REDIRECTS, MAX_REQUESTS, MAX_RESOURCE_BYTES, Budget,
+    BudgetExceeded, DependencyClient, Network,
+)
 from app.policy import Blocked, Policy, Target, parse_dependency_origins
 
 ASSETS = "https://assets.fixture.example"
 ADDRESS = IPv4Address("93.184.216.34")
+CDN = "https://cdn.fixture.example"
+CDN_ADDRESS = IPv4Address("93.184.216.35")
+PINS = {httpx.URL(ASSETS).host: ADDRESS, httpx.URL(CDN).host: CDN_ADDRESS}
 REGISTERED = "https://app.fixture.example"
 ENTRY = b"""<!doctype html><title>SPA fixture</title>
 <link rel="stylesheet" crossorigin="anonymous" href="https://assets.fixture.example/app.css">
@@ -35,11 +42,13 @@ CSS = b"""@font-face { font-family: Fixture; src: url(fixture.woff2) format("wof
 
 
 @pytest.fixture
-def spa_server():
+def spa_server(request):
     class Site(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            if csp := getattr(request, "param", None):
+                self.send_header("Content-Security-Policy", csp)
             self.send_header("Content-Length", str(len(ENTRY)))
             self.end_headers()
             self.wfile.write(ENTRY)
@@ -62,7 +71,7 @@ def setup_app(tmp_path, monkeypatch, spa_server, transport):
 
     def dns(host, port):
         resolve.append((host, port))
-        return [str(ADDRESS)]
+        return [str(PINS[host])]
 
     monkeypatch.setattr(policy, "default_dns_resolver", dns)
     original_approve = Policy.approve_dynamic
@@ -74,7 +83,7 @@ def setup_app(tmp_path, monkeypatch, spa_server, transport):
         return await original_approve(self, url, registered_host=registered_host, registered_origin=registered_origin)
 
     def target_client(target, proxy_url):
-        if target.url.host == "assets.fixture.example":
+        if target.url.host in PINS:
             return DependencyClient(target, httpx.AsyncClient(
                 transport=httpx.MockTransport(transport),
                 event_hooks={"request": [scanner.strip_cookie]}, trust_env=False,
@@ -143,7 +152,10 @@ async def test_bounded_spa_uses_only_explicitly_approved_assets(tmp_path, monkey
         assert report["screenshot_base64"]
         assert sorted(received) == ["/app.css", "/fixture.woff2", "/sdk.js"]
         assert resolutions == [("assets.fixture.example", 443)]
-        assert any("fetch request from " + ASSETS in reason for reason in report["rendering"]["reasons"])
+        assert any(
+            f"request from {ASSETS}" in reason and "Only public scripts" in reason
+            for reason in report["rendering"]["reasons"]
+        )
         assert report["response_bytes"] >= len(SCRIPT) + len(CSS) + len(font)
 
         # The previous authorization is neither persisted nor inherited by the next scan.
@@ -159,7 +171,16 @@ async def test_revocation_cancels_an_active_dependency_fetch(tmp_path, monkeypat
     started = asyncio.Event()
     stopped = asyncio.Event()
 
-    async def asset(_request):
+    async def asset(request):
+        if request.url.path == "/app.css":
+            return httpx.Response(200, stream=httpx.ByteStream(b""), headers={
+                "Content-Type": "text/css", "Access-Control-Allow-Origin": "*",
+            })
+        if request.url.path == "/sdk.js":
+            return httpx.Response(302, headers={
+                "Location": CDN + "/v5/sdk.js", "Access-Control-Allow-Origin": "*",
+            })
+        assert request.url.host == str(CDN_ADDRESS) and request.url.path == "/v5/sdk.js"
         started.set()
         try:
             await asyncio.Future()
@@ -173,7 +194,7 @@ async def test_revocation_cancels_an_active_dependency_fetch(tmp_path, monkeypat
         site = await register(api)
         async with asyncio.timeout(12):
             running = asyncio.create_task(api.post("/api/v1/registry/inspect", json={
-                **site, "dependency_origins": [ASSETS], "dependencies_confirmed": True,
+                **site, "dependency_origins": [ASSETS, CDN], "dependencies_confirmed": True,
             }))
             await started.wait()
             revoked = await api.post("/api/v1/registry/revoke", json={"id": site["id"]})
@@ -252,3 +273,163 @@ async def test_dependency_fetch_denies_active_requests_redirects_and_non_asset_r
         assert "access-control-allow-credentials" not in headers
         assert "set-cookie" not in headers
         assert budget.bytes_read == len(body) and budget.requests == 11
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("approved,csp_allows,spa_server", [
+    ([ASSETS, CDN], True, None),
+    ([ASSETS], True, None),
+    ([ASSETS, CDN], False, f"script-src {ASSETS}"),
+], indirect=["spa_server"])
+async def test_versioned_sdk_redirect_preserves_browser_policy_and_final_url(
+    tmp_path, monkeypatch, spa_server, approved, csp_allows,
+):
+    visited = []
+    secret = "fixture-only-session"
+
+    def asset(request):
+        host = request.headers["host"]
+        path = request.url.path
+        visited.append((host, path))
+        assert request.url.host == str(PINS[host])
+        assert request.extensions["sni_hostname"] == host
+        assert "cookie" not in request.headers and "authorization" not in request.headers
+        acl = {"Access-Control-Allow-Origin": "*"}
+        if path == "/app.css":
+            return httpx.Response(200, stream=httpx.ByteStream(b""), headers={
+                **acl, "Content-Type": "text/css",
+            })
+        if path == "/sdk.js":
+            return httpx.Response(302, headers={
+                **acl, "Location": "/latest/sdk.js", "Set-Cookie": "fixture=ignored",
+            })
+        if path == "/latest/sdk.js":
+            return httpx.Response(307, headers={
+                **acl, "Location": CDN + f"/v5/sdk.js?version=5#{secret}",
+            })
+        if path == "/v5/sdk.js":
+            assert request.headers["origin"] == "null"
+            body = b'import("./ready.js").then(module => module.ready());'
+        else:
+            assert path == "/v5/ready.js" and host == "cdn.fixture.example"
+            body = b"export function ready() {" + SCRIPT + b"}"
+        return httpx.Response(200, stream=httpx.ByteStream(body), headers={
+            **acl, "Content-Type": "text/javascript",
+        })
+
+    app, resolved = setup_app(tmp_path, monkeypatch, spa_server, asset)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+    ) as api:
+        site = await register(api)
+        inspected = await api.post("/api/v1/registry/inspect", json={
+            **site, "dependency_origins": approved, "dependencies_confirmed": True,
+        })
+        assert inspected.status_code == 200, inspected.text
+        report = inspected.json()
+        assert sorted(resolved) == sorted((httpx.URL(item).host, 443) for item in approved)
+        assert ("assets.fixture.example", "/latest/sdk.js") in visited
+        assert secret not in inspected.text
+        if CDN in approved and csp_allows:
+            assert report["page"]["title"] == "Dashboard loaded"
+            assert ("cdn.fixture.example", "/v5/sdk.js") in visited
+            assert ("cdn.fixture.example", "/v5/ready.js") in visited
+            assert report["requests_used"] >= 6  # Entry document and the five asset responses.
+        else:
+            assert report["rendering"]["status"] == "incomplete"
+            assert not any(host == "cdn.fixture.example" for host, _ in visited)
+            if CDN not in approved:
+                assert any(CDN in reason and "/v5" not in reason for reason in report["blocked"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("location,reason", [
+    ("http://assets.fixture.example/unsafe", "outside the approved HTTPS"),
+    ("https://unapproved.fixture.example/path?token=sensitive#fragment", "outside the approved HTTPS"),
+    ("https://cdn.fixture.example/asset?x-amz-signature=sensitive", "credential field"),
+    ("https://user:sensitive@cdn.fixture.example/asset", "invalid destination"),
+    ("https://169.254.169.254/asset", "outside the approved HTTPS"),
+    (REGISTERED + "/document", "outside the approved HTTPS"),
+    ("/sdk.js#fragment", "redirect loop"),
+])
+async def test_redirect_scope_is_checked_before_another_request(location, reason):
+    fetched = []
+
+    def asset(request):
+        fetched.append(request)
+        return httpx.Response(302, headers={"Location": location})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(asset)) as client:
+        budget = Budget()
+        network = Network(Target(httpx.URL(REGISTERED), ADDRESS), client, budget, dependencies={
+            ASSETS: DependencyClient(Target(httpx.URL(ASSETS), ADDRESS), client, False),
+            CDN: DependencyClient(Target(httpx.URL(CDN), CDN_ADDRESS), client, False),
+        })
+        with pytest.raises(Blocked, match=reason) as blocked:
+            await network.fetch("GET", ASSETS + "/sdk.js", resource_type="script", visited=frozenset())
+        assert "sensitive" not in str(blocked.value) and "fragment" not in str(blocked.value)
+        assert len(fetched) == budget.requests == 1 and budget.bytes_read == 0
+
+
+@pytest.mark.anyio
+async def test_dependency_redirect_chain_shares_the_request_budget_and_hop_cap():
+    def asset(request):
+        version = int(request.url.path.removeprefix("/"))
+        return httpx.Response(302, headers={"Location": f"/{version + 1}"})
+
+    async def follow(network):
+        url = ASSETS + "/0"
+        visited = frozenset()
+        while True:
+            try:
+                await network.fetch("GET", url, resource_type="script", visited=visited)
+            except DependencyRedirect as redirect:
+                url, visited = redirect.hop.destination, redirect.hop.visited
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(asset)) as client:
+        dependency = DependencyClient(Target(httpx.URL(ASSETS), ADDRESS), client, False)
+        root = Target(httpx.URL(REGISTERED), ADDRESS)
+        budget = Budget()
+        with pytest.raises(Blocked, match="redirect limit"):
+            await follow(Network(root, client, budget, dependencies={ASSETS: dependency}))
+        assert budget.requests == MAX_DEPENDENCY_REDIRECTS + 1
+        assert budget.bytes_read == 0
+
+        budget = Budget(requests=MAX_REQUESTS - 1)
+        with pytest.raises(BudgetExceeded):
+            await follow(Network(root, client, budget, dependencies={ASSETS: dependency}))
+        assert budget.requests == MAX_REQUESTS
+
+
+@pytest.mark.anyio
+async def test_readiness_reports_http_evidence_with_a_pending_parser_blocking_script(
+    tmp_path, monkeypatch, spa_server,
+):
+    stopped = asyncio.Event()
+
+    async def asset(request):
+        if request.url.path == "/app.css":
+            return httpx.Response(200, stream=httpx.ByteStream(b""), headers={
+                "Content-Type": "text/css", "Access-Control-Allow-Origin": "*",
+            })
+        try:
+            await asyncio.Future()
+        finally:
+            stopped.set()
+
+    app, _ = setup_app(tmp_path, monkeypatch, spa_server, asset)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+    ) as api:
+        site = await register(api)
+        result = await api.post("/api/v1/registry/inspect", json={
+            **site, "dependency_origins": [ASSETS], "dependencies_confirmed": True,
+        })
+        assert result.status_code == 200, result.text
+        report = result.json()
+        assert report["page"]["status_code"] == 200 and report["screenshot_base64"]
+        rendering = report["rendering"]
+        assert rendering["status"] == "incomplete" and rendering["load_event_ms"] is None
+        assert any("still being parsed" in line for line in rendering["reasons"])
+        assert any("still active" in line for line in rendering["reasons"])
+        assert stopped.is_set()
