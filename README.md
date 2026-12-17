@@ -4,7 +4,7 @@ MIRROR is a local website testing workbench. It helps a developer answer three q
 
 Chromium visits an approved site, records the navigation graph and collects evidence. The workbench separates confirmed observations from suspicions. For supported defects it generates Playwright tests and lets you compare two reviewed local builds. No account, database, external AI service or paid API is required.
 
-Private live inspection uses registered origins, a bounded Chromium session and an optional egress proxy. Live evidence depends on the target's authorization, reachable same-origin assets and the capture window. The [public GitHub Pages demo](https://aishvarya-2216.github.io/mirror-scan-compass/) runs from bundled examples without private infrastructure.
+Private live inspection uses registered origins, a bounded Chromium session and an optional egress proxy. Live evidence depends on the target's authorization, reachable same-origin assets and the capture window. The [public GitHub Pages demo](https://aishvarya-2216.github.io/mirror-scan-compass/) offers an interactive sample report without private infrastructure.
 
 ## Run locally
 

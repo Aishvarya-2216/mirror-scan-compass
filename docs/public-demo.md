@@ -1,4 +1,10 @@
-# MIRROR Public Recruiter Demonstration
+# MIRROR public demonstration
 
-- **Isolation**: Anonymous visitors can explore the landing page (`/`), interactive four-chapter story, sample report (`/results`), and controlled demonstration workbench without gateway credentials or access to the private website registry.
-- **No Unrestricted Scanning**: Arbitrary external URL scanning remains gated behind the private authenticated deployment and egress policy.
+The public Pages build includes the landing page, an interactive sample report
+and a sample dashboard. The demo route at `/scan/new` opens the labelled report
+where visitors can explore the navigation graph, filter findings and inspect
+example regression tests. Sample figures describe an illustrative storefront.
+The public demo works without Azure, Tailscale or a live scanner.
+
+Use the authenticated deployment for fresh measurements from the reviewed
+fixtures or authorized live sites.
