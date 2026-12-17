@@ -9,7 +9,8 @@ network rules private and use Tailscale Serve for HTTPS.
 Run as `azureuser` in the existing checkout. Docker Engine, Compose v2,
 Tailscale and membership in the Docker group are prerequisites. During the
 first managed release, record the running image tags and active Compose files
-before upgrading. Keep those images and the existing `.env` and
+before upgrading. If a managed release already exists, record its commit and
+mode with `cat .mirror-release`. Keep those images and the existing `.env` and
 `mirror_registry` volume.
 
 ```bash
@@ -35,10 +36,13 @@ bash deploy/stack.sh ps
 ```
 
 The release script stores the full image tag and chosen mode in
-`.mirror-release` after the health checks and browser fixture smoke pass.
+`.mirror-release` after health checks and the browser fixture smoke pass.
+Dynamic mode also checks that the proxy rejects unsigned requests and the
+private scanner can reach the proxy.
 Later releases can omit the mode argument to reuse that choice. systemd and
 operator commands read the same state through `deploy/stack.sh`.
-Compose keeps the `mirror_registry` volume across service stops, restarts
+The stack reads Compose configuration from the saved commit. Compose keeps
+the `mirror_registry` volume across service stops, restarts
 and updates. Keep previous images for rollback. On a 4 GB VM, the runtime
 targets one live scan at a time and caps the scanner at 1536 MiB and the
 optional proxy at 128 MiB. Build during a maintenance window if the host is
@@ -54,6 +58,9 @@ bash deploy/stack.sh exec -T scanner python - < deploy/check_dynamic.py
 sudo tailscale serve status
 ```
 
+Serve setup refuses an HTTPS endpoint with Funnel enabled. The private gateway
+remains bound to loopback and the scanner stays inside Docker.
+
 The dynamic smoke test above checks the authenticated API, metadata rejection
 and the proxy's default-deny behavior, with zero traffic to a target website.
 From a device on the tailnet, open the Serve URL, sign in and run the reviewed
@@ -62,7 +69,9 @@ private HTTPS checks to verify the VM's boot path.
 
 To validate a live site, substitute a target whose owner has explicitly
 authorized passive inspection. The smoke creates a registration and revokes it
-afterward, retaining its registry record.
+afterward, retaining its registry record. A successful smoke requires a 2xx
+response, a settled render and a screenshot. The command prints sanitized
+stage timings.
 
 ```bash
 bash deploy/stack.sh exec -T \
@@ -72,9 +81,10 @@ bash deploy/stack.sh exec -T \
 
 For ownership verification in the UI, select DNS TXT or the HTTPS verification
 file and publish the challenge as shown. An unverified registration requires
-explicit permission confirmation before each passive inspection. Verified
-ownership permits an entry-page inspection and up to two same-origin links in
-the same viewport, under one request and byte budget. Layout and script
+explicit permission confirmation before each passive inspection. The passive
+crawl can follow same-origin routes for unverified registrations once
+permission is confirmed. Ownership verification is required for reviewed
+staging actions. Layout and script
 observations on partially rendered pages are marked as suspected where
 appropriate. The screenshot is entry-page evidence.
 
@@ -82,8 +92,10 @@ appropriate. The screenshot is entry-page evidence.
 
 - The scanner checks the registered origin and public A/AAAA answers, then
   pins a public IPv4 address. The proxy accepts an authenticated, expiring grant
-  for exactly that origin and pin. DNS-over-HTTPS uses a separate grant for
-  the fixed resolver. Proxy connections, transfer sizes and lifetime are bounded.
+  for exactly that origin and pin, closes connections at the signed expiry
+  and drops the upstream connection when the scanner disconnects. A late
+  request can renew the same pin inside the original scan budget.
+  DNS-over-HTTPS uses a separate grant for the fixed resolver. Proxy connections, transfer sizes and lifetime are bounded.
 - Chromium stays offline. The bounded request handler fetches same-origin
   GET/HEAD resources and strips cookies. Dynamic inspections can explicitly
   approve additional public asset origins for one scan. The gateway shares one internal

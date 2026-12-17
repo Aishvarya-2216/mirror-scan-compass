@@ -311,6 +311,8 @@ function DynamicRegistryPanel({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [inspecting, setInspecting] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [changingPause, setChangingPause] = useState(false);
   const [permission, setPermission] = useState(false);
   const [dependencyText, setDependencyText] = useState("");
   const [renderWait, setRenderWait] = useState(4500);
@@ -387,6 +389,15 @@ function DynamicRegistryPanel({
     };
   }, [reload, run]);
 
+  useEffect(() => {
+    if (!inspecting) return;
+    const started = performance.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((performance.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [inspecting]);
+
   async function refreshHistory(signal: AbortSignal) {
     if (!Object.hasOwn(mirrorApi, "listScanHistory")) return;
     const result = await mirrorApi.listScanHistory({ signal });
@@ -397,6 +408,7 @@ function DynamicRegistryPanel({
   }
 
   async function inspect(data: DynamicInspectionInput, signal: AbortSignal) {
+    setElapsedSeconds(0);
     setInspecting(true);
     setRunningSite(data.id);
     setPaused(false);
@@ -418,7 +430,9 @@ function DynamicRegistryPanel({
       setStatusMsg(
         res.data.resume_token
           ? "Partial coverage. You can resume inspection."
-          : "Inspection finished. View coverage and evidence below.",
+          : res.data.coverage?.complete === false
+            ? "Inspection finished with partial coverage. Review the limitations below."
+            : "Inspection finished. View coverage and evidence below.",
       );
       if (history !== undefined) await refreshHistory(signal);
     } else setError(res.error.message);
@@ -480,7 +494,8 @@ function DynamicRegistryPanel({
       <p className="text-xs text-muted-foreground">
         {
           {
-            ready: "Private live inspection is available for registered websites.",
+            ready:
+              "The private scanner is accepting registered scans. Site reachability is checked during each scan.",
             disabled: "Private live inspection is disabled on this deployment.",
             unreachable:
               "Private live inspection is unavailable. The egress proxy did not respond.",
@@ -496,7 +511,8 @@ function DynamicRegistryPanel({
             disabled={busy}
             onChange={(event) => setPermission(event.target.checked)}
           />
-          I have permission to inspect the URL I enter or the website I select.
+          I have permission to inspect this website and the same-origin routes within the selected
+          crawl limits.
         </label>
       )}
       <form
@@ -752,19 +768,36 @@ function DynamicRegistryPanel({
         <div className="flex flex-wrap items-center gap-3">
           <p role="status" className="text-xs">
             {paused
-              ? "Paused between pages or reviewed actions."
+              ? "Pause requested. The current page or action may finish first."
               : "Inspecting the live site. Waiting for browser evidence…"}
           </p>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            Elapsed {elapsedSeconds}s
+          </span>
           {runningSite && Object.hasOwn(mirrorApi, "controlInspection") && (
             <button
               type="button"
               className={button}
+              disabled={changingPause}
               onClick={async () => {
-                const result = await mirrorApi.controlInspection({
-                  data: { id: runningSite, paused: !paused },
-                });
-                if (result.ok) setPaused(result.data.paused);
-                else setError(result.error.message);
+                const signal = active.current?.signal;
+                if (!signal || signal.aborted) return;
+                setChangingPause(true);
+                try {
+                  const result = await mirrorApi.controlInspection({
+                    data: { id: runningSite, paused: !paused },
+                    signal,
+                  });
+                  if (signal.aborted || active.current?.signal !== signal) return;
+                  if (result.ok) setPaused(result.data.paused);
+                  else setError(result.error.message);
+                } catch {
+                  if (!signal.aborted && active.current?.signal === signal) {
+                    setError("Could not update the inspection pause state.");
+                  }
+                } finally {
+                  setChangingPause(false);
+                }
               }}
             >
               {paused ? "Resume inspection" : "Pause inspection"}
