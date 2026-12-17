@@ -47,6 +47,7 @@ it("requires approval, sends only a selected ID and clears evidence on revoke", 
     },
   });
   render(<ManagedSites onDemo={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Legacy approval" }));
   await screen.findByText(/No websites registered/);
   fireEvent.change(screen.getByLabelText("Website origin"), { target: { value: site.origin } });
   fireEvent.click(screen.getByText("Add website"));
@@ -96,14 +97,28 @@ it("waits for consent, reports live progress and aborts a cancelled inspection",
   const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
   expect(inspect).toBeDisabled();
   fireEvent.click(screen.getByLabelText(/I have permission/));
+  fireEvent.click(screen.getByText("Approved dependencies"));
+  fireEvent.change(screen.getByLabelText("Dependency origins"), {
+    target: { value: "https://assets.example\nhttps://fonts.example" },
+  });
+  expect(inspect).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/I approve these dependency origins/));
   fireEvent.click(inspect);
   await screen.findByText(/Waiting for browser evidence/);
   expect(api.inspectDynamicSite).toHaveBeenCalledWith({
-    data: { id: "b".repeat(32), mobile: false, generate_tests: false, permission_confirmed: true },
+    data: {
+      id: "b".repeat(32),
+      mobile: false,
+      generate_tests: false,
+      permission_confirmed: true,
+      dependency_origins: ["https://assets.example", "https://fonts.example"],
+      dependencies_confirmed: true,
+    },
     signal: expect.any(AbortSignal),
   });
   fireEvent.click(screen.getByRole("button", { name: "Cancel inspection" }));
   await screen.findByText("Stopped waiting for the inspection.");
   expect(api.inspectDynamicSite.mock.calls[0]?.[0].signal.aborted).toBe(true);
+  expect(screen.getByLabelText("Dependency origins")).toHaveValue("");
   expect(inspect).toBeDisabled();
 });

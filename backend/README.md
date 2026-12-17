@@ -128,8 +128,35 @@ and refuses subsequent requests for that ID.
 The status route reports whether the dynamic overlay is enabled and whether
 the proxy accepts a connection. A live report carries entry-page evidence,
 per-page graph states, and explicit failed or unsupported checks. Dynamic
-entry redirects are limited to the pinned same origin. For the private stack
-and a scoped smoke test, see [Azure deployment](../docs/deployment.md).
+entry redirects are limited to the pinned same origin.
+
+To allow cross-origin public assets on a single dynamic inspection, pass
+`dependency_origins` (up to five exact HTTPS origins) and
+`dependencies_confirmed: true` in the inspection request. For example:
+
+```json
+{
+  "id": "<registration ID>",
+  "permission_confirmed": true,
+  "dependency_origins": ["https://assets.example.com", "https://fonts.example.com"],
+  "dependencies_confirmed": true
+}
+```
+
+The allowlist is empty by default. Each dependency gets a scan-specific DNS
+pin and uses the same byte, request and execution limits as the main site.
+Only public scripts, stylesheets, fonts and images may use those origins.
+The fetcher checks response media types and respects the server's CORS
+policy. It sends no browser cookies or authorization headers. Dependency
+redirects, authentication API calls, and credential-bearing asset requests
+are blocked. Revoking the website cancels in-flight dependency requests.
+The allowlist is discarded when the inspection ends.
+
+The dynamic report records the observed load event when it occurs, whether
+the viewport settled, and which resource types or origins were blocked or
+failed. A successful HTTP response can still leave the page at a loading or
+sign-in screen. For the private stack and a scoped smoke test, see
+[Azure deployment](../docs/deployment.md).
 
 ## Generate regression tests
 
@@ -354,7 +381,7 @@ completely unchanged against the corrected build.
   For other approved sites, an operator can set `MIRROR_ALLOWED_ORIGINS` to a
   comma-separated list of bare HTTP(S) origins, such as `https://staging.example.invalid`.
   Wildcards, credentials and IPv6 literals are unsupported. Restart after changing
-  settings. Clients cannot change the list.
+  settings. Clients cannot change that list. Dynamic registration has separate, per-request authorization.
 - Each scan, crawl or simulation stays on its original origin, even if others are approved.
   Only GET and HEAD are sent. Dynamic inspections can follow up to three same-origin entry
   redirects. Supply the final URL for other redirects. Extra document navigations, frames,

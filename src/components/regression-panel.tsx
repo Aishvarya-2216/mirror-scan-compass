@@ -106,7 +106,7 @@ export function RegressionPanel({ suite, replay = null, bugs = [], replaying = f
   const { width, height } = selected.viewport;
 
   return (
-    <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
       <div className="min-w-0">
         <div className="rounded-lg border border-border bg-background/50 p-3">
           <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Generated tests</p>
@@ -144,7 +144,7 @@ export function RegressionPanel({ suite, replay = null, bugs = [], replaying = f
               <h3 className="mt-1.5 text-sm font-semibold">{selected.title}</h3>
               <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">{selected.description}</p>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <CopyButton text={source} label="Copy code" />
               <DownloadButton filename={`${selected.test_id}.spec.ts`} content={source} mime="text/typescript" label="Download .spec.ts" />
               <DownloadButton filename={`${selected.test_id}.json`} content={exportJson} mime="application/json" label="JSON" />

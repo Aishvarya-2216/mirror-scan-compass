@@ -183,13 +183,13 @@ export function KeyValueRow({ label, value, mono = false }: { label: string; val
 
 export function CodeBlock({ filename, code, meta }: { filename: string; code: string; meta?: string }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-background">
-      <div className="flex items-center justify-between border-b border-border/70 px-3 py-2 font-mono text-[9px] text-muted-foreground">
+    <div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-background">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 border-b border-border/70 px-3 py-2 font-mono text-[9px] text-muted-foreground [overflow-wrap:anywhere]">
         <span>{filename}</span>
         {meta && <span>{meta}</span>}
       </div>
       <div className="overflow-x-auto p-3.5">
-        <pre className="min-w-[380px] whitespace-pre-wrap font-mono text-[10px] leading-6 text-foreground/85 sm:text-[11px]">
+        <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[10px] leading-6 text-foreground/85 sm:text-[11px]">
           <code>{code}</code>
         </pre>
       </div>

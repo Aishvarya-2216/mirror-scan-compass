@@ -20,15 +20,83 @@ const primary =
   "min-h-11 rounded-lg bg-primary px-5 text-xs font-semibold text-primary-foreground disabled:opacity-50";
 
 export function ManagedSites({ onDemo }: { onDemo: () => void }) {
+  const hasDynamic = Object.hasOwn(mirrorApi, "fetchDynamicStatus");
+  const [workflow, setWorkflow] = useState<"dynamic" | "legacy">(hasDynamic ? "dynamic" : "legacy");
+  const [mobile, setMobile] = useState(false);
+  const [generate, setGenerate] = useState(false);
+  const [report, setReport] = useState<Inspection>();
+
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5">
+      <SectionCard className="min-w-0 space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold">Live inspection</h2>
+          <button type="button" className={button} onClick={onDemo}>
+            Back to demonstration
+          </button>
+        </div>
+        {hasDynamic && (
+          <div role="group" aria-label="Approval workflow" className="flex flex-wrap gap-2">
+            {(["dynamic", "legacy"] as const).map((choice) => (
+              <button
+                type="button"
+                key={choice}
+                className={button + " aria-pressed:border-primary"}
+                aria-pressed={workflow === choice}
+                onClick={() => {
+                  if (workflow !== choice) {
+                    setReport(undefined);
+                    setWorkflow(choice);
+                  }
+                }}
+              >
+                {choice === "dynamic" ? "Dynamic registration" : "Legacy approval"}
+              </button>
+            ))}
+          </div>
+        )}
+        <fieldset className="flex min-w-0 flex-wrap gap-x-5 text-xs">
+          <legend className="font-medium">Inspection settings</legend>
+          <label className="flex min-h-11 items-center gap-2">
+            <input type="checkbox" checked={mobile} onChange={(e) => setMobile(e.target.checked)} />
+            Mobile viewport (390 × 844)
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={generate}
+              onChange={(e) => setGenerate(e.target.checked)}
+            />
+            Generate supported tests
+          </label>
+        </fieldset>
+      </SectionCard>
+      {workflow === "dynamic" ? (
+        <DynamicRegistryPanel onInspect={setReport} mobile={mobile} generate={generate} />
+      ) : (
+        <LegacyApprovalPanel onInspect={setReport} mobile={mobile} generate={generate} />
+      )}
+      {report && (
+        <SectionCard className="min-w-0 max-w-full p-4 sm:p-6">
+          <InspectionReport key={report.page.url} report={report} />
+        </SectionCard>
+      )}
+    </div>
+  );
+}
+
+interface InspectionPanelProps {
+  onInspect: (report: Inspection | undefined) => void;
+  mobile: boolean;
+  generate: boolean;
+}
+
+function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelProps) {
   const [sites, setSites] = useState<ManagedSite[]>([]);
   const [origin, setOrigin] = useState("");
   const [selected, setSelected] = useState("");
-  // Keep private observations in this view only, out of demo history and storage.
-  const [report, setReport] = useState<Inspection>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [mobile, setMobile] = useState(false);
-  const [generate, setGenerate] = useState(false);
   const active = useRef<AbortController | null>(null);
 
   const run = useCallback(
@@ -41,7 +109,7 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
       active.current = controller;
       setBusy(true);
       setError("");
-      setReport(undefined);
+      onInspect(undefined);
       try {
         const result = await request(controller.signal);
         if (controller.signal.aborted) return;
@@ -50,7 +118,7 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
           setSites(result.data);
           setSelected("");
           if (clearOrigin) setOrigin("");
-        } else setReport(result.data);
+        } else onInspect(result.data);
       } catch {
         if (!controller.signal.aborted)
           setError("Could not reach the private gateway. Refresh to try again.");
@@ -61,7 +129,7 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
         }
       }
     },
-    [],
+    [onInspect],
   );
 
   const refresh = useCallback(() => run((signal) => listSites({ signal })), [run]);
@@ -74,11 +142,11 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
   }, [refresh]);
 
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_330px]">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-5 xl:grid-cols-[minmax(0,1fr)_330px]">
       <SectionCard className="min-w-0 space-y-5 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <Globe2 className="size-5 text-primary" /> My websites
+            <Globe2 className="size-5 text-primary" /> Administrator-approved websites
           </h2>
           <button className={button} disabled={busy} onClick={() => void refresh()}>
             Refresh
@@ -134,7 +202,7 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
                   checked={selected === site.id}
                   onChange={() => {
                     setSelected(site.id);
-                    setReport(undefined);
+                    onInspect(undefined);
                   }}
                 />
                 <span className="break-all">{site.origin}</span>
@@ -175,7 +243,6 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
             {error}
           </p>
         )}
-        {report && <InspectionReport key={report.page.url} report={report} />}
       </SectionCard>
       <SectionCard className="space-y-4 p-5 text-xs leading-5">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
@@ -189,21 +256,6 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
           One homepage with its permitted resources. No clicks, form submissions or saved report
           history.
         </p>
-        <fieldset className="space-y-2" disabled={busy}>
-          <legend className="font-medium">Inspection settings</legend>
-          <label className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" checked={mobile} onChange={(e) => setMobile(e.target.checked)} />
-            Mobile viewport (390 × 844)
-          </label>
-          <label className="flex min-h-11 items-center gap-2">
-            <input
-              type="checkbox"
-              checked={generate}
-              onChange={(e) => setGenerate(e.target.checked)}
-            />
-            Generate supported tests
-          </label>
-        </fieldset>
         <button
           className={primary + " w-full"}
           disabled={busy || !selected}
@@ -228,24 +280,12 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
             Cancel request
           </button>
         )}
-        <button className={button + " w-full"} onClick={onDemo}>
-          Back to demonstration
-        </button>
       </SectionCard>
-      <DynamicRegistryPanel onInspect={setReport} mobile={mobile} generate={generate} />
     </div>
   );
 }
 
-function DynamicRegistryPanel({
-  onInspect,
-  mobile,
-  generate,
-}: {
-  onInspect: (report: Inspection | undefined) => void;
-  mobile: boolean;
-  generate: boolean;
-}) {
+function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelProps) {
   const [websites, setWebsites] = useState<DynamicWebsite[]>([]);
   const [urlInput, setUrlInput] = useState("");
   const [mode, setMode] = useState<"public_passive" | "verified_owner">("public_passive");
@@ -256,13 +296,23 @@ function DynamicRegistryPanel({
   const [busy, setBusy] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [permission, setPermission] = useState(false);
+  const [dependencyText, setDependencyText] = useState("");
+  const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
+  const dependencyOrigins = dependencyText
+    .split("\n")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const invalidDependencies =
+    dependencyOrigins.length > 5 ||
+    dependencyOrigins.some(
+      (value) => !/^https:\/\/[a-z0-9.-]+(?::443)?\/?$/i.test(value) || value.length > 266,
+    );
   const [availability, setAvailability] = useState<
     "ready" | "disabled" | "unreachable" | "unknown"
   >("unknown");
   const enabled = availability === "ready";
   const active = useRef<AbortController | null>(null);
 
-  const hasDynamic = Object.hasOwn(mirrorApi, "fetchDynamicStatus");
   const reload = useCallback(async (signal: AbortSignal) => {
     const [sites, status] = await Promise.all([
       mirrorApi.listDynamicSites({ signal }),
@@ -304,15 +354,12 @@ function DynamicRegistryPanel({
   }, []);
 
   useEffect(() => {
-    if (!hasDynamic) return;
     void run(reload);
     return () => {
       active.current?.abort();
       active.current = null;
     };
-  }, [hasDynamic, reload, run]);
-
-  if (!hasDynamic) return null;
+  }, [reload, run]);
 
   function handleRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -332,7 +379,7 @@ function DynamicRegistryPanel({
   }
 
   return (
-    <SectionCard className="xl:col-span-2 min-w-0 space-y-4 p-5 sm:p-6">
+    <SectionCard className="min-w-0 space-y-4 p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <ShieldCheck className="size-4 text-primary" /> Dynamic registration & ownership
@@ -345,8 +392,7 @@ function DynamicRegistryPanel({
       <p className="text-xs text-muted-foreground">
         {
           {
-            ready:
-              "Private live inspection enabled. Inspect controls use the viewport and test settings above.",
+            ready: "Private live inspection is available for registered websites.",
             disabled: "Private live inspection is disabled on this deployment.",
             unreachable:
               "Private live inspection is unavailable. The egress proxy did not respond.",
@@ -401,6 +447,47 @@ function DynamicRegistryPanel({
           I have permission to run the next inspection on the website I select.
         </label>
       )}
+      {enabled && (
+        <details className="min-w-0 space-y-3 rounded-lg border border-border p-3">
+          <summary className="cursor-pointer text-sm font-medium">Approved dependencies</summary>
+          <p id="dependency-help" className="text-xs text-muted-foreground">
+            Optional. Enter up to five exact HTTPS origins, one per line, for this inspection only.
+            Approved origins may serve public scripts, stylesheets, fonts and images.
+          </p>
+          <label className="block text-xs">
+            Dependency origins
+            <textarea
+              aria-describedby="dependency-help"
+              aria-invalid={invalidDependencies}
+              className="mt-1 block min-h-20 w-full max-w-full rounded-lg border border-border bg-background p-2 font-mono text-base"
+              placeholder="https://assets.example.com"
+              value={dependencyText}
+              maxLength={1340}
+              disabled={busy}
+              onChange={(event) => {
+                setDependencyText(event.target.value);
+                setDependenciesConfirmed(false);
+              }}
+            />
+          </label>
+          {invalidDependencies && (
+            <p role="alert" className="text-xs text-destructive">
+              Enter up to five HTTPS origins without paths, credentials, queries or wildcards.
+            </p>
+          )}
+          {dependencyOrigins.length > 0 && (
+            <label className="flex min-h-11 items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={dependenciesConfirmed}
+                disabled={busy || invalidDependencies}
+                onChange={(event) => setDependenciesConfirmed(event.target.checked)}
+              />
+              I approve these dependency origins for the next inspection.
+            </label>
+          )}
+        </details>
+      )}
       {statusMsg && (
         <p role="status" className="text-xs text-muted-foreground">
           {statusMsg}
@@ -434,7 +521,7 @@ function DynamicRegistryPanel({
       {challenge && (
         <div className="rounded-lg border border-border bg-background p-3 text-xs space-y-1">
           <p className="font-semibold">Ownership challenge ({challenge.method})</p>
-          <p className="font-mono text-[11px]">
+          <p className="font-mono text-[11px] [overflow-wrap:anywhere]">
             {challenge.method === "dns_txt"
               ? `TXT ${challenge.dns_name} = ${challenge.expected_record}`
               : `GET ${challenge.well_known_url} -> ${challenge.expected_record}`}
@@ -449,7 +536,7 @@ function DynamicRegistryPanel({
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3"
             >
               <div className="min-w-0">
-                <span className="font-mono">{w.canonical_url}</span>
+                <span className="font-mono [overflow-wrap:anywhere]">{w.canonical_url}</span>
                 <span className="ml-2 text-muted-foreground">
                   {w.permitted_mode} · {w.verification_status}
                 </span>
@@ -508,6 +595,8 @@ function DynamicRegistryPanel({
                       disabled={
                         busy ||
                         !enabled ||
+                        invalidDependencies ||
+                        (dependencyOrigins.length > 0 && !dependenciesConfirmed) ||
                         w.verification_status === "expired" ||
                         (w.verification_status !== "verified" && !permission)
                       }
@@ -515,6 +604,8 @@ function DynamicRegistryPanel({
                         void run(async (signal) => {
                           setInspecting(true);
                           setPermission(false);
+                          setDependencyText("");
+                          setDependenciesConfirmed(false);
                           onInspect(undefined);
                           const res = await mirrorApi.inspectDynamicSite({
                             data: {
@@ -522,13 +613,19 @@ function DynamicRegistryPanel({
                               mobile,
                               generate_tests: generate,
                               permission_confirmed: permission,
+                              ...(dependencyOrigins.length > 0
+                                ? {
+                                    dependency_origins: dependencyOrigins,
+                                    dependencies_confirmed: dependenciesConfirmed,
+                                  }
+                                : {}),
                             },
                             signal,
                           });
                           if (signal.aborted) return;
                           if (res.ok) {
                             onInspect(res.data);
-                            setStatusMsg("Inspection complete. View the evidence above.");
+                            setStatusMsg("Inspection complete. View the evidence below.");
                           } else setError(res.error.message);
                         })
                       }
@@ -578,14 +675,50 @@ function InspectionReport({ report }: { report: Inspection }) {
   const rootFindings = findings.filter((finding) => finding.url === page.url);
   return (
     <section
-      className="space-y-3 break-words border-t border-border pt-5 text-xs leading-5 [overflow-wrap:anywhere]"
+      className="min-w-0 max-w-full space-y-3 break-words text-xs leading-5 [overflow-wrap:anywhere]"
       aria-label="Live inspection evidence"
     >
       <h3 className="text-sm font-semibold">{page.title || page.url}</h3>
       <p>
-        {page.url} · HTTP {page.status_code} · Load event at {page.load_duration_ms} ms ·{" "}
-        {report.requests_used} requests · {report.response_bytes} bytes
+        {page.url} · HTTP {page.status_code} ·{" "}
+        {report.rendering
+          ? report.rendering.load_event_ms === null
+            ? "Load event not observed"
+            : `Load event at ${report.rendering.load_event_ms} ms`
+          : `Load event at ${page.load_duration_ms} ms`}{" "}
+        · {report.requests_used} requests · {report.response_bytes} bytes
       </p>
+      {report.rendering && (
+        <div className="space-y-1 rounded-lg border border-border p-3">
+          <h4
+            className={
+              report.rendering.status === "settled" ? "font-semibold" : "font-semibold text-warning"
+            }
+          >
+            {
+              {
+                settled: "Rendering settled during observation",
+                partial: "Rendering may be partial",
+                incomplete: "Rendering incomplete at capture",
+              }[report.rendering.status]
+            }
+          </h4>
+          <p>Observation window {report.rendering.waited_ms} ms</p>
+          {report.rendering.reasons.length > 0 && (
+            <ul className="list-disc space-y-1 pl-4">
+              {report.rendering.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {Boolean(report.approved_dependency_origins?.length) && (
+        <p>
+          Dependency origins approved for this inspection ·{" "}
+          {report.approved_dependency_origins?.join(", ")}
+        </p>
+      )}
       {limitations.map((line) => (
         <p key={line} className="text-warning">
           {line}
