@@ -163,13 +163,14 @@ class Network:
 
     async def prepare_document(self) -> None:
         """Follow only bounded same-origin HTTP redirects before Chromium navigates."""
-        url = self.target.url
+        url = self.target.url.copy_with(raw_path=self.target.url.raw_path, fragment=None)
         visited = {str(url)}
         for _ in range(MAX_DOCUMENT_REDIRECTS + 1):
             try:
                 self.initial_response = await self.fetch("GET", str(url), preflight=True)
             except DocumentRedirect as redirect:
-                url = self.target.check_request(str(url.join(redirect.location))).copy_with(fragment=None)
+                url = self.target.check_request(str(url.join(redirect.location)))
+                url = url.copy_with(raw_path=url.raw_path, fragment=None)
                 if str(url) in visited:
                     raise Blocked("Document redirect loop.")
                 visited.add(str(url))

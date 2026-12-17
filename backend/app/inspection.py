@@ -105,7 +105,7 @@ async def inspect_root(
                 try:
                     budget.check_available()
                     child = Target(target.check_request(link), target.address)
-                    async with asyncio.timeout(3):
+                    async with asyncio.timeout(5):
                         details, _, child_findings = await _inspect_page(
                             browser, child, budget, mobile, [observation.url],
                             limitations, unsupported_checks, blocked, follow_redirects,
