@@ -101,8 +101,13 @@ appropriate. The screenshot is entry-page evidence.
   Google Fonts may require both `https://fonts.googleapis.com` and
   `https://fonts.gstatic.com`. A public authentication SDK may require the
   site's exact SDK asset origin. The scanner loads public scripts, styles,
-  fonts and images only. Session APIs, credential submission and dependency
-  redirects remain blocked. Keep the list empty for a same-origin inspection.
+  fonts and images only. An asset can follow up to three redirects within
+  the approved HTTPS origins. Every hop uses its approved DNS pin, shares
+  the scan limits, and remains subject to Chromium's CSP and CORS checks.
+  A blocked redirect shows its destination origin for review. MIRROR
+  discards URL paths, queries, fragments and credentials from that evidence.
+  Session APIs and credential submission remain blocked. Keep the list
+  empty for a same-origin inspection.
 - The readiness check watches visible loading states and resource activity
   inside a bounded window. The report identifies policy blocks and failed
   resources that can leave rendering incomplete. It records the load event

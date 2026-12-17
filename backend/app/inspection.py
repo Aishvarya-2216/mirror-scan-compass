@@ -189,7 +189,7 @@ async def _inspect_page(
     async with open_page(browser, target, budget, mobile=mobile, dependencies=dependencies) as (page, network):
         rendering: Rendering | None = None
 
-        async def observe_after_dom_ready() -> None:
+        async def observe_after_commit() -> None:
             nonlocal rendering
             rendering = await observe_rendering(page, network, LINK_WINDOW_MS if parent_path else ENTRY_WINDOW_MS)
 
@@ -197,7 +197,7 @@ async def _inspect_page(
             await network.prepare_document()
         observation = await observe(
             page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS,
-            after_dom_ready=observe_after_dom_ready if adaptive_rendering else None,
+            after_commit=observe_after_commit if adaptive_rendering else None,
         )
         observation = observation.model_copy(deep=True)
         if rendering is not None and rendering.load_event_ms is not None:

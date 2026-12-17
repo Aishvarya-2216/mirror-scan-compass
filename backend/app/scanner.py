@@ -20,6 +20,7 @@ from playwright.async_api import (
 )
 from playwright.async_api import Error as BrowserError
 
+from .asset_routes import intercept_chromium
 from .egress_proxy import scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
 from .network import MAX_CONNECTIONS, Budget, DependencyClient, Network
@@ -57,7 +58,7 @@ LINKS_SCRIPT = """
 @overload
 async def observe(
     page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0,
-    after_dom_ready: Callable[[], Awaitable[None]] | None = None,
+    after_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> PageObservation: ...
 
 
@@ -69,7 +70,7 @@ async def observe(
 
 async def observe(
     page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0,
-    after_dom_ready: Callable[[], Awaitable[None]] | None = None,
+    after_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -82,7 +83,8 @@ async def observe(
         if len(failures) < MAX_EVENTS:
             failures.append(
                 FailedRequest(
-                    url=request.url[:MAX_URL_LENGTH],
+                    url=(origin(httpx.URL(request.url)) if request.redirected_from
+                         else request.url[:MAX_URL_LENGTH]),
                     method=request.method,
                     status_code=status,
                     error=f"HTTP {status}"
@@ -102,7 +104,7 @@ async def observe(
     started = perf_counter()
     try:
         response = await page.goto(
-            network.document_url, wait_until="domcontentloaded" if after_dom_ready else "load",
+            network.document_url, wait_until="commit" if after_commit else "load",
         )
     except BrowserError as exc:
         if network.navigation_error:
@@ -112,8 +114,8 @@ async def observe(
     if response is None:
         raise BrowserError("Navigation returned no HTTP response.")
 
-    if after_dom_ready:
-        await after_dom_ready()
+    if after_commit:
+        await after_commit()
     elif settle_ms:
         # Only the passive inspection path requests a short, fixed observation
         # window for delayed hydration. All network gates remain in force.
@@ -236,9 +238,14 @@ async def open_page(
         )
         stack.push_async_callback(network.close)
         context.set_default_timeout(10_000)
-        await context.route("**/*", network.handle)
         await context.route_web_socket("**/*", network.block_websocket)
-        yield await context.new_page(), network
+        if approved:
+            page = await context.new_page()
+            await intercept_chromium(await context.new_cdp_session(page), network.handle)
+        else:
+            await context.route("**/*", network.handle)
+            page = await context.new_page()
+        yield page, network
 
 
 async def scan(target: Target) -> ScanResult:

@@ -147,14 +147,21 @@ The allowlist is empty by default. Each dependency gets a scan-specific DNS
 pin and uses the same byte, request and execution limits as the main site.
 Only public scripts, stylesheets, fonts and images may use those origins.
 The fetcher checks response media types and respects the server's CORS
-policy. It sends no browser cookies or authorization headers. Dependency
-redirects, authentication API calls, and credential-bearing asset requests
-are blocked. Revoking the website cancels in-flight dependency requests.
-The allowlist is discarded when the inspection ends.
+policy. It sends no browser cookies or authorization headers. A public asset
+can follow up to three redirects within the exact HTTPS origins approved for
+that scan. Every hop uses its own pre-approved DNS pin and counts toward the
+shared request limit. Chromium applies the page's CSP and the asset's CORS
+policy to the actual redirect and uses the final URL for relative imports.
+Unapproved destinations are blocked and reported by origin alone. Review an
+origin before approving it for a new scan. Authentication APIs, credential-bearing
+asset URLs, and redirect loops are blocked. Revoking the website cancels
+in-flight dependency requests, including redirected ones. The allowlist is
+discarded when the inspection ends.
 
 The dynamic report records the observed load event when it occurs, whether
-the viewport settled, and which resource types or origins were blocked or
-failed. A successful HTTP response can still leave the page at a loading or
+the viewport settled, and which resources were blocked or failed. The bounded
+readiness window starts when the document commits. It checks parsing, visible
+loading states, font activity, changes in visible content, and outstanding requests. A successful HTTP response can still leave the page at a loading or
 sign-in screen. For the private stack and a scoped smoke test, see
 [Azure deployment](../docs/deployment.md).
 
