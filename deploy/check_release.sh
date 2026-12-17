@@ -35,6 +35,7 @@ cat > "$test_root/bin/docker" <<'DOCKER'
 #!/bin/bash
 set -euo pipefail
 test "$1" = compose
+test -z "${MIRROR_ORIGIN+x}${MIRROR_SERVICE_TOKEN+x}"
 shift
 files=()
 while (( $# )); do
@@ -70,6 +71,7 @@ esac
 DOCKER
 chmod +x "$test_root/bin/docker"
 export PATH="$test_root/bin:$PATH"
+export MIRROR_ORIGIN=temporary-shell-value MIRROR_SERVICE_TOKEN=temporary-shell-value
 
 if FIXTURE_FAIL=yes bash deploy/release.sh "$FIXTURE_NEW"; then
   echo 'The candidate passed despite a failing proxy smoke test.' >&2

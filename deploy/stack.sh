@@ -33,8 +33,11 @@ compose_release() (
       ;;
     *) echo "Invalid release mode. Use fixtures or dynamic." >&2; return 1 ;;
   esac
-  # --env-file supplies Compose interpolation without sourcing secrets as shell code.
-  MIRROR_RELEASE="$sha" docker compose --project-directory "$PWD" --project-name mirror     --env-file .env "${files[@]}" "$@"
+  # Compose normally gives the interactive shell precedence over the persisted
+  # .env. Reuse that file's values on both the release and systemd paths.
+  env -u MIRROR_OWNER -u MIRROR_ORIGIN -u MIRROR_PASSWORD_HASH \
+    -u MIRROR_GATEWAY_KEY -u MIRROR_SERVICE_TOKEN MIRROR_RELEASE="$sha" \
+    docker compose --project-directory "$PWD" --project-name mirror --env-file .env "${files[@]}" "$@"
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

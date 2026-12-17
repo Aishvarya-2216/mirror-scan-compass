@@ -40,7 +40,8 @@ The release script stores the full image tag and chosen mode in
 Dynamic mode also checks that the proxy rejects unsigned requests and the
 private scanner can reach the proxy.
 Later releases can omit the mode argument to reuse that choice. systemd and
-operator commands read the same state through `deploy/stack.sh`.
+operator commands read the same state through `deploy/stack.sh`. Both use
+the persisted `.env` for the gateway origin and service credentials.
 The stack reads Compose configuration from the saved commit. Compose keeps
 the `mirror_registry` volume across service stops, restarts
 and updates. Keep previous images for rollback. On a 4 GB VM, the runtime
