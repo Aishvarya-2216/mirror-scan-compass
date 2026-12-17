@@ -29,10 +29,11 @@ BEARER_RE = re.compile(r"(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]+")
 def redact_url(raw_url: str) -> str:
     try:
         parsed = urlsplit(raw_url)
+        port = parsed.port
     except ValueError:
         return "[invalid-url]"
     host = parsed.hostname or ""
-    netloc = f"{host}:{parsed.port}" if parsed.port else host
+    netloc = f"{host}:{port}" if port else host
     if parsed.query:
         pairs = [
             (k, "[REDACTED]" if k.lower() in SENSITIVE_QUERY_KEYS else v)

@@ -20,9 +20,10 @@ from playwright.async_api import (
 )
 from playwright.async_api import Error as BrowserError
 
+from .egress_proxy import scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
 from .network import Budget, Network
-from .policy import Target
+from .policy import Target, origin
 
 MAX_EVENTS = 50
 MAX_LINKS = 100
@@ -98,7 +99,7 @@ async def observe(
     page.on("response", on_response)
     started = perf_counter()
     try:
-        response = await page.goto(str(network.target.url), wait_until="load")
+        response = await page.goto(network.document_url, wait_until="load")
     except BrowserError as exc:
         if network.navigation_error:
             raise network.navigation_error from exc
@@ -122,7 +123,7 @@ async def observe(
     report = PageObservation(
         # A script can update location through the History API. Keep the
         # original document URL as the key that joins a crawl to its graph.
-        url=str(network.target.url) if crawl else page.url,
+        url=network.document_url if crawl else page.url,
         title=title[:512],
         status_code=response.status,
         internal_links=links[:MAX_LINKS],
@@ -191,13 +192,17 @@ async def open_page(
     # proxy (which can reach the internet while the scanner network cannot).
     # Loopback fixtures are never proxied: they are connection-pinned directly.
     proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
-    via_proxy = bool(proxy_url) and not target.address.is_loopback
+    proxy = (
+        scoped_proxy(proxy_url, origin(target.url), str(target.address))
+        if proxy_url and not target.address.is_loopback
+        else None
+    )
     async with (
         httpx.AsyncClient(
             trust_env=False,
             timeout=5,
             limits=httpx.Limits(max_connections=6),
-            proxy=proxy_url if via_proxy else None,
+            proxy=proxy,
             event_hooks={"request": [strip_cookie]},
         ) as client,
         await browser.new_context(
@@ -209,7 +214,7 @@ async def open_page(
             has_touch=mobile,
         ) as context,
     ):
-        network = Network(target, client, budget, via_proxy=via_proxy)
+        network = Network(target, client, budget, via_proxy=proxy is not None)
         context.set_default_timeout(10_000)
         await context.route("**/*", network.handle)
         await context.route_web_socket("**/*", network.block_websocket)

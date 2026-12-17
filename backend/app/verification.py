@@ -12,17 +12,16 @@ instead. Injected resolvers (tests) keep the previous contract.
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import secrets
-import socket
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Literal
 
 import httpx
 
-from .url_safety import UnsafeUrlError, canonicalise_public_url, is_public_ip
+from .egress_proxy import DNS_ORIGIN, EgressBlockedError, EgressPolicy, scoped_proxy
+from .url_safety import UnsafeUrlError, canonicalise_public_url
 
 VerificationMethod = Literal["dns_txt", "well_known"]
 TXT_PREFIX = "mirror-verify="
@@ -110,7 +109,7 @@ def _dns_over_https(
             timeout=timeout,
             follow_redirects=False,
             trust_env=False,
-            proxy=proxy_url,
+            proxy=scoped_proxy(proxy_url, DNS_ORIGIN) if proxy_url else None,
             transport=transport,
         ) as client:
             response = client.get(
@@ -151,10 +150,12 @@ def resolve_dns_txt(name: str, *, timeout: float = 10.0) -> list[str]:
     empty list (verification then fails with the expected-record message).
     Only when neither path can complete raises `VerificationUnavailableError`.
     """
-    try:
-        return _system_dns_txt(name, timeout=timeout)
-    except VerificationUnavailableError:
+    if os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip():
         return _dns_over_https(name, timeout=timeout)
+    try:
+        return _system_dns_txt(name, timeout=timeout / 2)
+    except VerificationUnavailableError:
+        return _dns_over_https(name, timeout=timeout / 2)
 
 
 def fetch_well_known(
@@ -174,38 +175,33 @@ def fetch_well_known(
         raise VerificationUnavailableError(str(exc)) from exc
 
     try:
-        infos = socket.getaddrinfo(
-            canonical.host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM
-        )
-    except OSError as exc:
-        raise VerificationUnavailableError(
-            f"Could not resolve '{canonical.host}' for verification."
-        ) from exc
-    addresses: list[ipaddress.IPv4Address] = []
-    for info in infos:
-        ip = ipaddress.IPv4Address(info[4][0])
-        if not is_public_ip(ip):
-            raise VerificationUnavailableError(
-                f"'{canonical.host}' does not resolve exclusively to public addresses."
-            )
-        addresses.append(ip)
-    if not addresses:
-        raise VerificationUnavailableError(
-            f"No public IPv4 addresses resolved for '{canonical.host}'."
-        )
+        decision = EgressPolicy().validate_destination(canonical.url, require_https=True)
+    except EgressBlockedError as exc:
+        raise VerificationUnavailableError(str(exc)) from exc
+    if decision.pinned_ipv4 is None:
+        raise VerificationUnavailableError("No public IPv4 address for verification.")
 
-    request_url = httpx.URL(canonical.url).copy_with(host=str(addresses[0]))
+    proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip()
+    request_url = httpx.URL(canonical.url)
+    proxy = None
+    extensions = None
+    if proxy_url:
+        proxy = scoped_proxy(proxy_url, canonical.origin, decision.pinned_ipv4)
+    else:
+        request_url = request_url.copy_with(host=decision.pinned_ipv4)
+        extensions = {"sni_hostname": canonical.host}
     try:
         with httpx.Client(
-            timeout=timeout, follow_redirects=False, transport=transport
+            timeout=timeout, follow_redirects=False, trust_env=False,
+            proxy=proxy, transport=transport,
         ) as client:
             with client.stream(
                 "GET",
                 request_url,
-                headers={"Accept": "text/plain", "Host": canonical.host},
-                extensions={"sni_hostname": canonical.host},
+                headers={"Accept": "text/plain", "Host": canonical.host, "Accept-Encoding": "identity"},
+                extensions=extensions,
             ) as response:
-                if response.status_code != 200:
+                if response.status_code != 200 or response.headers.get("content-encoding", "identity").lower() != "identity":
                     return None
                 chunks: list[bytes] = []
                 size = 0

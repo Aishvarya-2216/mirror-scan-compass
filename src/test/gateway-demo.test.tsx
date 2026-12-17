@@ -57,7 +57,7 @@ beforeAll(() => {
 });
 
 describe("Public recruiter demonstration (/demo)", () => {
-  it("renders isolated fixture evidence without calling private backend APIs", async () => {
+  it("renders an illustrative report without calling private backend APIs", async () => {
     const router = createRouter({
       routeTree,
       history: createMemoryHistory({ initialEntries: ["/demo"] }),
@@ -68,6 +68,8 @@ describe("Public recruiter demonstration (/demo)", () => {
     expect(await screen.findByText("Public Recruiter Demonstration")).toBeInTheDocument();
     expect(screen.getByText(/Isolated from private scanner/i)).toBeInTheDocument();
     expect(screen.getByText("mirror-regression.spec.ts")).toBeInTheDocument();
+    expect(screen.getByText("Example Playwright regression test")).toBeInTheDocument();
+    expect(screen.queryByText(/corrected passed|verified against/i)).not.toBeInTheDocument();
 
     expect(mirrorApi.listSites).not.toHaveBeenCalled();
     expect(mirrorApi.listDynamicSites).not.toHaveBeenCalled();

@@ -1,10 +1,14 @@
 """A single passive document with a bounded settling window, no interaction."""
 
+import asyncio
 import base64
+
+import httpx
+from playwright.async_api import Browser, Error as BrowserError
 
 from pydantic import BaseModel, Field
 
-from .crawler import internal_links
+from .crawler import document_url, internal_links
 from .detection.engine import default_engine
 from .detection.models import (
     BugCategory,
@@ -22,8 +26,8 @@ from .portable_regression import (
 )
 from .redaction import redact_text, redact_url
 from .regression.api import RegressionSuite, build_suite
-from .network import Budget
-from .policy import Target
+from .network import MAX_REQUESTS, Budget
+from .policy import Blocked, Target, origin
 from .scanner import MAX_SETTLE_MS, browser_session, observe, open_page
 
 
@@ -40,6 +44,8 @@ class Inspection(BaseModel):
     blocked: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
     findings: list[BugFinding] = Field(default_factory=list)
+    failed_checks: list[str] = Field(default_factory=list)
+    unsupported_checks: list[str] = Field(default_factory=list)
 
 
 def passive_suite(page: PageObservation, findings: list[BugFinding]) -> RegressionSuite:
@@ -64,105 +70,156 @@ def passive_suite(page: PageObservation, findings: list[BugFinding]) -> Regressi
 
 
 async def inspect_root(
-    target: Target, *, mobile: bool = False, generate_tests: bool = False
+    target: Target, *, mobile: bool = False, generate_tests: bool = False,
+    follow_links: bool = False, follow_redirects: bool = False,
 ) -> Inspection:
     budget = Budget()
-    async with (
-        browser_session(target) as browser,
-        open_page(browser, target, budget, mobile=mobile) as (page, network),
-    ):
-        # A controlled fixture throws 2.5 s after load. Keep watching for that
-        # class of delayed failure inside the existing end-to-end deadline.
-        observation = await observe(page, network, crawl=True, settle_ms=MAX_SETTLE_MS)
-        # Freeze event lists before processing. No additional document is visited.
-        observation = observation.model_copy(deep=True)
-        links = dict.fromkeys(
-            redact_url(url)
-            for url in internal_links(target, observation.internal_links)
+    limitations: list[str] = []
+    failed_checks: list[str] = []
+    unsupported_checks: list[str] = []
+    blocked: list[str] = []
+    findings: dict[str, BugFinding] = {}
+    async with browser_session(target) as browser:
+        observation, screenshot, root_findings = await _inspect_page(
+            browser, target, budget, mobile, [], limitations, unsupported_checks, blocked, follow_redirects
         )
-        links.pop(observation.url, None)
-        observation.internal_links = list(links)
-        graph = NavigationGraph(
-            nodes=[
-                Node(
-                    url=observation.url,
-                    depth=0,
-                    state="scanned",
-                    status_code=observation.status_code,
-                ),
-                *(Node(url=url, depth=1) for url in links),
-            ],
-            edges=[Edge(source=observation.url, target=url) for url in links],
-        )
-        for request in observation.failed_requests:
-            request.url = redact_url(request.url)
-        observation.javascript_errors = [
-            redact_text(err) for err in observation.javascript_errors
-        ]
-        signals = await capture_signals(
-            page, observation, device="mobile" if mobile else "desktop"
-        )
-        screenshot = await page.screenshot(type="png")
-        target.check_request(page.url)
-        limitations = []
-        if network.blocked:
-            limitations.append(
-                "Requests were blocked by isolation. Rendering may be incomplete."
-            )
-        if target.url.host.endswith(".streamlit.app"):
-            limitations.append(
-                "Streamlit needs a WebSocket session. Only its initial HTTP shell was inspected."
-            )
-        if budget.stopped_by:
-            limitations.append(f"Stopped by the {budget.stopped_by} budget.")
-        if signals.loading and signals.loading.pending:
-            limitations.append("Loading was still in progress at capture.")
-        if not await page.evaluate("() => !!document.body?.innerText.trim()"):
-            limitations.append(
-                "No visible text at capture. Client rendering may be incomplete."
-            )
-        findings = (
-            default_engine()
-            .run(
-                DetectionInput(page=signals, persona="crawler", path=[observation.url])
-            )
-            .findings
-        )
-        if limitations:
-            for finding in findings:
-                finding.verification = VerificationStatus.suspected
-                finding.confidence = Confidence.low
-        portable_specs: list[str] = []
-        portable_inputs: list[PortableTestSpec] = []
-        if generate_tests:
-            for finding in findings:
-                if finding.verification == VerificationStatus.confirmed:
-                    spec_input = PortableTestSpec(
+        findings.update((finding.fingerprint, finding) for finding in root_findings)
+        start = document_url(target.url)
+        entry_redirected = observation.url != redact_url(start)
+        nodes = {start: Node(url=observation.url, depth=0, state="scanned", status_code=observation.status_code)}
+        edges: list[Edge] = []
+
+        def record_links(source: str, links: list[str]) -> None:
+            for link in links:
+                if link == start:
+                    continue
+                nodes.setdefault(link, Node(url=redact_url(link), depth=nodes[source].depth + 1))
+                edge = Edge(source=nodes[source].url, target=nodes[link].url)
+                if edge not in edges:
+                    edges.append(edge)
+
+        record_links(start, observation.internal_links)
+        if follow_links:
+            for link in list(nodes)[1:3]:
+                node = nodes[link]
+                try:
+                    budget.check_available()
+                    child = Target(target.check_request(link), target.address)
+                    async with asyncio.timeout(5):
+                        details, _, child_findings = await _inspect_page(
+                            browser, child, budget, mobile, [observation.url],
+                            limitations, unsupported_checks, blocked, follow_redirects,
+                        )
+                except (Blocked, BrowserError, httpx.HTTPError, OSError, TimeoutError) as exc:
+                    node.state = "blocked" if isinstance(exc, Blocked) else "failed"
+                    reason = str(exc) if isinstance(exc, Blocked) else "could not load within the inspection budget."
+                    failed_checks.append(f"{node.url}: {reason}")
+                    continue
+                node.state = "scanned"
+                node.status_code = details.status_code
+                for finding in child_findings:
+                    findings.setdefault(finding.fingerprint, finding)
+
+    if budget.stopped_by:
+        limitations.append(f"Stopped by the {budget.stopped_by} budget.")
+    observation.internal_links = list(dict.fromkeys(map(redact_url, observation.internal_links)))
+    portable_inputs: list[PortableTestSpec] = []
+    if generate_tests and not target.url.query and not entry_redirected:
+        for finding in root_findings:
+            if finding.verification != VerificationStatus.confirmed:
+                continue
+            if finding.category == BugCategory.http_error and not all(
+                item.data.get("url") == observation.url for item in finding.evidence
+            ):
+                continue
+            if finding.category in {BugCategory.http_error, BugCategory.mobile_overflow}:
+                portable_inputs.append(
+                    PortableTestSpec(
                         finding_id=finding.fingerprint,
                         title=finding.title,
-                        base_url=f"{target.url.scheme}://{target.url.host}",
+                        base_url=origin(target.url),
                         path=target.url.path or "/",
                         category=finding.category.value,
-                        expected_status=200,
                         mobile=mobile,
                     )
-                    rendered = render_portable_playwright_spec(spec_input)
-                    if rendered is not None:
-                        portable_specs.append(rendered)
-                        portable_inputs.append(spec_input)
-        return Inspection(
-            page=observation,
-            graph=graph,
-            mobile=mobile,
-            suite=passive_suite(observation, findings) if generate_tests else None,
-            portable_specs=portable_specs,
-            combined_portable_spec=(
-                render_combined_portable_spec(portable_inputs) if portable_inputs else None
-            ),
-            screenshot_base64=base64.b64encode(screenshot).decode("ascii"),
-            requests_used=budget.requests,
-            response_bytes=budget.bytes_read,
-            blocked=network.blocked,
-            limitations=limitations,
-            findings=findings,
+                )
+    suite = (
+        passive_suite(observation, root_findings)
+        if generate_tests and not target.url.query and not entry_redirected else None
+    )
+    if generate_tests and target.url.query:
+        unsupported_checks.append("Test export for an entry URL with a query is unavailable.")
+    if generate_tests and entry_redirected:
+        unsupported_checks.append("To export a test, inspect the final entry URL directly.")
+    assert screenshot is not None
+    return Inspection(
+        page=observation,
+        graph=NavigationGraph(nodes=list(nodes.values()), edges=edges),
+        mobile=mobile,
+        suite=suite,
+        portable_specs=[
+            spec for item in portable_inputs
+            if (spec := render_portable_playwright_spec(item)) is not None
+        ],
+        combined_portable_spec=render_combined_portable_spec(portable_inputs),
+        screenshot_base64=base64.b64encode(screenshot).decode("ascii"),
+        requests_used=budget.requests,
+        response_bytes=budget.bytes_read,
+        blocked=blocked[:MAX_REQUESTS],
+        limitations=list(dict.fromkeys(limitations)),
+        failed_checks=failed_checks,
+        unsupported_checks=list(dict.fromkeys(unsupported_checks)),
+        findings=list(findings.values()),
+    )
+
+
+async def _inspect_page(
+    browser: Browser, target: Target, budget: Budget, mobile: bool,
+    parent_path: list[str], limitations: list[str],
+    unsupported_checks: list[str], blocked: list[str], follow_redirects: bool,
+) -> tuple[PageObservation, bytes | None, list[BugFinding]]:
+    async with open_page(browser, target, budget, mobile=mobile) as (page, network):
+        if follow_redirects:
+            await network.prepare_document()
+        observation = await observe(
+            page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS
         )
+        observation = observation.model_copy(deep=True)
+        links = [
+            link for link in internal_links(target, observation.internal_links)
+            if link != document_url(httpx.URL(observation.url))
+        ]
+        observation.url = redact_url(document_url(httpx.URL(observation.url)))
+        for request in observation.failed_requests:
+            request.url = redact_url(request.url)
+        observation.javascript_errors = [redact_text(err) for err in observation.javascript_errors]
+        signals = await capture_signals(page, observation, device="mobile" if mobile else "desktop")
+        screenshot = None if parent_path else await page.screenshot(type="png")
+        target.check_request(page.url)
+        incomplete = []
+        if signals.loading and signals.loading.pending:
+            incomplete.append("Loading was still in progress at capture.")
+        if any(failure.status_code is None and "ERR_BLOCKED_BY_CLIENT" not in failure.error
+               for failure in observation.failed_requests):
+            incomplete.append("Some resource requests failed before receiving an HTTP response.")
+        if not await page.evaluate("() => !!document.body?.innerText.trim()"):
+            incomplete.append("No visible text at capture. Client rendering may be incomplete.")
+        if network.blocked:
+            incomplete.append("Requests were blocked by isolation. Rendering may be incomplete.")
+        if target.url.host.endswith(".streamlit.app") or any(
+            entry.startswith("WebSocket ·") for entry in network.blocked
+        ):
+            unsupported_checks.append("WebSocket-dependent checks are unavailable. Evidence covers the HTTP-rendered page.")
+        limitations.extend(f"{observation.url}: {message}" for message in incomplete)
+        blocked.extend(network.blocked)
+        findings = default_engine().run(
+            DetectionInput(page=signals, persona="crawler", path=[*parent_path, observation.url])
+        ).findings
+        for finding in findings:
+            if finding.category == BugCategory.network_failure or (
+                incomplete and finding.category not in (BugCategory.http_error, BugCategory.broken_link)
+            ):
+                finding.verification = VerificationStatus.suspected
+                finding.confidence = Confidence.low
+        observation.internal_links = links
+        return observation, screenshot, findings

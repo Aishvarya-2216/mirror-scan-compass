@@ -83,3 +83,46 @@ def test_dynamic_registry_api_lifecycle(tmp_path: Path, monkeypatch) -> None:
             assert re_complete.status_code == 404
 
     asyncio.run(_run())
+
+
+def test_revoking_registration_cancels_an_in_flight_inspection(tmp_path, monkeypatch):
+    import ipaddress
+
+    from app import main
+    from app.policy import Policy, Target
+
+    monkeypatch.setenv("MIRROR_DYNAMIC_STATE", str(tmp_path / "registry.db"))
+    monkeypatch.setenv("MIRROR_DYNAMIC_EGRESS", "1")
+
+    async def run():
+        started = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def approve(self, url, **kwargs):
+            return Target(url, ipaddress.IPv4Address("93.184.216.34"))
+
+        async def inspect(target, **options):
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                finished.set()
+
+        monkeypatch.setattr(Policy, "approve_dynamic", approve)
+        monkeypatch.setattr(main, "inspect_root", inspect)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1:8765"
+        ) as client:
+            registration = await client.post("/api/v1/registry/register", json={"url": "https://fixture.example/"})
+            site = {"id": registration.json()["id"], "permission_confirmed": True}
+            async with asyncio.timeout(3):
+                running = asyncio.create_task(client.post("/api/v1/registry/inspect", json=site))
+                await started.wait()
+                revoked = await client.post("/api/v1/registry/revoke", json={"id": site["id"]})
+                assert revoked.json()["verification_status"] == "revoked"
+                refused = await running
+                assert refused.status_code == 403
+                assert finished.is_set()
+                assert (await client.post("/api/v1/registry/inspect", json=site)).status_code == 403
+
+    asyncio.run(run())

@@ -681,6 +681,8 @@ const inspectionSchema = z.object({
   response_bytes: z.number().int(),
   blocked: z.array(z.string()),
   limitations: z.array(z.string()),
+  failed_checks: z.array(z.string()).optional(),
+  unsupported_checks: z.array(z.string()).optional(),
   findings: z.array(bugFindingSchema),
 });
 export type Inspection = z.infer<typeof inspectionSchema>;
@@ -749,6 +751,12 @@ export const dynamicVerifyStartSchema = siteKeySchema.extend({
   method: z.enum(["dns_txt", "well_known"]).default("dns_txt"),
 });
 
+export function fetchDynamicStatus(options: CallOptions = {}) {
+  return request(z.object({ enabled: z.boolean(), ready: z.boolean().optional() }), {
+    path: "/api/v1/registry/status", method: "GET", timeoutMs: STATUS_TIMEOUT_MS,
+  }, options);
+}
+
 export function listDynamicSites(options: CallOptions = {}) {
   return request(z.array(dynamicWebsiteSchema), { path: "/api/v1/registry/websites", method: "GET", timeoutMs: STATUS_TIMEOUT_MS }, options);
 }
@@ -762,14 +770,18 @@ export function startDynamicVerification(data: z.infer<typeof dynamicVerifyStart
 }
 
 export function completeDynamicVerification(data: z.infer<typeof siteKeySchema>, options: CallOptions = {}) {
-  return request(dynamicVerifyCompleteSchema, { path: "/api/v1/registry/verify/complete", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
+  return request(dynamicVerifyCompleteSchema, { path: "/api/v1/registry/verify/complete", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options);
 }
 
 export function revokeDynamicSite(data: z.infer<typeof siteKeySchema>, options: CallOptions = {}) {
   return request(dynamicWebsiteSchema, { path: "/api/v1/registry/revoke", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
 }
 
-export function inspectDynamicSite(data: z.infer<typeof inspectionRequestSchema>, options: CallOptions = {}) {
+export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
+  permission_confirmed: z.boolean().default(false),
+});
+
+export function inspectDynamicSite(data: z.infer<typeof dynamicInspectionRequestSchema>, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
     request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options));
 }

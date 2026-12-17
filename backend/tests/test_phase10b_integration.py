@@ -3,9 +3,8 @@
 Authorisation logic is tested with injected DNS (no internet needed). The
 API tests drive the real FastAPI app and a real Chromium against a loopback
 fixture server; only DNS *answers* are stubbed, at the same seams production
-uses (system resolver / `Policy` resolver). The production-success path
-against a genuinely public host runs in `deploy/check_dynamic.py` inside
-Docker (see the `containers` CI job).
+uses (system resolver / `Policy` resolver). Docker checks the optional proxy
+with no external target by default.
 """
 
 import asyncio
@@ -244,7 +243,7 @@ def _fake_getaddrinfo(ip: str):
 
 def test_fetch_well_known_pins_public_ip_and_sends_sni(monkeypatch) -> None:
     monkeypatch.setattr(
-        verification_module.socket, "getaddrinfo", _fake_getaddrinfo(PUBLIC_IP)
+        egress_proxy.socket, "getaddrinfo", _fake_getaddrinfo(PUBLIC_IP)
     )
     seen = {}
 
@@ -266,7 +265,7 @@ def test_fetch_well_known_pins_public_ip_and_sends_sni(monkeypatch) -> None:
 
 def test_fetch_well_known_refuses_private_resolution_before_connecting(monkeypatch) -> None:
     monkeypatch.setattr(
-        verification_module.socket, "getaddrinfo", _fake_getaddrinfo("127.0.0.1")
+        egress_proxy.socket, "getaddrinfo", _fake_getaddrinfo("127.0.0.1")
     )
     called = False
 
@@ -285,7 +284,7 @@ def test_fetch_well_known_refuses_private_resolution_before_connecting(monkeypat
 
 def test_verify_challenge_well_known_with_default_fetcher(monkeypatch) -> None:
     monkeypatch.setattr(
-        verification_module.socket, "getaddrinfo", _fake_getaddrinfo(PUBLIC_IP)
+        egress_proxy.socket, "getaddrinfo", _fake_getaddrinfo(PUBLIC_IP)
     )
     challenge = create_challenge("w" * 32, "example.com", "well_known")
 
@@ -435,6 +434,11 @@ class _FixtureHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self) -> None:
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/details.html")
+            self.end_headers()
+            return
         body = INDEX_HTML if self.path == "/" else DETAILS_HTML if self.path == "/details.html" else b"nf"
         self.send_response(200 if self.path in {"/", "/details.html"} else 404)
         self.send_header("Content-Type", "text/html")
@@ -484,7 +488,7 @@ def test_dynamic_inspect_disabled_without_egress_flag(tmp_path: Path, monkeypatc
             assert reg.status_code == 200
             inspected = await client.post(
                 "/api/v1/registry/inspect",
-                json={"id": reg.json()["id"], "mobile": False, "generate_tests": False},
+                json={"id": reg.json()["id"], "mobile": False, "generate_tests": False, "permission_confirmed": True},
                 headers=_headers(),
             )
             assert inspected.status_code == 403
@@ -528,10 +532,12 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
                 assert reg.status_code == 200
                 site_id = reg.json()["id"]
 
+                denied = await client.post("/api/v1/registry/inspect", json={"id": site_id})
+                assert denied.status_code == 403 and "permission" in denied.json()["detail"]
                 # 1) Unverified public-passive inspection: passive root only.
                 inspected = await client.post(
                     "/api/v1/registry/inspect",
-                    json={"id": site_id, "mobile": False, "generate_tests": False},
+                    json={"id": site_id, "mobile": False, "generate_tests": False, "permission_confirmed": True},
                     headers=_headers(),
                 )
                 assert inspected.status_code == 200, inspected.text
@@ -560,13 +566,14 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
 
                 inspected = await client.post(
                     "/api/v1/registry/inspect",
-                    json={"id": site_id, "mobile": False, "generate_tests": False},
+                    json={"id": site_id, "mobile": False, "generate_tests": False, "permission_confirmed": True},
                     headers=_headers(),
                 )
                 assert inspected.status_code == 200, inspected.text
                 report = inspected.json()
-                urls = {node["url"] for node in report["graph"]["nodes"]}
-                assert any(url.endswith("/details.html") for url in urls)
+                assert [node["state"] for node in report["graph"]["nodes"]] == ["scanned", "scanned"]
+                assert report["graph"]["nodes"][1]["url"].endswith("/details.html")
+                assert report["requests_used"] == 2
 
         asyncio.run(_run())
     finally:
@@ -591,7 +598,7 @@ def test_dynamic_inspect_blocks_private_dns_through_api(tmp_path: Path, monkeypa
             assert reg.status_code == 200
             inspected = await client.post(
                 "/api/v1/registry/inspect",
-                json={"id": reg.json()["id"], "mobile": False, "generate_tests": False},
+                json={"id": reg.json()["id"], "mobile": False, "generate_tests": False, "permission_confirmed": True},
                 headers=_headers(),
             )
             assert inspected.status_code == 403
@@ -662,3 +669,19 @@ def test_dynamic_inspect_unknown_website_is_404(tmp_path: Path, monkeypatch) -> 
             assert inspected.status_code == 404
 
     asyncio.run(_run())
+
+def test_following_a_same_origin_document_redirect_renders_the_final_page() -> None:
+    from app.inspection import inspect_root
+
+    server, fixture_origin = _start_fixture()
+    target = Target(parse_url(fixture_origin + "/redirect"), ipaddress.IPv4Address("127.0.0.1"))
+    try:
+        report = asyncio.run(inspect_root(target, follow_redirects=True, generate_tests=True))
+        assert report.page.url == fixture_origin + "/details.html"
+        assert report.page.title == "Details"
+        assert report.requests_used == 2
+        assert report.suite is None
+        assert report.unsupported_checks == ["To export a test, inspect the final entry URL directly."]
+    finally:
+        server.shutdown()
+        server.server_close()

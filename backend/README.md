@@ -114,6 +114,23 @@ limit, so allow a minute between batches of five requests.
 The API keeps no history. Treat reports and screenshots as sensitive. Stop both
 servers with **Ctrl+C** when done.
 
+## Private dynamic inspections
+
+The authenticated gateway provides the `/api/v1/registry/*` endpoints to the
+private workbench. Register a public origin with `POST /api/v1/registry/register`.
+Inspect by registration ID using `POST /api/v1/registry/inspect` with
+`permission_confirmed: true` for an unverified registration. Use the DNS TXT or
+HTTPS file challenge to establish ownership. Verified registrations allow up to
+two same-origin linked documents after the entry page. The whole inspection
+shares one request budget. Revoking a registration cancels an active inspection
+and refuses subsequent requests for that ID.
+
+The status route reports whether the dynamic overlay is enabled and whether
+the proxy accepts a connection. A live report carries entry-page evidence,
+per-page graph states, and explicit failed or unsupported checks. Dynamic
+entry redirects are limited to the pinned same origin. For the private stack
+and a scoped smoke test, see [Azure deployment](../docs/deployment.md).
+
 ## Generate regression tests
 
 The **regression fixture** in `fixture/regression/` ships two trees — `buggy/`
@@ -339,8 +356,9 @@ completely unchanged against the corrected build.
   Wildcards, credentials and IPv6 literals are unsupported. Restart after changing
   settings. Clients cannot change the list.
 - Each scan, crawl or simulation stays on its original origin, even if others are approved.
-  Only GET and HEAD are sent. Redirects, extra navigations within a visit, frames, service workers,
-  WebSockets and compressed responses are blocked. Supply the final page URL.
+  Only GET and HEAD are sent. Dynamic inspections can follow up to three same-origin entry
+  redirects. Supply the final URL for other redirects. Extra document navigations, frames,
+  service workers, WebSockets and compressed responses are blocked.
   Third-party assets and some apps that detect offline mode may render differently.
   Late activity after capture can be missed.
 - Requests must come from loopback. Browser submissions are disabled. Use one

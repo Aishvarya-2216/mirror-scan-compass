@@ -181,13 +181,12 @@ jobs:
         run: |
           docker compose exec -T scanner sh -c 'echo "Scanner idle bytes $(cat /sys/fs/cgroup/memory.current)"'
           docker compose exec -T scanner python - < deploy/check_container.py
-      - name: Verify dynamic registration, DNS verification and live inspect via egress proxy
-        # Real public target (example.com) inspected by the containerised
-        # scanner through the policy-enforcing egress proxy. The static
-        # origin allowlist is empty, so success proves scan-specific
-        # dynamic authorisation. Requires runner internet egress.
+      - name: Verify overlay access policy without external targets
         run: |
           docker compose -f compose.yaml -f deploy/egress-proxy.yaml exec -T scanner python - < deploy/check_dynamic.py
+          test -z "$(docker port "$(docker compose -f compose.yaml -f deploy/egress-proxy.yaml ps -q egress-proxy)")"
+          test "$(docker network inspect mirror_proxy-link --format '{{.Internal}}')" = true
+          test "$(docker inspect "$(docker compose ps -q web)" --format '{{len .NetworkSettings.Networks}}')" = 2
       - name: Verify synthetic approval and mobile evidence with networking off
         run: |
           docker run --rm -i --init --network none --cap-drop ALL \
@@ -207,6 +206,6 @@ jobs:
         if: always()
         run: docker compose exec -T scanner sh -c 'echo "Scanner memory peak bytes $(cat /sys/fs/cgroup/memory.peak)"'
       - if: failure()
-        run: docker compose logs --tail=40
+        run: docker compose -f compose.yaml -f deploy/egress-proxy.yaml logs --tail=40
       - if: always()
         run: docker compose -f compose.yaml -f deploy/egress-proxy.yaml down -v

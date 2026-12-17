@@ -3,15 +3,58 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import ipaddress
 import os
 import socket
+from time import time
 from dataclasses import dataclass
 from typing import Callable
 
 import httpx
 
 from .url_safety import UnsafeUrlError, canonicalise_public_url, is_public_ip
+
+
+DNS_ORIGIN = "https://dns.google"
+PROXY_LIFETIME_SECONDS = 30
+MAX_PROXY_BYTES = 9 * 1024 * 1024
+MAX_PROXY_CONNECTIONS = 12
+
+
+def scoped_proxy(url: str, origin: str, pin: str = "-") -> httpx.Proxy:
+    """Authenticate a short-lived, exact-origin grant to the internal proxy."""
+    key = os.environ.get("MIRROR_SERVICE_TOKEN", "")
+    if not key:
+        raise ValueError("Dynamic egress requires the private service token.")
+    expiry = int(time()) + PROXY_LIFETIME_SECONDS
+    signature = _proxy_signature(key, origin, pin, expiry)
+    return httpx.Proxy(url, headers={"Proxy-Authorization": f"Mirror {pin} {expiry} {signature}"})
+
+
+def _proxy_signature(key: str, origin: str, pin: str, expiry: int) -> str:
+    message = f"mirror-egress-v1 {origin} {pin} {expiry}".encode()
+    return hmac.digest(key.encode(), message, "sha256").hex()
+
+
+def _authorized_pin(key: str, authority: str, authorization: str) -> str:
+    try:
+        scheme, pin, expiry_text, signature = authorization.split()
+        expiry = int(expiry_text)
+        if (
+            not key or scheme != "Mirror" or not signature.isascii()
+            or not time() < expiry <= time() + PROXY_LIFETIME_SECONDS
+            or not hmac.compare_digest(signature, _proxy_signature(key, authority, pin, expiry))
+        ):
+            raise ValueError
+        if pin == "-" and authority == DNS_ORIGIN:
+            return "-"
+        address = ipaddress.IPv4Address(pin)
+        if not is_public_ip(address):
+            raise ValueError
+        return str(address)
+    except ValueError as exc:
+        raise EgressBlockedError("Invalid or expired proxy authorization.") from exc
 
 
 class EgressBlockedError(PermissionError):
@@ -45,7 +88,7 @@ def _doh_ip_addresses(
             timeout=10.0,
             follow_redirects=False,
             trust_env=False,
-            proxy=proxy_url,
+            proxy=scoped_proxy(proxy_url, DNS_ORIGIN) if proxy_url else None,
             transport=transport,
         ) as client:
             for record_type, expected in (("A", 1), ("AAAA", 28)):
@@ -161,108 +204,135 @@ class EgressPolicy:
 
 
 async def _relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    try:
-        while True:
-            chunk = await reader.read(16384)
-            if not chunk:
-                break
-            writer.write(chunk)
-            await writer.drain()
-    except (OSError, asyncio.CancelledError):
-        pass
-    finally:
-        try:
-            writer.close()
-        except OSError:
-            pass
+    sent = 0
+    while chunk := await reader.read(16384):
+        sent += len(chunk)
+        if sent > MAX_PROXY_BYTES:
+            return
+        writer.write(chunk)
+        await writer.drain()
 
 
 async def handle_proxy_client(
-    client_reader: asyncio.StreamReader,
-    client_writer: asyncio.StreamWriter,
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
     policy: EgressPolicy,
+    key: str,
 ) -> None:
-    remote_writer: asyncio.StreamWriter | None = None
+    upstream_writer: asyncio.StreamWriter | None = None
+    established = False
     try:
-        raw_head = await asyncio.wait_for(client_reader.readuntil(b"\r\n\r\n"), timeout=10.0)
-        lines = raw_head.decode("latin-1").split("\r\n")
-        request_line = lines[0].split(" ", 2)
-        if len(request_line) != 3:
-            client_writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
-            await client_writer.drain()
-            return
-        method, target, _ = request_line
-        if method == "CONNECT":
-            host = target.split(":", 1)[0]
-            decision = policy.validate_destination(f"https://{host}/", require_https=True)
-            remote_reader, upstream_writer = await asyncio.wait_for(
-                asyncio.open_connection(decision.pinned_ip, decision.port), timeout=10.0
+        async with asyncio.timeout(PROXY_LIFETIME_SECONDS):
+            raw_head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+            line, *header_lines, _, _ = raw_head.decode("ascii").split("\r\n")
+            method, target, version = line.split(" ")
+            if version != "HTTP/1.1":
+                raise ValueError("Invalid HTTP version.")
+            headers: dict[str, str] = {}
+            for line in header_lines:
+                name, value = line.split(":", 1)
+                if name.lower() in headers:
+                    raise ValueError("Duplicate proxy request header.")
+                headers[name.lower()] = value.strip()
+
+            if method == "CONNECT":
+                host, port = target.split(":")
+                if port != "443":
+                    raise EgressBlockedError("Only HTTPS tunnels on port 443 are allowed.")
+                canonical = canonicalise_public_url(f"https://{host}/", require_https=True)
+                if target != f"{canonical.host}:443":
+                    raise ValueError("Invalid tunnel authority.")
+            elif method in {"GET", "HEAD"}:
+                canonical = canonicalise_public_url(target)
+                if canonical.scheme != "http" or httpx.URL(target).fragment:
+                    raise ValueError("Invalid HTTP proxy target.")
+            else:
+                raise EgressBlockedError("Method denied by proxy policy.")
+
+            pin = _authorized_pin(key, canonical.origin, headers.get("proxy-authorization", ""))
+            if pin == "-":
+                decision = await asyncio.to_thread(policy.validate_destination, DNS_ORIGIN)
+                if decision.pinned_ipv4 is None:
+                    raise EgressBlockedError("No public IPv4 address for DNS resolver.")
+                pin = decision.pinned_ipv4
+            port_number = 443 if method == "CONNECT" else 80
+            upstream, remote = await asyncio.wait_for(
+                asyncio.open_connection(pin, port_number), 5
             )
-            remote_writer = upstream_writer
-            client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            await client_writer.drain()
-            await asyncio.gather(
-                _relay(client_reader, upstream_writer),
-                _relay(remote_reader, client_writer),
-            )
-        elif method in {"GET", "HEAD"}:
-            # Absolute-form GET/HEAD is the plain-HTTP proxy form. An https
-            # target sent this way would put plaintext on a TLS port, so
-            # reject it here; HTTPS clients must use CONNECT instead.
-            if not target.lower().startswith("http://"):
-                client_writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
-                await client_writer.drain()
-                return
-            decision = policy.validate_destination(target)
-            remote_reader, upstream_writer = await asyncio.wait_for(
-                asyncio.open_connection(decision.pinned_ip, decision.port), timeout=10.0
-            )
-            remote_writer = upstream_writer
-            upstream_writer.write(raw_head)
-            await upstream_writer.drain()
-            await _relay(remote_reader, client_writer)
-        else:
-            client_writer.write(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
-            await client_writer.drain()
-    except EgressBlockedError:
-        client_writer.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
-        await client_writer.drain()
-    except (asyncio.TimeoutError, OSError, ValueError):
-        try:
-            client_writer.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
-            await client_writer.drain()
-        except OSError:
-            pass
-    finally:
-        for w in (client_writer, remote_writer):
-            if w is not None:
+            upstream_writer = remote
+            established = True
+            if method == "CONNECT":
+                writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                await writer.drain()
+                # A client disconnect or transfer limit closes both sides.
+                relays = (
+                    asyncio.create_task(_relay(reader, remote)),
+                    asyncio.create_task(_relay(upstream, writer)),
+                )
                 try:
-                    w.close()
-                except OSError:
-                    pass
+                    await asyncio.wait(relays, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for task in relays:
+                        task.cancel()
+                    await asyncio.gather(*relays, return_exceptions=True)
+            else:
+                # Build origin-form GET/HEAD. Proxy authorization and arbitrary
+                # client headers must never reach the public origin.
+                path = httpx.URL(canonical.url).raw_path
+                remote.write(
+                    method.encode() + b" " + path + b" HTTP/1.1\r\nHost: "
+                    + canonical.host.encode()
+                    + b"\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+                )
+                await remote.drain()
+                await _relay(upstream, writer)
+    except asyncio.IncompleteReadError:
+        pass  # TCP health probe or disconnected client.
+    except (EgressBlockedError, TimeoutError, OSError, ValueError, asyncio.LimitOverrunError) as exc:
+        if not established:
+            status = (
+                b"403 Forbidden" if isinstance(exc, EgressBlockedError)
+                else b"400 Bad Request" if isinstance(exc, (ValueError, asyncio.LimitOverrunError))
+                else b"502 Bad Gateway"
+            )
+            writer.write(b"HTTP/1.1 " + status + b"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    finally:
+        writer.close()
+        if upstream_writer is not None:
+            upstream_writer.close()
 
 
 async def serve_egress_proxy(
-    host: str = "0.0.0.0", port: int = 8888, policy: EgressPolicy | None = None
+    host: str = "0.0.0.0",
+    port: int = 8888,
+    policy: EgressPolicy | None = None,
+    *,
+    key: str = "",
 ) -> asyncio.Server:
     active_policy = policy or EgressPolicy()
-    return await asyncio.start_server(
-        lambda r, w: handle_proxy_client(r, w, active_policy),
-        host=host,
-        port=port,
-    )
+    active = 0
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal active
+        if active >= MAX_PROXY_CONNECTIONS:
+            writer.close()
+            return
+        active += 1
+        try:
+            await handle_proxy_client(reader, writer, active_policy, key)
+        finally:
+            active -= 1
+
+    return await asyncio.start_server(handle, host=host, port=port, limit=8192)
 
 
 if __name__ == "__main__":
-    import asyncio as _asyncio
-    import os
-
     async def _main() -> None:
-        server = await serve_egress_proxy(
-            host=os.getenv("MIRROR_PROXY_HOST", "0.0.0.0"),
-            port=int(os.getenv("MIRROR_PROXY_PORT", "8888")),
-        )
+        key = os.environ["MIRROR_SERVICE_TOKEN"]
+        if not key:
+            raise ValueError("Egress proxy requires the private service token.")
+        server = await serve_egress_proxy(key=key)
         async with server:
             await server.serve_forever()
 
-    _asyncio.run(_main())
+    asyncio.run(_main())
