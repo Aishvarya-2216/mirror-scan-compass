@@ -683,6 +683,13 @@ const inspectionSchema = z.object({
   limitations: z.array(z.string()),
   failed_checks: z.array(z.string()).optional(),
   unsupported_checks: z.array(z.string()).optional(),
+  approved_dependency_origins: z.array(z.string()).optional(),
+  rendering: z.object({
+    status: z.enum(["settled", "partial", "incomplete"]),
+    waited_ms: z.number().int().nonnegative(),
+    load_event_ms: z.number().int().nonnegative().nullable(),
+    reasons: z.array(z.string()),
+  }).nullable().optional(),
   findings: z.array(bugFindingSchema),
 });
 export type Inspection = z.infer<typeof inspectionSchema>;
@@ -779,6 +786,8 @@ export function revokeDynamicSite(data: z.infer<typeof siteKeySchema>, options: 
 
 export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   permission_confirmed: z.boolean().default(false),
+  dependency_origins: z.array(z.string().min(1).max(266)).max(5).optional(),
+  dependencies_confirmed: z.boolean().optional(),
 });
 
 export function inspectDynamicSite(data: z.infer<typeof dynamicInspectionRequestSchema>, options: CallOptions = {}) {

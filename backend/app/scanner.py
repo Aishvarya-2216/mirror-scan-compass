@@ -3,8 +3,8 @@
 import asyncio
 import base64
 import os
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from time import perf_counter
 from typing import Literal, overload
 
@@ -22,7 +22,7 @@ from playwright.async_api import Error as BrowserError
 
 from .egress_proxy import scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
-from .network import Budget, Network
+from .network import MAX_CONNECTIONS, Budget, DependencyClient, Network
 from .policy import Target, origin
 
 MAX_EVENTS = 50
@@ -56,7 +56,8 @@ LINKS_SCRIPT = """
 
 @overload
 async def observe(
-    page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0
+    page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0,
+    after_dom_ready: Callable[[], Awaitable[None]] | None = None,
 ) -> PageObservation: ...
 
 
@@ -67,7 +68,8 @@ async def observe(
 
 
 async def observe(
-    page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0
+    page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0,
+    after_dom_ready: Callable[[], Awaitable[None]] | None = None,
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -99,7 +101,9 @@ async def observe(
     page.on("response", on_response)
     started = perf_counter()
     try:
-        response = await page.goto(network.document_url, wait_until="load")
+        response = await page.goto(
+            network.document_url, wait_until="domcontentloaded" if after_dom_ready else "load",
+        )
     except BrowserError as exc:
         if network.navigation_error:
             raise network.navigation_error from exc
@@ -108,7 +112,9 @@ async def observe(
     if response is None:
         raise BrowserError("Navigation returned no HTTP response.")
 
-    if settle_ms:
+    if after_dom_ready:
+        await after_dom_ready()
+    elif settle_ms:
         # Only the passive inspection path requests a short, fixed observation
         # window for delayed hydration. All network gates remain in force.
         await asyncio.sleep(min(MAX_SETTLE_MS, settle_ms) / 1000)
@@ -183,38 +189,52 @@ async def strip_cookie(request: httpx.Request) -> None:
     request.headers.pop("cookie", None)
 
 
-@asynccontextmanager
-async def open_page(
-    browser: Browser, target: Target, budget: Budget, *, mobile: bool = False
-) -> AsyncIterator[tuple[Page, Network]]:
-    """Isolate cookies, storage and route handlers on every visit."""
-    # Public destinations may be routed through the policy-enforcing egress
-    # proxy (which can reach the internet while the scanner network cannot).
-    # Loopback fixtures are never proxied: they are connection-pinned directly.
-    proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
+def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
     proxy = (
         scoped_proxy(proxy_url, origin(target.url), str(target.address))
         if proxy_url and not target.address.is_loopback
         else None
     )
-    async with (
+    return DependencyClient(
+        target,
         httpx.AsyncClient(
             trust_env=False,
             timeout=5,
-            limits=httpx.Limits(max_connections=6),
+            limits=httpx.Limits(max_connections=MAX_CONNECTIONS),
             proxy=proxy,
             event_hooks={"request": [strip_cookie]},
-        ) as client,
-        await browser.new_context(
+        ),
+        proxy is not None,
+    )
+
+
+@asynccontextmanager
+async def open_page(
+    browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
+    dependencies: tuple[Target, ...] = (),
+) -> AsyncIterator[tuple[Page, Network]]:
+    """Isolate cookies, storage and route handlers on every visit."""
+    proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
+    async with AsyncExitStack() as stack:
+        primary = target_client(target, proxy_url)
+        await stack.enter_async_context(primary.client)
+        approved = {}
+        for dependency in dependencies:
+            scoped = target_client(dependency, proxy_url)
+            await stack.enter_async_context(scoped.client)
+            approved[origin(dependency.url)] = scoped
+        context = await stack.enter_async_context(await browser.new_context(
             offline=True,
             service_workers="block",
             accept_downloads=False,
             viewport={"width": 390, "height": 844} if mobile else VIEWPORT,
             is_mobile=mobile,
             has_touch=mobile,
-        ) as context,
-    ):
-        network = Network(target, client, budget, via_proxy=proxy is not None)
+        ))
+        network = Network(
+            target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
+        )
+        stack.push_async_callback(network.close)
         context.set_default_timeout(10_000)
         await context.route("**/*", network.handle)
         await context.route_web_socket("**/*", network.block_websocket)

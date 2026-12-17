@@ -1,0 +1,91 @@
+"""Observe SPA readiness within the scan deadline using only browser evidence."""
+
+import asyncio
+from time import monotonic
+from typing import Literal
+
+from playwright.async_api import Page
+from pydantic import BaseModel
+
+from .network import Network
+
+POLL_SECONDS = 0.15
+QUIET_SECONDS = 0.45
+ENTRY_WINDOW_MS = 4_500
+LINK_WINDOW_MS = 1_000
+
+READINESS_SCRIPT = r"""
+() => {
+    const body = document.body;
+    const visible = element => {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 &&
+            getComputedStyle(element).visibility === 'visible';
+    };
+    const text = body?.innerText.trim() ?? '';
+    const onlyLoading = /^(loading|please wait|initiali[sz]ing|starting)(?:\s+(?:your\s+)?(?:app|dashboard|workspace|session))?[\s.…!]*$/i.test(text);
+    const marker = [...document.querySelectorAll(
+        '[aria-busy="true"], [role="progressbar"], .loading, .loading-screen, .spinner, [data-loading="true"]'
+    )].slice(0, 64).some(visible);
+    const visibleMedia = [...document.querySelectorAll('img, video, canvas, svg')]
+        .slice(0, 64).some(element => visible(element) &&
+            (!element.matches('img') || element.naturalWidth > 0));
+    const navigation = performance.getEntriesByType('navigation')[0];
+    return {
+        loading: onlyLoading || marker,
+        content: (!onlyLoading && Boolean(text)) || visibleMedia,
+        loadEvent: navigation?.loadEventEnd > 0 ? Math.round(navigation.loadEventEnd) : null
+    };
+}
+"""
+
+
+class Rendering(BaseModel):
+    status: Literal["settled", "partial", "incomplete"]
+    waited_ms: int
+    load_event_ms: int | None
+    reasons: list[str]
+
+
+async def observe_rendering(page: Page, network: Network, window_ms: int) -> Rendering:
+    started = monotonic()
+    deadline = started + window_ms / 1000
+    stable_since: float | None = None
+    sample = {"loading": False, "content": False, "loadEvent": None}
+    settled = False
+    try:
+        async with asyncio.timeout_at(asyncio.get_running_loop().time() + window_ms / 1000):
+            while True:
+                sample = await page.evaluate(READINESS_SCRIPT)
+                now = monotonic()
+                if sample["content"] and not sample["loading"] and not network.in_flight:
+                    if stable_since is None:
+                        stable_since = now
+                    quiet = now - max(stable_since, network.last_activity)
+                    # Allow the app to begin hydration before accepting a quiet window.
+                    if quiet >= QUIET_SECONDS and (now - started) >= min(window_ms / 2000, 1.05):
+                        settled = True
+                        break
+                else:
+                    stable_since = None
+                await asyncio.sleep(min(POLL_SECONDS, max(0, deadline - now)))
+    except TimeoutError:
+        pass
+
+    reasons = []
+    if sample["loading"]:
+        reasons.append("A loading indicator was still visible when the observation window ended.")
+    if not sample["content"]:
+        reasons.append("The page showed no visible content beyond its loading state.")
+    if network.in_flight:
+        reasons.append("Resource requests were still active at capture.")
+    if not settled and not reasons:
+        reasons.append("The page did not reach a quiet render window before capture.")
+    if sample["loadEvent"] is None:
+        reasons.append("The browser load event had not completed by the readiness check.")
+    return Rendering(
+        status="incomplete" if not settled else "partial" if reasons else "settled",
+        waited_ms=round((monotonic() - started) * 1000),
+        load_event_ms=sample["loadEvent"],
+        reasons=reasons,
+    )

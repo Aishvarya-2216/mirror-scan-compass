@@ -12,7 +12,9 @@ import httpx
 
 from .egress_proxy import EgressBlockedError, EgressPolicy, default_dns_resolver
 from .models import MAX_URL_LENGTH
+from .url_safety import UnsafeUrlError, canonicalise_public_url
 
+MAX_DEPENDENCY_ORIGINS = 5
 ORIGIN_PATTERN = r"(?ai)https?://[a-z0-9.-]+(?::[0-9]{1,5})?"
 # Azure's platform services use this address even though it looks public.
 AZURE_PLATFORM_IP = ipaddress.IPv4Address("168.63.129.16")
@@ -47,6 +49,22 @@ def parse_url(raw: str) -> httpx.URL:
 
 def origin(url: httpx.URL) -> str:
     return f"{url.scheme}://{url.netloc.decode('ascii')}"
+
+
+def parse_dependency_origins(entries: list[str], registered_origin: str) -> tuple[httpx.URL, ...]:
+    """Validate the entire explicit allowlist before any DNS lookups."""
+    origins: dict[str, httpx.URL] = {}
+    for entry in entries:
+        if not re.fullmatch(r"(?ai)https://[a-z0-9.-]+(?::443)?/?", entry):
+            raise ValueError("Dependencies require exact public HTTPS origins without paths or queries.")
+        try:
+            canonical = canonicalise_public_url(entry, require_https=True)
+        except UnsafeUrlError as exc:
+            raise ValueError("Dependencies require exact public HTTPS origins.") from exc
+        if canonical.origin == registered_origin:
+            raise ValueError("The registered website is already in scope.")
+        origins[canonical.origin] = httpx.URL(canonical.url)
+    return tuple(origins.values())
 
 
 @dataclass(frozen=True)
@@ -115,6 +133,18 @@ class Policy:
                 "Target does not resolve exclusively to public IPv4 addresses."
             )
         return Target(url, addresses[0])
+
+    async def approve_dependencies(self, urls: tuple[httpx.URL, ...]) -> tuple[Target, ...]:
+        results = await asyncio.gather(*(
+            self.approve_dynamic(url, registered_host=url.host, registered_origin=origin(url))
+            for url in urls
+        ), return_exceptions=True)
+        approved = []
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            approved.append(result)
+        return tuple(approved)
 
     async def approve_dynamic(
         self, url: httpx.URL, *, registered_host: str, registered_origin: str

@@ -85,17 +85,28 @@ appropriate. The screenshot is entry-page evidence.
   for exactly that origin and pin. DNS-over-HTTPS uses a separate grant for
   the fixed resolver. Proxy connections, transfer sizes and lifetime are bounded.
 - Chromium stays offline. The bounded request handler fetches same-origin
-  GET/HEAD resources and strips cookies. The gateway shares one internal
+  GET/HEAD resources and strips cookies. Dynamic inspections can explicitly
+  approve additional public asset origins for one scan. The gateway shares one internal
   network with the web app, while the proxy uses a separate internal network
   with the scanner namespace. The proxy alone joins the dedicated outbound
   network. Keep the dynamic overlay separate from the legacy static
   `deploy/live.yaml` deployment.
-- Dynamic inspection follows up to three same-origin entry redirects. Use the final URL for cross-origin redirects or test export. Cross-origin assets,
-  WebSockets, service workers, form actions and document transitions outside
-  the inspected navigation graph remain blocked. Streamlit evidence is limited
-  to the HTTP-rendered shell when it needs a WebSocket. React and other SPA
-  evidence depends on same-origin resources and rendering within the capture
-  window.
+- Dynamic inspection follows up to three same-origin entry redirects. Use the
+  final URL for cross-origin redirects or test export. WebSockets, service
+  workers, form actions and extra document navigations remain blocked.
+  Streamlit evidence is limited to the HTTP shell when it needs a WebSocket.
+- Use **Dynamic registration → Approved dependencies** to authorize up to five
+  exact HTTPS asset origins for the next inspection. Review the blocked
+  resource list to identify which origins are needed. For example, a site using
+  Google Fonts may require both `https://fonts.googleapis.com` and
+  `https://fonts.gstatic.com`. A public authentication SDK may require the
+  site's exact SDK asset origin. The scanner loads public scripts, styles,
+  fonts and images only. Session APIs, credential submission and dependency
+  redirects remain blocked. Keep the list empty for a same-origin inspection.
+- The readiness check watches visible loading states and resource activity
+  inside a bounded window. The report identifies policy blocks and failed
+  resources that can leave rendering incomplete. It records the load event
+  separately from visual readiness.
 - Cloud releases mount the registry at `/state`. The public GitHub Pages demo
   uses bundled fixtures and works independently of the VM.
 

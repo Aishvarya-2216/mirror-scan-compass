@@ -24,6 +24,7 @@ from .portable_regression import (
     render_combined_portable_spec,
     render_portable_playwright_spec,
 )
+from .readiness import ENTRY_WINDOW_MS, LINK_WINDOW_MS, Rendering, observe_rendering
 from .redaction import redact_text, redact_url
 from .regression.api import RegressionSuite, build_suite
 from .network import MAX_REQUESTS, Budget
@@ -46,6 +47,8 @@ class Inspection(BaseModel):
     findings: list[BugFinding] = Field(default_factory=list)
     failed_checks: list[str] = Field(default_factory=list)
     unsupported_checks: list[str] = Field(default_factory=list)
+    approved_dependency_origins: list[str] = Field(default_factory=list)
+    rendering: Rendering | None = None
 
 
 def passive_suite(page: PageObservation, findings: list[BugFinding]) -> RegressionSuite:
@@ -72,6 +75,7 @@ def passive_suite(page: PageObservation, findings: list[BugFinding]) -> Regressi
 async def inspect_root(
     target: Target, *, mobile: bool = False, generate_tests: bool = False,
     follow_links: bool = False, follow_redirects: bool = False,
+    adaptive_rendering: bool = False, dependencies: tuple[Target, ...] = (),
 ) -> Inspection:
     budget = Budget()
     limitations: list[str] = []
@@ -80,8 +84,9 @@ async def inspect_root(
     blocked: list[str] = []
     findings: dict[str, BugFinding] = {}
     async with browser_session(target) as browser:
-        observation, screenshot, root_findings = await _inspect_page(
-            browser, target, budget, mobile, [], limitations, unsupported_checks, blocked, follow_redirects
+        observation, screenshot, root_findings, rendering = await _inspect_page(
+            browser, target, budget, mobile, [], limitations, unsupported_checks, blocked,
+            follow_redirects, adaptive_rendering, dependencies,
         )
         findings.update((finding.fingerprint, finding) for finding in root_findings)
         start = document_url(target.url)
@@ -106,9 +111,9 @@ async def inspect_root(
                     budget.check_available()
                     child = Target(target.check_request(link), target.address)
                     async with asyncio.timeout(5):
-                        details, _, child_findings = await _inspect_page(
+                        details, _, child_findings, _ = await _inspect_page(
                             browser, child, budget, mobile, [observation.url],
-                            limitations, unsupported_checks, blocked, follow_redirects,
+                            limitations, unsupported_checks, blocked, follow_redirects, adaptive_rendering, dependencies,
                         )
                 except (Blocked, BrowserError, httpx.HTTPError, OSError, TimeoutError) as exc:
                     node.state = "blocked" if isinstance(exc, Blocked) else "failed"
@@ -170,6 +175,8 @@ async def inspect_root(
         failed_checks=failed_checks,
         unsupported_checks=list(dict.fromkeys(unsupported_checks)),
         findings=list(findings.values()),
+        approved_dependency_origins=[origin(item.url) for item in dependencies],
+        rendering=rendering,
     )
 
 
@@ -177,14 +184,24 @@ async def _inspect_page(
     browser: Browser, target: Target, budget: Budget, mobile: bool,
     parent_path: list[str], limitations: list[str],
     unsupported_checks: list[str], blocked: list[str], follow_redirects: bool,
-) -> tuple[PageObservation, bytes | None, list[BugFinding]]:
-    async with open_page(browser, target, budget, mobile=mobile) as (page, network):
+    adaptive_rendering: bool, dependencies: tuple[Target, ...],
+) -> tuple[PageObservation, bytes | None, list[BugFinding], Rendering | None]:
+    async with open_page(browser, target, budget, mobile=mobile, dependencies=dependencies) as (page, network):
+        rendering: Rendering | None = None
+
+        async def observe_after_dom_ready() -> None:
+            nonlocal rendering
+            rendering = await observe_rendering(page, network, LINK_WINDOW_MS if parent_path else ENTRY_WINDOW_MS)
+
         if follow_redirects:
             await network.prepare_document()
         observation = await observe(
-            page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS
+            page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS,
+            after_dom_ready=observe_after_dom_ready if adaptive_rendering else None,
         )
         observation = observation.model_copy(deep=True)
+        if rendering is not None and rendering.load_event_ms is not None:
+            observation.load_duration_ms = rendering.load_event_ms
         links = [
             link for link in internal_links(target, observation.internal_links)
             if link != document_url(httpx.URL(observation.url))
@@ -197,20 +214,36 @@ async def _inspect_page(
         screenshot = None if parent_path else await page.screenshot(type="png")
         target.check_request(page.url)
         incomplete = []
-        if signals.loading and signals.loading.pending:
+        if rendering is None and signals.loading and signals.loading.pending:
             incomplete.append("Loading was still in progress at capture.")
         if any(failure.status_code is None and "ERR_BLOCKED_BY_CLIENT" not in failure.error
                for failure in observation.failed_requests):
-            incomplete.append("Some resource requests failed before receiving an HTTP response.")
-        if not await page.evaluate("() => !!document.body?.innerText.trim()"):
+            reasons = rendering.reasons if rendering is not None else incomplete
+            reasons.append("The browser failed to load one or more resources before receiving a usable response.")
+        if rendering is None and not await page.evaluate("() => !!document.body?.innerText.trim()"):
             incomplete.append("No visible text at capture. Client rendering may be incomplete.")
-        if network.blocked:
+        if rendering is not None:
+            issues = [
+                f"{count} {resource} request{'s' if count > 1 else ''} from {authority} · {reason}"
+                for (resource, authority, reason), count in network.resource_issues.items()
+            ]
+            rendering.reasons.extend(issues[:8])
+            if len(issues) > 8:
+                rendering.reasons.append("See the resource evidence for additional failures.")
+            if network.blocked and not issues:
+                rendering.reasons.append("The browser attempted a resource blocked by the inspection policy.")
+            if rendering.status == "settled" and rendering.reasons:
+                rendering.status = "partial"
+            incomplete.extend(rendering.reasons)
+        elif network.blocked:
             incomplete.append("Requests were blocked by isolation. Rendering may be incomplete.")
         if target.url.host.endswith(".streamlit.app") or any(
             entry.startswith("WebSocket ·") for entry in network.blocked
         ):
             unsupported_checks.append("WebSocket-dependent checks are unavailable. Evidence covers the HTTP-rendered page.")
-        limitations.extend(f"{observation.url}: {message}" for message in incomplete)
+        # The entry has a dedicated rendering card. Record linked-page evidence in limitations.
+        if rendering is None or parent_path:
+            limitations.extend(f"{observation.url}: {message}" for message in incomplete)
         blocked.extend(network.blocked)
         findings = default_engine().run(
             DetectionInput(page=signals, persona="crawler", path=[*parent_path, observation.url])
@@ -222,4 +255,4 @@ async def _inspect_page(
                 finding.verification = VerificationStatus.suspected
                 finding.confidence = Confidence.low
         observation.internal_links = links
-        return observation, screenshot, findings
+        return observation, screenshot, findings, rendering

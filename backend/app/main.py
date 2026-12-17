@@ -46,7 +46,9 @@ from .models import (
 )
 from .personas.engine import simulate
 from .personas.models import MAX_ACTIONS, SimulationRequest, SimulationResult
-from .policy import Blocked, Policy, Target, parse_url
+from .policy import (
+    MAX_DEPENDENCY_ORIGINS, Blocked, Policy, Target, parse_dependency_origins, parse_url,
+)
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .scanner import scan
 from .inspection import Inspection, inspect_root
@@ -134,6 +136,8 @@ class DynamicVerifyStartRequest(BaseModel):
 
 class DynamicInspectionRequest(InspectionRequest):
     permission_confirmed: bool = False
+    dependency_origins: list[str] = Field(default_factory=list, max_length=MAX_DEPENDENCY_ORIGINS)
+    dependencies_confirmed: bool = False
 
 
 class DynamicSiteRef(BaseModel):
@@ -479,6 +483,12 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "Registered URL is not an inspectable origin.") from exc
         if record.verification_status != "verified" and not body.permission_confirmed:
             raise HTTPException(403, "Confirm that you have permission to inspect this website.")
+        if body.dependency_origins and not body.dependencies_confirmed:
+            raise HTTPException(403, "Explicitly approve dependency origins for this inspection.")
+        try:
+            dependency_urls = parse_dependency_origins(body.dependency_origins, record.origin)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         async with scan_slot():
             revoked = asyncio.Event()
             active_inspections[body.id] = revoked
@@ -487,6 +497,7 @@ def create_app() -> FastAPI:
                 target = await policy.approve_dynamic(
                     url, registered_host=record.host, registered_origin=record.origin
                 )
+                dependencies = await policy.approve_dependencies(dependency_urls)
                 refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if refreshed.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
@@ -496,7 +507,7 @@ def create_app() -> FastAPI:
                     target, mobile=body.mobile, generate_tests=body.generate_tests,
                     follow_links=(refreshed.verification_status == "verified"
                                   and refreshed.permitted_mode == "verified_owner"),
-                    follow_redirects=True,
+                    follow_redirects=True, adaptive_rendering=True, dependencies=dependencies,
                 )
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:
