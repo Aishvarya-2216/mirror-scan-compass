@@ -19,7 +19,7 @@ export const Route = createFileRoute("/scan/new/pages")({
 
 function StaticScanWorkbench() {
   return (
-    <AppShell active="scan">
+    <AppShell active="new-scan">
       <PageHeading
         eyebrow="PUBLIC DEMONSTRATION"
         title="Explore a MIRROR report"

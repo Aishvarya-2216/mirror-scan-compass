@@ -114,6 +114,23 @@ limit, so allow a minute between batches of five requests.
 The API keeps no history. Treat reports and screenshots as sensitive. Stop both
 servers with **Ctrl+C** when done.
 
+## Private dynamic inspections
+
+The authenticated gateway provides the `/api/v1/registry/*` endpoints to the
+private workbench. Register a public origin with `POST /api/v1/registry/register`.
+Inspect by registration ID using `POST /api/v1/registry/inspect` with
+`permission_confirmed: true` for an unverified registration. Use the DNS TXT or
+HTTPS file challenge to establish ownership. Verified registrations allow up to
+two same-origin linked documents after the entry page. The whole inspection
+shares one request budget. Revoking a registration cancels an active inspection
+and refuses subsequent requests for that ID.
+
+The status route reports whether the dynamic overlay is enabled and whether
+the proxy accepts a connection. A live report carries entry-page evidence,
+per-page graph states, and explicit failed or unsupported checks. Dynamic
+entry redirects are limited to the pinned same origin. For the private stack
+and a scoped smoke test, see [Azure deployment](../docs/deployment.md).
+
 ## Generate regression tests
 
 The **regression fixture** in `fixture/regression/` ships two trees — `buggy/`
