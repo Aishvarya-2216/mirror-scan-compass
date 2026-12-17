@@ -5,9 +5,11 @@ import { addSite, inspectSite, listSites, revokeSite } from "@/lib/mirror-api";
 import type {
   ApiResult,
   DynamicChallenge,
+  DynamicInspectionInput,
   DynamicWebsite,
   Inspection,
   ManagedSite,
+  ScanHistory,
 } from "@/lib/mirror-backend";
 import { pngDataUrl } from "@/lib/mirror-format";
 import { NavGraph } from "./nav-graph";
@@ -57,10 +59,16 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
         )}
         <fieldset className="flex min-w-0 flex-wrap gap-x-5 text-xs">
           <legend className="font-medium">Inspection settings</legend>
-          <label className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" checked={mobile} onChange={(e) => setMobile(e.target.checked)} />
-            Mobile viewport (390 × 844)
-          </label>
+          {workflow === "legacy" && (
+            <label className="flex min-h-11 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mobile}
+                onChange={(e) => setMobile(e.target.checked)}
+              />
+              Mobile viewport (390 × 844)
+            </label>
+          )}
           <label className="flex min-h-11 items-center gap-2">
             <input
               type="checkbox"
@@ -72,7 +80,11 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
         </fieldset>
       </SectionCard>
       {workflow === "dynamic" ? (
-        <DynamicRegistryPanel onInspect={setReport} mobile={mobile} generate={generate} />
+        <DynamicRegistryPanel
+          onInspect={setReport}
+          generate={generate}
+          suggestions={report?.dependency_suggestions}
+        />
       ) : (
         <LegacyApprovalPanel onInspect={setReport} mobile={mobile} generate={generate} />
       )}
@@ -285,7 +297,11 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
   );
 }
 
-function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelProps) {
+function DynamicRegistryPanel({
+  onInspect,
+  generate,
+  suggestions,
+}: Omit<InspectionPanelProps, "mobile"> & { suggestions?: Inspection["dependency_suggestions"] }) {
   const [websites, setWebsites] = useState<DynamicWebsite[]>([]);
   const [urlInput, setUrlInput] = useState("");
   const [mode, setMode] = useState<"public_passive" | "verified_owner">("public_passive");
@@ -297,7 +313,17 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
   const [inspecting, setInspecting] = useState(false);
   const [permission, setPermission] = useState(false);
   const [dependencyText, setDependencyText] = useState("");
+  const [renderWait, setRenderWait] = useState(4500);
+  const [maxPages, setMaxPages] = useState(3);
+  const [maxDepth, setMaxDepth] = useState(1);
+  const [staging, setStaging] = useState(false);
+  const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
+  const [checkAccessibility, setCheckAccessibility] = useState(false);
+  const [runningSite, setRunningSite] = useState<string | null>(null);
+  const [continuation, setContinuation] = useState<DynamicInspectionInput | null>(null);
+  const [paused, setPaused] = useState(false);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
+  const [history, setHistory] = useState<ScanHistory>();
   const dependencyOrigins = dependencyText
     .split("\n")
     .map((value) => value.trim())
@@ -361,20 +387,82 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
     };
   }, [reload, run]);
 
-  function handleRegister(e: React.FormEvent) {
-    e.preventDefault();
+  async function refreshHistory(signal: AbortSignal) {
+    if (!Object.hasOwn(mirrorApi, "listScanHistory")) return;
+    const result = await mirrorApi.listScanHistory({ signal });
+    if (!signal.aborted) {
+      if (result.ok) setHistory(result.data);
+      else setError(result.error.message);
+    }
+  }
+
+  async function inspect(data: DynamicInspectionInput, signal: AbortSignal) {
+    setInspecting(true);
+    setRunningSite(data.id);
+    setPaused(false);
+    setStaging(false);
+    setPermission(false);
+    setDependencyText("");
+    setDependenciesConfirmed(false);
+    if (!data.resume_token) {
+      setContinuation(null);
+      onInspect(undefined);
+    }
+    const res = await mirrorApi.inspectDynamicSite({ data, signal });
+    if (signal.aborted) return;
+    if (res.ok) {
+      onInspect(res.data);
+      setContinuation(
+        res.data.resume_token ? { ...data, resume_token: res.data.resume_token } : null,
+      );
+      setStatusMsg(
+        res.data.resume_token
+          ? "Partial coverage. You can resume inspection."
+          : "Inspection finished. View coverage and evidence below.",
+      );
+      if (history !== undefined) await refreshHistory(signal);
+    } else setError(res.error.message);
+  }
+
+  function inspectWebsite(website: DynamicWebsite, signal: AbortSignal, quick = false) {
+    return inspect(
+      {
+        id: website.id,
+        mobile: viewport === "mobile",
+        generate_tests: generate,
+        permission_confirmed: permission,
+        ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
+        ...(viewport === "tablet" ? { device: "tablet" as const } : {}),
+        ...(checkAccessibility ? { check_accessibility: true } : {}),
+        ...(maxPages !== 3 ? { max_pages: maxPages } : {}),
+        ...(maxDepth !== 1 ? { max_depth: maxDepth } : {}),
+        ...(!quick && staging && website.verification_status === "verified"
+          ? { staging_confirmed: true }
+          : {}),
+        ...(!quick && dependencyOrigins.length > 0
+          ? { dependency_origins: dependencyOrigins, dependencies_confirmed: dependenciesConfirmed }
+          : {}),
+      },
+      signal,
+    );
+  }
+
+  function handleRegister(quick = false) {
+    if (quick && (!enabled || !permission || mode !== "public_passive")) return;
     void run(async (signal) => {
       const res = await mirrorApi.registerDynamicSite({
         data: { url: urlInput.trim(), requested_mode: mode },
         signal,
       });
       if (signal.aborted) return;
-      if (!res.ok) setError(res.error.message);
-      else {
-        setUrlInput("");
-        setStatusMsg(`Registered ${res.data.canonical_url}.`);
-        await reload(signal);
+      if (!res.ok) {
+        setError(res.error.message);
+        return;
       }
+      setUrlInput("");
+      setStatusMsg(`Registered ${res.data.canonical_url}.`);
+      if (quick) await inspectWebsite(res.data, signal, true);
+      if (!signal.aborted) await reload(signal);
     });
   }
 
@@ -400,7 +488,24 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
           }[availability]
         }
       </p>
-      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={handleRegister}>
+      {enabled && (
+        <label className="flex min-h-11 items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={permission}
+            disabled={busy}
+            onChange={(event) => setPermission(event.target.checked)}
+          />
+          I have permission to inspect the URL I enter or the website I select.
+        </label>
+      )}
+      <form
+        className="flex flex-col gap-2 sm:flex-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          handleRegister();
+        }}
+      >
         <input
           aria-label="Dynamic website URL"
           type="url"
@@ -423,6 +528,18 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
         <button type="submit" className={primary} disabled={busy || !urlInput.trim()}>
           Register URL
         </button>
+        {enabled && mode === "public_passive" && (
+          <button
+            type="button"
+            className={button}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity()) handleRegister(true);
+            }}
+            disabled={busy || !urlInput.trim() || !permission}
+          >
+            Register and inspect
+          </button>
+        )}
       </form>
       <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
         Ownership verification method
@@ -437,15 +554,46 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
         </select>
       </label>
       {enabled && (
-        <label className="flex min-h-11 items-center gap-2 text-xs">
-          <input
-            type="checkbox"
-            checked={permission}
+        <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
+          Maximum render wait
+          <select
+            className="min-h-11 rounded-lg border border-border bg-background px-3"
+            value={renderWait}
             disabled={busy}
-            onChange={(event) => setPermission(event.target.checked)}
-          />
-          I have permission to run the next inspection on the website I select.
+            onChange={(event) => setRenderWait(Number(event.target.value))}
+          >
+            <option value={4500}>4.5 seconds</option>
+            <option value={10000}>10 seconds</option>
+            <option value={20000}>20 seconds</option>
+            <option value={30000}>30 seconds</option>
+          </select>
         </label>
+      )}
+      {enabled && (
+        <div className="flex flex-wrap gap-x-5 text-xs">
+          <label className="flex min-h-11 items-center gap-2">
+            Viewport
+            <select
+              value={viewport}
+              onChange={(event) => setViewport(event.target.value as typeof viewport)}
+              disabled={busy}
+              className="min-h-11 rounded-lg border border-border bg-background px-2"
+            >
+              <option value="desktop">Desktop (1440 × 900)</option>
+              <option value="tablet">Tablet (820 × 1180)</option>
+              <option value="mobile">Mobile (390 × 844)</option>
+            </select>
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={checkAccessibility}
+              disabled={busy}
+              onChange={(event) => setCheckAccessibility(event.target.checked)}
+            />
+            Run axe-core accessibility checks
+          </label>
+        </div>
       )}
       {enabled && (
         <details className="min-w-0 space-y-3 rounded-lg border border-border p-3">
@@ -470,6 +618,36 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
               }}
             />
           </label>
+          {Boolean(suggestions?.length) && (
+            <div className="space-y-2">
+              <p className="text-xs">Origins observed in the last inspection</p>
+              <ul className="space-y-2">
+                {suggestions?.map(({ origin, resource_types }) => (
+                  <li
+                    key={origin}
+                    className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]"
+                  >
+                    <span className="text-xs">
+                      {origin} · {resource_types.join(", ")}
+                    </span>
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={
+                        busy || dependencyOrigins.length >= 5 || dependencyOrigins.includes(origin)
+                      }
+                      onClick={() => {
+                        setDependencyText([...dependencyOrigins, origin].join("\n"));
+                        setDependenciesConfirmed(false);
+                      }}
+                    >
+                      Add for review
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {invalidDependencies && (
             <p role="alert" className="text-xs text-destructive">
               Enter up to five HTTPS origins without paths, credentials, queries or wildcards.
@@ -488,6 +666,48 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
           )}
         </details>
       )}
+      {enabled && (
+        <details className="space-y-2">
+          <summary className="cursor-pointer text-xs font-medium">Crawl limits</summary>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-xs">
+              Page limit
+              <select
+                value={maxPages}
+                disabled={busy}
+                onChange={(event) => setMaxPages(Number(event.target.value))}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((limit) => (
+                  <option key={limit}>{limit}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs">
+              Link depth
+              <select
+                value={maxDepth}
+                disabled={busy}
+                onChange={(event) => setMaxDepth(Number(event.target.value))}
+              >
+                {[0, 1, 2, 3].map((limit) => (
+                  <option key={limit}>{limit}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {websites.some((website) => website.verification_status === "verified") && (
+            <label className="flex min-h-11 items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={staging}
+                disabled={busy}
+                onChange={(event) => setStaging(event.target.checked)}
+              />
+              Run the operator-reviewed staging plan on this verified site
+            </label>
+          )}
+        </details>
+      )}
       {statusMsg && (
         <p role="status" className="text-xs text-muted-foreground">
           {statusMsg}
@@ -498,11 +718,58 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
           {error}
         </p>
       )}
+      {continuation && (
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <button
+            type="button"
+            className={button}
+            disabled={busy || !permission}
+            onClick={() =>
+              void run((signal) =>
+                inspect(
+                  {
+                    ...continuation,
+                    max_pages: maxPages,
+                    max_depth: maxDepth,
+                    permission_confirmed: permission,
+                  },
+                  signal,
+                ),
+              )
+            }
+          >
+            Resume passive inspection
+          </button>
+          <p>
+            Confirm permission again to continue with the same viewport and dependency approvals.
+            {continuation.dependency_origins?.length
+              ? ` Approved origins: ${continuation.dependency_origins.join(", ")}.`
+              : ""}
+          </p>
+        </div>
+      )}
       {inspecting && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="status" className="text-xs">
-            Inspecting the live site. Waiting for browser evidence…
+            {paused
+              ? "Paused between pages or reviewed actions."
+              : "Inspecting the live site. Waiting for browser evidence…"}
           </p>
+          {runningSite && Object.hasOwn(mirrorApi, "controlInspection") && (
+            <button
+              type="button"
+              className={button}
+              onClick={async () => {
+                const result = await mirrorApi.controlInspection({
+                  data: { id: runningSite, paused: !paused },
+                });
+                if (result.ok) setPaused(result.data.paused);
+                else setError(result.error.message);
+              }}
+            >
+              {paused ? "Resume inspection" : "Pause inspection"}
+            </button>
+          )}
           <button
             type="button"
             className={button}
@@ -527,6 +794,33 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
               : `GET ${challenge.well_known_url} -> ${challenge.expected_record}`}
           </p>
         </div>
+      )}
+      {Object.hasOwn(mirrorApi, "listScanHistory") && (
+        <details
+          className="space-y-2 rounded-lg border border-border p-3"
+          onToggle={(event) => {
+            if (event.currentTarget.open && history === undefined) void run(refreshHistory);
+          }}
+        >
+          <summary className="cursor-pointer text-sm font-medium">Scan history</summary>
+          {history?.length === 0 && (
+            <p className="text-xs">No completed scans saved in the last 30 days.</p>
+          )}
+          {history && history.length > 0 && (
+            <ol className="max-h-64 space-y-2 overflow-y-auto text-xs">
+              {history.map((entry) => (
+                <li key={entry.id} className="[overflow-wrap:anywhere]">
+                  <time dateTime={entry.completed_at}>
+                    {new Date(entry.completed_at).toLocaleString()}
+                  </time>
+                  {" · "}
+                  {entry.origin} · {entry.device} · {entry.rendering} · {entry.pages} visited ·{" "}
+                  {entry.findings} findings
+                </li>
+              ))}
+            </ol>
+          )}
+        </details>
       )}
       {websites.length > 0 && (
         <ul className="space-y-2 text-xs">
@@ -598,37 +892,10 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
                         invalidDependencies ||
                         (dependencyOrigins.length > 0 && !dependenciesConfirmed) ||
                         w.verification_status === "expired" ||
-                        (w.verification_status !== "verified" && !permission)
+                        !permission ||
+                        (w.verification_status !== "verified" && staging)
                       }
-                      onClick={() =>
-                        void run(async (signal) => {
-                          setInspecting(true);
-                          setPermission(false);
-                          setDependencyText("");
-                          setDependenciesConfirmed(false);
-                          onInspect(undefined);
-                          const res = await mirrorApi.inspectDynamicSite({
-                            data: {
-                              id: w.id,
-                              mobile,
-                              generate_tests: generate,
-                              permission_confirmed: permission,
-                              ...(dependencyOrigins.length > 0
-                                ? {
-                                    dependency_origins: dependencyOrigins,
-                                    dependencies_confirmed: dependenciesConfirmed,
-                                  }
-                                : {}),
-                            },
-                            signal,
-                          });
-                          if (signal.aborted) return;
-                          if (res.ok) {
-                            onInspect(res.data);
-                            setStatusMsg("Inspection complete. View the evidence below.");
-                          } else setError(res.error.message);
-                        })
-                      }
+                      onClick={() => void run((signal) => inspectWebsite(w, signal))}
                     >
                       Inspect
                     </button>
@@ -646,6 +913,7 @@ function DynamicRegistryPanel({ onInspect, mobile, generate }: InspectionPanelPr
                           if (!res.ok) setError(res.error.message);
                           else {
                             if (challenge?.website_id === w.id) setChallenge(null);
+                            if (continuation?.id === w.id) setContinuation(null);
                             setStatusMsg("Registration revoked.");
                             await reload(signal);
                           }
@@ -670,15 +938,37 @@ function InspectionReport({ report }: { report: Inspection }) {
   const image = pngDataUrl(report.screenshot_base64);
   const [node, setNode] = useState(page.url);
   const [confirmed, setConfirmed] = useState(false);
+  const [severity, setSeverity] = useState("");
+  const severities = [...new Set(findings.map((finding) => finding.severity))];
+  const { screenshot_base64: _screenshot, resume_token: _resume, routes, ...reportData } = report;
+  const safeRoutes = routes?.map(({ screenshot_jpeg: _image, ...route }) => route);
+  const filters = findings.filter(
+    (finding) =>
+      (!confirmed || finding.verification === "confirmed") &&
+      (!severity || finding.severity === severity),
+  );
   const selected = report.graph.nodes.find((entry) => entry.url === node);
   const scanned = report.graph.nodes.filter((entry) => entry.state === "scanned").length;
-  const rootFindings = findings.filter((finding) => finding.url === page.url);
+  const route = routes?.find((entry) => entry.url === node);
+  const routeImage = route?.screenshot_jpeg;
+  const selectedImage =
+    routeImage && /^[a-z0-9+/]+=*$/i.test(routeImage)
+      ? `data:image/jpeg;base64,${routeImage}`
+      : undefined;
+  const reproduction = new Map(report.reproduction?.map((check) => [check.finding_id, check]));
   return (
     <section
       className="min-w-0 max-w-full space-y-3 break-words text-xs leading-5 [overflow-wrap:anywhere]"
       aria-label="Live inspection evidence"
     >
-      <h3 className="text-sm font-semibold">{page.title || page.url}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="min-w-0 text-sm font-semibold">{page.title || page.url}</h3>
+        <DownloadButton
+          filename="mirror-report.json"
+          content={JSON.stringify({ ...reportData, routes: safeRoutes }, null, 2)}
+          label="Download report JSON"
+        />
+      </div>
       <p>
         {page.url} · HTTP {page.status_code} ·{" "}
         {report.rendering
@@ -688,6 +978,34 @@ function InspectionReport({ report }: { report: Inspection }) {
           : `Load event at ${page.load_duration_ms} ms`}{" "}
         · {report.requests_used} requests · {report.response_bytes} bytes
       </p>
+      {report.coverage && (
+        <p>
+          Coverage · {report.coverage.visited_pages} visited / {report.coverage.discovered_pages}{" "}
+          discovered
+          {report.coverage.settled_pages !== undefined &&
+            ` · ${report.coverage.settled_pages} settled`}
+          {report.coverage.complete === true && " · all discovered routes observed and settled"}
+          {report.coverage.complete === false && " · partial coverage"}
+          {report.coverage.limits.length > 0 &&
+            ` · stopped by ${report.coverage.limits.join(", ")}`}
+        </p>
+      )}
+      {report.staging_journey && (
+        <details>
+          <summary>Reviewed staging journey ({report.staging_journey.steps.length} steps)</summary>
+          <ol className="list-decimal pl-5">
+            {report.staging_journey.steps.map((step, index) => (
+              <li key={index}>
+                {step.role} {step.name} · {step.status} · {step.url}
+                {Object.entries(step.state).map(
+                  ([name, value]) => ` · ${name.replaceAll("_", " ")} ${value}`,
+                )}
+              </li>
+            ))}
+          </ol>
+          {report.staging_journey.stopped_by && <p>{report.staging_journey.stopped_by}</p>}
+        </details>
+      )}
       {report.rendering && (
         <div className="space-y-1 rounded-lg border border-border p-3">
           <h4
@@ -703,7 +1021,13 @@ function InspectionReport({ report }: { report: Inspection }) {
               }[report.rendering.status]
             }
           </h4>
-          <p>Observation window {report.rendering.waited_ms} ms</p>
+          <p>
+            Observed for {report.rendering.waited_ms} ms
+            {report.rendering.timed_out ? " · observation limit reached" : ""}
+            {report.rendering.quiet_ms != null
+              ? ` · quiet for ${report.rendering.quiet_ms} ms`
+              : ""}
+          </p>
           {report.rendering.reasons.length > 0 && (
             <ul className="list-disc space-y-1 pl-4">
               {report.rendering.reasons.map((reason) => (
@@ -712,6 +1036,36 @@ function InspectionReport({ report }: { report: Inspection }) {
             </ul>
           )}
         </div>
+      )}
+      {report.rendering &&
+        (report.rendering.dom_content_loaded_ms != null ||
+          report.rendering.first_contentful_paint_ms != null) && (
+          <p>
+            Browser timing
+            {report.rendering.dom_content_loaded_ms != null &&
+              ` · DOM ready ${report.rendering.dom_content_loaded_ms} ms`}
+            {report.rendering.first_contentful_paint_ms != null &&
+              ` · first contentful paint ${report.rendering.first_contentful_paint_ms} ms`}
+          </p>
+        )}
+      {report.accessibility && (
+        <details>
+          <summary>
+            axe-core · {report.accessibility.status} · {report.accessibility.rules_checked}{" "}
+            applicable rules
+          </summary>
+          {report.accessibility.reason && <p>{report.accessibility.reason}</p>}
+          <ul className="space-y-1">
+            {report.accessibility.violations.map((item) => (
+              <li key={item.rule}>
+                {item.rule} · {item.impact ?? "impact unavailable"} · {item.elements.join(", ")}
+              </li>
+            ))}
+          </ul>
+          {report.accessibility.manual_review.length > 0 && (
+            <p>Manual review · {report.accessibility.manual_review.join(", ")}</p>
+          )}
+        </details>
       )}
       {Boolean(report.approved_dependency_origins?.length) && (
         <p>
@@ -750,30 +1104,85 @@ function InspectionReport({ report }: { report: Inspection }) {
         />{" "}
         Confirmed only
       </label>
-      {findings
-        .filter((f) => !confirmed || f.verification === "confirmed")
-        .map((f) => (
-          <p key={f.fingerprint}>
-            <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
-          </p>
-        ))}
+      {severities.length > 1 && (
+        <label className="flex min-h-11 flex-wrap items-center gap-2">
+          Severity
+          <select
+            value={severity}
+            onChange={(event) => setSeverity(event.target.value)}
+            className="min-h-11 rounded-lg border border-border bg-background px-2"
+          >
+            <option value="">All severities</option>
+            {severities.map((level) => (
+              <option key={level}>{level}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {findings.length > 0 && filters.length === 0 && (
+        <p>No findings match the selected filters.</p>
+      )}
+      {filters.map((f) => (
+        <p key={f.fingerprint}>
+          <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
+          {reproduction.get(f.fingerprint) && (
+            <span className="block text-muted-foreground">
+              {reproduction.get(f.fingerprint)?.reason}
+            </span>
+          )}
+        </p>
+      ))}
       <p>
-        {report.mobile ? "Mobile" : "Desktop"} · {scanned} {scanned === 1 ? "page" : "pages"}{" "}
-        observed · Sensitive query values are redacted.
+        {report.device ?? (report.mobile ? "Mobile" : "Desktop")} · {scanned}{" "}
+        {scanned === 1 ? "page" : "pages"} observed · Sensitive query values are redacted.
       </p>
       <NavGraph graph={report.graph} onSelect={setNode} selectedUrl={node} />
       <p>
         {node} · {selected?.state ?? "discovered"}
         {selected?.status_code ? ` · HTTP ${selected.status_code}` : ""}
       </p>
+      {route && (
+        <div className="space-y-2 rounded-lg border border-border p-3">
+          <h4 className="font-semibold">{route.page.title || route.url}</h4>
+          {route.rendering && (
+            <p>
+              Rendering {route.rendering.status} · {route.rendering.waited_ms} ms
+              {route.rendering.reasons.length > 0 && ` · ${route.rendering.reasons.join(" ")}`}
+            </p>
+          )}
+          {selectedImage && (
+            <img
+              className="h-auto max-w-full rounded-lg"
+              src={selectedImage}
+              alt={`Captured viewport of ${route.page.title || route.url}`}
+            />
+          )}
+          <p>
+            Network observations
+            {route.requests !== undefined && ` · ${route.requests} requests`}
+            {route.response_bytes !== undefined && ` · ${route.response_bytes} bytes`}
+            {" · "}
+            {route.page.failed_requests.length} failed or blocked requests
+          </p>
+          {route.page.failed_requests.map((request, index) => (
+            <p key={index}>
+              {request.method} {request.url} · {request.error}
+            </p>
+          ))}
+        </div>
+      )}
       {report.suite && (
         <>
           <p>
-            Export supports confirmed entry-page HTTP errors and mobile overflow.{" "}
-            {rootFindings.length - report.suite.generated} entry-page findings excluded. No
-            automatic replay.
+            Structured tests cover supported findings across the inspected routes.{" "}
+            {Math.max(0, findings.length - report.suite.generated)} findings excluded.
           </p>
-          <RegressionPanel suite={report.suite} bugs={rootFindings} />
+          <DownloadButton
+            filename="mirror-regression.json"
+            content={JSON.stringify(report.suite, null, 2)}
+            label="Download regression JSON"
+          />
+          <RegressionPanel suite={report.suite} bugs={findings} />
         </>
       )}
       {report.portable_specs && report.portable_specs.length > 0 && (

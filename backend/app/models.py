@@ -29,6 +29,7 @@ class CrawlRequest(ScanRequest):
 
 
 class FailedRequest(BaseModel):
+    policy_blocked: bool = False
     url: str
     method: str
     status_code: int | None = None
@@ -40,6 +41,8 @@ class PageObservation(BaseModel):
     title: str
     status_code: int
     internal_links: list[str]
+    route_discovery_limited: bool = False
+    links_nofollow: bool = False
     javascript_errors: list[str]
     failed_requests: list[FailedRequest]
     load_duration_ms: int = Field(ge=0)

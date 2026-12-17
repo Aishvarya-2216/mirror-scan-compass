@@ -20,8 +20,11 @@ export const revokeSite = offline;
 export const inspectSite = offline;
 export const fetchDynamicStatus = offline;
 export const listDynamicSites = offline;
+export const listScanHistory = offline;
 export const registerDynamicSite = offline;
 export const startDynamicVerification = offline;
 export const completeDynamicVerification = offline;
 export const revokeDynamicSite = offline;
 export const inspectDynamicSite = offline;
+
+export const controlInspection = offline;

@@ -22,6 +22,7 @@ from .models import (
 )
 from .network import Budget, BudgetExceeded
 from .policy import Blocked, Target
+from .readiness import Rendering, observe_rendering
 from .scanner import browser_session, observe, open_page
 
 
@@ -64,7 +65,7 @@ def page_findings(page: PageObservation, path: list[str]) -> Iterator[Finding]:
         kind: FindingKind
         if failure.status_code is not None:
             kind = "http_error"
-        elif "ERR_BLOCKED_BY_CLIENT" in failure.error:
+        elif failure.policy_blocked or "ERR_BLOCKED_BY_CLIENT" in failure.error:
             kind = "blocked_request"
         else:
             kind = "network_error"
@@ -84,6 +85,8 @@ async def crawl(
     max_pages: int,
     mobile: bool = False,
     probe_focus: bool = False,
+    render_wait_ms: int = 0,
+    minimum_observation_ms: int = 0,
     on_start_screenshot: Callable[[str], None] | None = None,
 ) -> CrawlResult:
     start = document_url(target.url)
@@ -109,7 +112,18 @@ async def crawl(
                     page,
                     network,
                 ):
-                    report = await observe(page, network, crawl=True)
+                    rendering: Rendering | None = None
+
+                    async def settle() -> None:
+                        nonlocal rendering
+                        rendering = await observe_rendering(page, network, render_wait_ms, minimum_ms=minimum_observation_ms)
+
+                    report = await observe(
+                        page, network, crawl=True,
+                        after_commit=settle if render_wait_ms else None,
+                    )
+                    if rendering is not None and rendering.load_event_ms is not None:
+                        report.load_duration_ms = rendering.load_event_ms
                     if node.depth == 0 and on_start_screenshot:
                         png = await page.screenshot(type="png")
                         child.check_request(page.url)

@@ -282,8 +282,8 @@ export interface GraphLayout {
   columns: number;
 }
 
-const LAYOUT_WIDTH = 760;
-const LAYOUT_HEIGHT = 340;
+const LAYOUT_WIDTH = 192;
+const LAYOUT_HEIGHT = 180;
 const COLUMN_GAP = 190;
 const ROW_GAP = 84;
 const PADDING_X = 96;
@@ -314,18 +314,17 @@ export function layoutGraph(graph: NavigationGraph): GraphLayout {
   const indexByDepth = new Map(orderedDepths.map((depth, index) => [depth, index]));
   const tallest = Math.max(1, ...orderedDepths.map((depth) => (columns.get(depth) ?? []).length));
 
+  const height = Math.max(LAYOUT_HEIGHT, PADDING_Y * 2 + (tallest - 1) * ROW_GAP);
   const nodes: GraphLayoutNode[] = [];
   for (const depth of orderedDepths) {
     const column = (columns.get(depth) ?? []).slice().sort((a, b) => a.path.localeCompare(b.path));
     const columnIndex = indexByDepth.get(depth) ?? 0;
-    const step = Math.min(ROW_GAP, (LAYOUT_HEIGHT - 2 * PADDING_Y) / Math.max(1, column.length));
-    const height = step * (column.length - 1);
-    const top = (LAYOUT_HEIGHT - height) / 2;
+    const top = (height - ROW_GAP * (column.length - 1)) / 2;
     column.forEach((node, row) => {
       nodes.push({
         ...node,
         x: PADDING_X + columnIndex * COLUMN_GAP,
-        y: top + row * step,
+        y: top + row * ROW_GAP,
       });
     });
   }
@@ -346,7 +345,6 @@ export function layoutGraph(graph: NavigationGraph): GraphLayout {
   }
 
   const width = Math.max(LAYOUT_WIDTH, PADDING_X * 2 + Math.max(0, orderedDepths.length - 1) * COLUMN_GAP);
-  const height = Math.max(LAYOUT_HEIGHT, PADDING_Y * 2 + Math.max(0, tallest - 1) * ROW_GAP);
 
   return { nodes, edges, width, height, columns: orderedDepths.length };
 }

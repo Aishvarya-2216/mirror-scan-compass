@@ -169,7 +169,7 @@ def failed_request_signal(request) -> FailedRequestSignal:
         method=request.method,
         status_code=request.status_code,
         error=error,
-        policy_blocked="ERR_BLOCKED_BY_CLIENT" in error,
+        policy_blocked=getattr(request, "policy_blocked", False) or "ERR_BLOCKED_BY_CLIENT" in error,
     )
 
 
@@ -203,10 +203,8 @@ async def capture_signals(
     except BrowserError:
         return signals
 
-    signals.viewport = {
-        "width": int(raw.get("viewport", {}).get("width", 0)),
-        "height": int(raw.get("viewport", {}).get("height", 0)),
-    }
+    viewport = page.viewport_size or raw.get("viewport", {})
+    signals.viewport = {"width": int(viewport.get("width", 0)), "height": int(viewport.get("height", 0))}
     signals.horizontal_overflow_px = int(raw.get("horizontal_overflow_px", 0))
     signals.focus_order = [int(index) for index in raw.get("focus_order", [])]
     signals.focus_observed = probe_focus

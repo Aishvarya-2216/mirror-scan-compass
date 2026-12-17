@@ -684,9 +684,45 @@ const inspectionSchema = z.object({
   failed_checks: z.array(z.string()).optional(),
   unsupported_checks: z.array(z.string()).optional(),
   approved_dependency_origins: z.array(z.string()).optional(),
+  device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  reproduction: z.array(z.object({
+    finding_id: z.string(), status: z.enum(["reproduced", "not_reproduced", "inconclusive"]),
+    reason: z.string(),
+  })).optional(),
+  accessibility: z.object({
+    status: z.enum(["complete", "unsupported", "inconclusive"]), rules_checked: z.number(),
+    violations: z.array(z.object({ rule: z.string(), impact: z.string().nullable(), elements: z.array(z.string()) })),
+    manual_review: z.array(z.string()), reason: z.string().nullable(),
+  }).nullable().optional(),
+  resume_token: z.string().nullable().optional(),
+  routes: z.array(z.object({
+    url: z.string(), page: pageObservationSchema, screenshot_jpeg: z.string().nullable(),
+    requests: z.number().optional(), response_bytes: z.number().optional(),
+    rendering: z.object({
+      status: z.enum(["settled", "partial", "incomplete"]), reasons: z.array(z.string()),
+      waited_ms: z.number(),
+    }).nullable(),
+  })).optional(),
+  coverage: z.object({
+    visited_pages: z.number(), discovered_pages: z.number(), page_limit: z.number(),
+    depth_limit: z.number(), limits: z.array(z.string()),
+    settled_pages: z.number().optional(), complete: z.boolean().optional(),
+  }).nullable().optional(),
+  staging_journey: z.object({
+    steps: z.array(z.object({
+      role: z.string(), name: z.string(), status: z.enum(["observed", "inconclusive"]),
+      url: z.string(), state: z.record(z.string(), z.number()),
+    })),
+    stopped_by: z.string().nullable(),
+  }).nullable().optional(),
+  dependency_suggestions: z.array(z.object({ origin: z.string(), resource_types: z.array(z.string()) })).optional(),
   rendering: z.object({
     status: z.enum(["settled", "partial", "incomplete"]),
     waited_ms: z.number().int().nonnegative(),
+    timed_out: z.boolean().optional(),
+    quiet_ms: z.number().int().nonnegative().nullable().optional(),
+    dom_content_loaded_ms: z.number().int().nonnegative().nullable().optional(),
+    first_contentful_paint_ms: z.number().int().nonnegative().nullable().optional(),
     load_event_ms: z.number().int().nonnegative().nullable(),
     reasons: z.array(z.string()),
   }).nullable().optional(),
@@ -768,6 +804,18 @@ export function listDynamicSites(options: CallOptions = {}) {
   return request(z.array(dynamicWebsiteSchema), { path: "/api/v1/registry/websites", method: "GET", timeoutMs: STATUS_TIMEOUT_MS }, options);
 }
 
+const scanHistorySchema = z.array(z.object({
+  id: z.number().int(), origin: z.string(), completed_at: z.string(),
+  device: z.enum(["desktop", "tablet", "mobile"]),
+  rendering: z.enum(["settled", "partial", "incomplete"]),
+  pages: z.number().int(), findings: z.number().int(), requests: z.number().int(),
+}));
+export type ScanHistory = z.infer<typeof scanHistorySchema>;
+
+export function listScanHistory(options: CallOptions = {}) {
+  return request(scanHistorySchema, { path: "/api/v1/registry/history", method: "GET", timeoutMs: STATUS_TIMEOUT_MS }, options);
+}
+
 export function registerDynamicSite(data: z.infer<typeof dynamicRegisterSchema>, options: CallOptions = {}) {
   return request(dynamicWebsiteSchema, { path: "/api/v1/registry/register", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data }, options);
 }
@@ -788,9 +836,27 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   permission_confirmed: z.boolean().default(false),
   dependency_origins: z.array(z.string().min(1).max(266)).max(5).optional(),
   dependencies_confirmed: z.boolean().optional(),
+  render_wait_ms: z.number().int().min(1000).max(30000).optional(),
+  max_pages: z.number().int().min(1).max(8).optional(),
+  max_depth: z.number().int().min(0).max(3).optional(),
+  staging_confirmed: z.boolean().optional(),
+  resume_token: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+  device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  check_accessibility: z.boolean().optional(),
 });
 
-export function inspectDynamicSite(data: z.infer<typeof dynamicInspectionRequestSchema>, options: CallOptions = {}) {
+export type DynamicInspectionInput = z.infer<typeof dynamicInspectionRequestSchema>;
+
+export function inspectDynamicSite(data: DynamicInspectionInput, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
-    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS, body: data }, options));
+    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS + Math.max(0, (data.render_wait_ms ?? 4500) - 4500), body: data }, options));
+}
+
+
+export const inspectionControlSchema = siteKeySchema.extend({ paused: z.boolean() });
+
+export function controlInspection(data: z.infer<typeof inspectionControlSchema>, options: CallOptions = {}) {
+  return request(z.object({ paused: z.boolean() }), {
+    path: "/api/v1/registry/inspect/control", method: "POST", timeoutMs: STATUS_TIMEOUT_MS, body: data,
+  }, options);
 }

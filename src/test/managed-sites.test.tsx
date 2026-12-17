@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   fetchDynamicStatus: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true } }),
   listDynamicSites: vi.fn().mockResolvedValue({ ok: true, data: [] }),
   inspectDynamicSite: vi.fn(),
+  registerDynamicSite: vi.fn(),
 }));
 vi.mock("@/lib/mirror-api", () => api);
 
@@ -121,4 +122,39 @@ it("waits for consent, reports live progress and aborts a cancelled inspection",
   expect(api.inspectDynamicSite.mock.calls[0]?.[0].signal.aborted).toBe(true);
   expect(screen.getByLabelText("Dependency origins")).toHaveValue("");
   expect(inspect).toBeDisabled();
+});
+
+it("registers and passively inspects a consented public URL without ownership or dependencies", async () => {
+  const website = {
+    id: "c".repeat(32),
+    canonical_url: "https://public.example/catalog",
+    verification_status: "unverified",
+  };
+  api.registerDynamicSite.mockResolvedValueOnce({ ok: true, data: website });
+  api.inspectDynamicSite.mockResolvedValueOnce({
+    ok: false,
+    error: { message: "Fixture finished" },
+  });
+  render(<ManagedSites onDemo={vi.fn()} />);
+  const quick = await screen.findByRole("button", { name: "Register and inspect" });
+  fireEvent.change(screen.getByLabelText("Dynamic website URL"), {
+    target: { value: website.canonical_url },
+  });
+  expect(quick).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/I have permission/));
+  fireEvent.click(quick);
+  await screen.findByText("Fixture finished");
+  expect(api.registerDynamicSite).toHaveBeenCalledWith({
+    data: { url: website.canonical_url, requested_mode: "public_passive" },
+    signal: expect.any(AbortSignal),
+  });
+  expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
+    data: {
+      id: website.id,
+      mobile: false,
+      generate_tests: false,
+      permission_confirmed: true,
+    },
+    signal: expect.any(AbortSignal),
+  });
 });

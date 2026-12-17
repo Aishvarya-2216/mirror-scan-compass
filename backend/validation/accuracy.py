@@ -1,5 +1,6 @@
 """Score hand-labelled pages, counting a category once per case, including misses."""
 
+import argparse
 import asyncio
 import json
 import time
@@ -12,6 +13,7 @@ from threading import Thread
 from app.crawler import crawl
 from app.policy import Policy, parse_url
 from app.regression import generate
+from app.readiness import ENTRY_WINDOW_MS, REGRESSION_OBSERVATION_MS
 
 ROOT = Path(__file__).resolve().parents[1] / "fixture" / "validation"
 
@@ -63,7 +65,7 @@ def score(
     }
 
 
-async def measure() -> dict[str, object]:
+async def measure(*, extended_observation: bool = False) -> dict[str, object]:
     labels = json.loads((ROOT / "labels.json").read_text())
     expected = {
         (name, cat) for name, case in labels.items() for cat in case["expected"]
@@ -84,6 +86,8 @@ async def measure() -> dict[str, object]:
                     max_pages=3,
                     mobile=case["mobile"],
                     probe_focus=True,
+                    render_wait_ms=ENTRY_WINDOW_MS if extended_observation else 0,
+                    minimum_observation_ms=REGRESSION_OBSERVATION_MS if extended_observation else 0,
                 )
             if result.limits_reached or not result.pages:
                 raise RuntimeError(f"Incomplete benchmark case {name}")
@@ -102,6 +106,7 @@ async def measure() -> dict[str, object]:
     categories = sorted({cat for _, cat in expected | seen})
     return {
         "pages": len(labels),
+        "extended_observation": extended_observation,
         "elapsed_seconds": round(time.perf_counter() - start, 3),
         "clean": sum(not case["expected"] for case in labels.values()),
         "all": score(expected, seen),
@@ -122,4 +127,7 @@ async def measure() -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    print(json.dumps(asyncio.run(measure()), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extended-observation", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(asyncio.run(measure(extended_observation=args.extended_observation)), indent=2))

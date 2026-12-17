@@ -126,3 +126,39 @@ def test_revoking_registration_cancels_an_in_flight_inspection(tmp_path, monkeyp
                 assert (await client.post("/api/v1/registry/inspect", json=site)).status_code == 403
 
     asyncio.run(run())
+
+
+def test_expired_registration_cannot_start_a_passive_scan(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.dynamic_registry import DynamicRegistry
+
+    path = tmp_path / "state.db"
+    monkeypatch.setenv("MIRROR_DYNAMIC_STATE", str(path))
+    monkeypatch.setenv("MIRROR_DYNAMIC_EGRESS", "1")
+    registry = DynamicRegistry(path)
+    start = datetime.now(timezone.utc) - timedelta(days=2)
+    site = registry.register_website("https://example.com/", owner="owner", now=start)
+    # Seed the verified state as a persisted expiry from a prior process.
+    with registry._conn:
+        registry._conn.execute(
+            "UPDATE websites SET verification_status = 'verified', permitted_mode = 'verified_owner', "
+            "verification_expires_at = ? WHERE id = ?",
+            ((start + timedelta(days=1)).isoformat(), site.id),
+        )
+    registry.close()
+    monkeypatch.setenv("MIRROR_OWNER", "owner")
+    app = create_app()
+
+    async def check():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000",
+        ) as client:
+            expired = await client.post(
+                "/api/v1/registry/inspect", json={"id": site.id, "permission_confirmed": True},
+            )
+            assert expired.status_code == 403
+            assert "expired" in expired.json()["detail"]
+            assert (await client.get("/api/v1/registry/history")).json() == []
+
+    asyncio.run(check())

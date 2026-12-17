@@ -77,3 +77,48 @@ def test_registry_owner_isolation_verification_and_revocation() -> None:
     revoked = reg.revoke_website(site.id, owner="alice", now=t0 + timedelta(days=9))
     assert revoked.verification_status == "revoked"
     reg.close()
+
+
+def test_history_migrates_existing_registry_and_prunes_summaries(tmp_path, monkeypatch):
+    import sqlite3
+
+    from app import dynamic_registry
+
+    monkeypatch.setattr(dynamic_registry, "HISTORY_ENTRIES_PER_OWNER", 2)
+    db = tmp_path / "registry.db"
+    now = datetime.now(timezone.utc)
+    registry = DynamicRegistry(db)
+    site = registry.register_website("https://example.com/docs?token=secret", owner="alice")
+    other = registry.register_website("https://example.org/", owner="bob")
+    registry.close()
+    with sqlite3.connect(db) as legacy:
+        legacy.execute("DROP TABLE scan_history")
+
+    registry = DynamicRegistry(db)
+    assert registry.get_website(site.id, owner="alice") == site
+    assert registry.list_scan_history(owner="alice") == []
+    for index in range(3):
+        registry.record_scan(
+            site.id, owner="alice", device="tablet", rendering="partial",
+            pages=index + 1, findings=0, requests=2, now=now,
+        )
+    registry.record_scan(
+        other.id, owner="bob", device="desktop", rendering="settled",
+        pages=1, findings=0, requests=2, now=now - timedelta(days=31),
+    )
+    with pytest.raises(RegistryError):
+        registry.record_scan(
+            site.id, owner="bob", device="desktop", rendering="settled",
+            pages=1, findings=0, requests=2, now=now,
+        )
+    registry.close()
+
+    reopened = DynamicRegistry(db)
+    saved = reopened.list_scan_history(owner="alice", now=now)
+    assert [(entry.origin, entry.pages) for entry in saved] == [
+        ("https://example.com", 3), ("https://example.com", 2),
+    ]
+    assert "secret" not in repr(saved)
+    assert reopened.list_scan_history(owner="bob", now=now) == []
+    assert reopened.list_scan_history(owner="alice", now=now + timedelta(days=30)) == []
+    reopened.close()

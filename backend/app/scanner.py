@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import os
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from time import perf_counter
@@ -29,28 +30,43 @@ from .policy import Target, origin
 MAX_EVENTS = 50
 MAX_LINKS = 100
 MAX_SETTLE_MS = 3_000
+HASH_ROUTE = re.compile(r"/(?:[a-zA-Z0-9._~/-]){0,160}")
 VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
+Device = Literal["desktop", "tablet", "mobile"]
+VIEWPORTS: dict[Device, ViewportSize] = {
+    "desktop": VIEWPORT, "tablet": {"width": 820, "height": 1180},
+    "mobile": {"width": 390, "height": 844},
+}
 
 # Let the browser resolve relative URLs, including any <base> element.
-LINKS_SCRIPT = """
-({maxLength, maxLinks, crawl}) => {
+LINKS_SCRIPT = r"""
+({maxLength, maxLinks, crawl, discoverHashRoutes}) => {
     const links = new Set();
-    for (const link of document.links) {
+    const nofollow = discoverHashRoutes && [...document.querySelectorAll('meta[name="robots" i]')]
+        .slice(0, 32).some(meta => /(?:^|[\s,])(?:nofollow|none)(?:$|[\s,])/i.test(meta.content));
+    const limit = Math.min(document.links.length, 4000);
+    for (let i = 0; !nofollow && i < limit; i++) {
+        const link = document.links[i];
         if (links.size === maxLinks) break;
         if (link.origin === location.origin && !link.username && !link.password &&
+            (!discoverHashRoutes || (!link.hasAttribute('download') && !link.relList?.contains('nofollow') &&
+                !['post', 'put', 'patch', 'delete'].includes(link.getAttribute('data-method')?.toLowerCase()))) &&
             ['http:', 'https:'].includes(link.protocol) &&
             link.href.length <= maxLength) {
             if (crawl) {
                 // Fragments do not request another document.
-                const url = link.href.split('#')[0];
-                if (url === location.href.split('#')[0] && link.href.includes('#')) continue;
+                const base = link.href.split('#')[0];
+                const route = discoverHashRoutes && /^#!?\/[a-zA-Z0-9._~/-]{0,160}$/.test(link.hash);
+                const url = route ? link.href : base;
+                if (url === location.href ||
+                    (!route && base === location.href.split('#')[0] && link.href.includes('#'))) continue;
                 links.add(url);
             } else if (link.href !== location.href) {
                 links.add(link.href);
             }
         }
     }
-    return [...links];
+    return { urls: [...links], nofollow, truncated: document.links.length > limit || links.size >= maxLinks };
 }
 """
 
@@ -59,6 +75,7 @@ LINKS_SCRIPT = """
 async def observe(
     page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
+    discover_hash_routes: bool = False,
 ) -> PageObservation: ...
 
 
@@ -71,6 +88,7 @@ async def observe(
 async def observe(
     page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
+    discover_hash_routes: bool = False,
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -87,6 +105,7 @@ async def observe(
                          else request.url[:MAX_URL_LENGTH]),
                     method=request.method,
                     status_code=status,
+                    policy_blocked=status is None and request.url in network.denied_urls,
                     error=f"HTTP {status}"
                     if status
                     else request.failure or "Request failed",
@@ -101,10 +120,13 @@ async def observe(
     page.on("pageerror", on_error)
     page.on("requestfailed", on_failure)
     page.on("response", on_response)
+    route = network.target.url.fragment if discover_hash_routes else ""
+    route = route if HASH_ROUTE.fullmatch(route.removeprefix("!")) else ""
+    navigation = str(httpx.URL(network.document_url).copy_with(fragment=route or None)) if route else network.document_url
     started = perf_counter()
     try:
         response = await page.goto(
-            network.document_url, wait_until="commit" if after_commit else "load",
+            navigation, wait_until="commit" if after_commit else "load",
         )
     except BrowserError as exc:
         if network.navigation_error:
@@ -121,9 +143,14 @@ async def observe(
         # window for delayed hydration. All network gates remain in force.
         await asyncio.sleep(min(MAX_SETTLE_MS, settle_ms) / 1000)
     title = await page.title()
-    links = await page.evaluate(
+    discovery = await page.evaluate(
         LINKS_SCRIPT,
-        {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS, "crawl": crawl},
+        {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS + 1, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
+    )
+    nofollow = discover_hash_routes and (
+        discovery["nofollow"] or bool(re.search(
+            r"(?:^|[\s,])(?:nofollow|none)(?=$|[\s,])", response.headers.get("x-robots-tag", ""), re.I,
+        ))
     )
     # Keep the single-page event listeners collecting through screenshot capture.
     screenshot = None if crawl else await page.screenshot(type="png")
@@ -131,10 +158,11 @@ async def observe(
     report = PageObservation(
         # A script can update location through the History API. Keep the
         # original document URL as the key that joins a crawl to its graph.
-        url=network.document_url if crawl else page.url,
+        url=navigation if crawl else page.url,
         title=title[:512],
         status_code=response.status,
-        internal_links=links[:MAX_LINKS],
+        internal_links=[] if nofollow else discovery["urls"][:MAX_LINKS],
+        route_discovery_limited=discovery["truncated"] or nofollow, links_nofollow=nofollow,
         javascript_errors=errors,
         failed_requests=failures,
         load_duration_ms=elapsed_ms,
@@ -213,9 +241,11 @@ def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
 @asynccontextmanager
 async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
-    dependencies: tuple[Target, ...] = (),
+    dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
+    device: Device | None = None,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
+    device = device or ("mobile" if mobile else "desktop")
     proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
     async with AsyncExitStack() as stack:
         primary = target_client(target, proxy_url)
@@ -229,12 +259,13 @@ async def open_page(
             offline=True,
             service_workers="block",
             accept_downloads=False,
-            viewport={"width": 390, "height": 844} if mobile else VIEWPORT,
-            is_mobile=mobile,
-            has_touch=mobile,
+            viewport=VIEWPORTS[device],
+            is_mobile=device != "desktop",
+            has_touch=device != "desktop",
         ))
         network = Network(
             target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
+            observe_dependencies=observe_dependencies,
         )
         stack.push_async_callback(network.close)
         context.set_default_timeout(10_000)
