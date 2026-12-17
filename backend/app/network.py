@@ -44,6 +44,7 @@ RESPONSE_HEADERS = {
     "content-security-policy",
     "x-content-type-options",
     "x-frame-options",
+    "x-robots-tag",
     "referrer-policy",
 }
 

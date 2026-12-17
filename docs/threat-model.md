@@ -12,7 +12,10 @@ Dynamic inspection requires active registration and explicit permission confirma
 control and remains within one exact origin. Each continuation repeats
 authorization and public-address validation before connecting. Continuation
 tokens are opaque, short-lived, tied to the registration, bounded in number,
-and invalidated by revocation. A restart discards continuation state. Each visit uses an isolated, offline browser context with service
+and invalidated by revocation. A restart discards continuation state. The
+scanner reports access-controlled HTTP responses and visible human verification
+as blocked and stops discovering links from those pages. It also honors page
+and link `nofollow` directives during passive route discovery. Each visit uses an isolated, offline browser context with service
 workers disabled. Network transport handles only allowlisted methods and
 resource kinds, exact pinned destinations, and bounded redirects. Suggested
 dependency origins are observations. An operator must explicitly approve them

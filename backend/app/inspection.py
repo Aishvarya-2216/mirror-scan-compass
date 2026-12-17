@@ -29,7 +29,7 @@ from .portable_regression import (
     render_combined_portable_spec,
     render_portable_playwright_spec,
 )
-from .readiness import ENTRY_WINDOW_MS, Rendering, observe_rendering
+from .readiness import ENTRY_WINDOW_MS, REGRESSION_OBSERVATION_MS, Rendering, observe_rendering
 from .redaction import redact_text, redact_url
 from .regression.api import RegressionSuite, build_suite
 from .network import MAX_REQUESTS, Budget, BudgetExceeded
@@ -48,6 +48,8 @@ MAX_CRAWL_ROUTES = 24
 MAX_PUBLIC_DEPTH = 3
 MAX_ROUTE_IMAGE_BYTES = 384 * 1024
 MAX_CRAWL_IMAGE_BYTES = 3 * 1024 * 1024
+ACCESS_RESTRICTED_STATUS = frozenset({401, 403, 407, 429})
+TARGET_RATE_LIMIT = "target rate limit"
 
 
 def scoped_route(url: httpx.URL) -> str:
@@ -189,8 +191,8 @@ async def inspect_root(
     edges = list(previous.graph.edges) if previous else []
     edge_keys = {(edge.source, edge.target) for edge in edges}
     scanned_this_batch = 0
-    restricted = {401, 403, 407, 429}
     candidates: list[tuple[str, PageObservation, list[BugFinding]]] = []
+    entry_exportable = True
     if resumed is None:
         resumed = asyncio.Event()
         resumed.set()
@@ -220,20 +222,24 @@ async def inspect_root(
                 browser, target, budget, mobile, [], limitations, unsupported_checks, blocked,
                 follow_redirects, adaptive_rendering, dependencies, render_wait_ms, suggestions,
                 staging_plan=staging_plan, resumed=resumed,
-                device=device, check_accessibility=check_accessibility,
+                device=device, check_accessibility=check_accessibility, regression_observation=generate_tests,
             )
-            assert screenshot is not None
-            root_image = base64.b64encode(screenshot).decode("ascii")
+            root_image = base64.b64encode(screenshot).decode("ascii") if screenshot else ""
+            if not root_image:
+                limitations.append("The entry screenshot was unavailable within the evidence budget.")
             findings.update((finding.fingerprint, finding) for finding in root_findings)
             candidates.append((start, observation, root_findings))
+            root_restricted = observation.status_code in ACCESS_RESTRICTED_STATUS or bool(rendering and rendering.access_challenge)
             nodes[start] = Node(
                 url=observation.url, depth=0, status_code=observation.status_code,
-                state="blocked" if observation.status_code in restricted else "scanned",
+                state="blocked" if root_restricted else "scanned",
             )
             paths[start] = [start]
             record_links(start, observation.internal_links)
             checkpoint.truncated_graph |= observation.route_discovery_limited
             scanned_this_batch = 1
+            if observation.status_code == 429:
+                limits.add(TARGET_RATE_LIMIT)
 
         attempted = sum(node.state != "discovered" for node in nodes.values())
         queue = [link for link, node in nodes.items() if node.state == "discovered"]
@@ -272,6 +278,7 @@ async def inspect_root(
                         dependencies, min(render_wait_ms, max(500, int(available * 1000))),
                         suggestions, device=device, check_accessibility=check_accessibility,
                         capture_screenshot=image_bytes < MAX_CRAWL_IMAGE_BYTES,
+                        regression_observation=generate_tests,
                     )
             except BudgetExceeded:
                 limits.add("resources")
@@ -284,7 +291,8 @@ async def inspect_root(
                 reason = str(exc) if isinstance(exc, Blocked) else "The browser could not load the page."
                 failed_checks.append(f"{node.url}: {reason}")
             else:
-                node.state = "blocked" if details.status_code in restricted else "scanned"
+                route_restricted = details.status_code in ACCESS_RESTRICTED_STATUS or bool(child_rendering and child_rendering.access_challenge)
+                node.state = "blocked" if route_restricted else "scanned"
                 node.status_code = details.status_code
                 rendered_image = base64.b64encode(image).decode("ascii") if image else None
                 if rendered_image and image_bytes + len(rendered_image) <= MAX_CRAWL_IMAGE_BYTES:
@@ -306,11 +314,20 @@ async def inspect_root(
                 checkpoint.truncated_graph |= details.route_discovery_limited
                 if len(nodes) > before:
                     queue.extend(list(nodes)[before:])
+                if details.status_code == 429:
+                    limits.add(TARGET_RATE_LIMIT)
+                    break
             scanned_this_batch += 1
             attempted += 1
 
         export_findings: list[BugFinding] = []
         if generate_tests:
+            if target.url.query:
+                entry_exportable = False
+                unsupported_checks.append("Test export for an entry URL with a query is unavailable.")
+            if observation.url != route_label(start):
+                entry_exportable = False
+                unsupported_checks.append("To export a test, inspect the final entry URL directly.")
             if previous and previous.suite:
                 reproduced_ids = {
                     item.finding_id for item in reproduction if item.status == "reproduced"
@@ -319,7 +336,7 @@ async def inspect_root(
             for address, observed_page, observed_findings in candidates:
                 parsed = httpx.URL(address)
                 if parsed.query or parsed.fragment or observed_page.url != route_label(address):
-                    if observed_findings:
+                    if address != start and observed_findings:
                         unsupported_checks.append(f"{observed_page.url}: Test export requires a direct, query-free document URL.")
                     continue
                 eligible = passive_candidates(observed_page, observed_findings, include_javascript=adaptive_rendering)
@@ -329,6 +346,12 @@ async def inspect_root(
                     continue
                 if not adaptive_rendering:
                     export_findings.extend(eligible)
+                    continue
+                if TARGET_RATE_LIMIT in limits:
+                    reproduction.extend(Reproduction(
+                        finding_id=finding.fingerprint, status="inconclusive",
+                        reason="The site rate-limited the scan before verification.",
+                    ) for finding in eligible)
                     continue
                 child = Target(target.check_request(address), target.address)
                 confirmed = await verify_passive(
@@ -362,15 +385,17 @@ async def inspect_root(
                         mobile=mobile,
                     )
                 )
-    suite = build_suite(export_findings, observation.url) if generate_tests else None
-    if not adaptive_rendering and generate_tests and (target.url.query or observation.url != route_label(start)):
-        suite = None
+    suite = (
+        build_suite(export_findings, observation.url)
+        if generate_tests and (entry_exportable or export_findings)
+        else None
+    )
     visited_pages = sum(node.state == "scanned" for node in nodes.values())
     settled_pages = int(
-        rendering is not None and rendering.status == "settled" and observation.status_code not in restricted
+        rendering is not None and rendering.status == "settled" and observation.status_code not in ACCESS_RESTRICTED_STATUS
     ) + sum(
         item.rendering is not None and item.rendering.status == "settled"
-        and item.page.status_code not in restricted for item in route_evidence
+        and item.page.status_code not in ACCESS_RESTRICTED_STATUS for item in route_evidence
     )
     report = Inspection(
         page=observation,
@@ -427,7 +452,7 @@ async def verify_passive(
             await resumed.wait()
             page, _, findings, rendering, _, _ = await _inspect_page(
                 browser, target, budget, mobile, [], [], [], [], follow_redirects, True,
-                dependencies, render_wait_ms, {}, device=device, capture_screenshot=False,
+                dependencies, render_wait_ms, {}, device=device, capture_screenshot=False, regression_observation=True,
             )
         if page.url == observed_page.url:
             repeated = {
@@ -465,7 +490,7 @@ async def _inspect_page(
     render_wait_ms: int, suggestions: dict[str, set[str]], *,
     staging_plan: StagingPlan | None = None, resumed: asyncio.Event | None = None,
     device: Device = "desktop", check_accessibility: bool = False,
-    capture_screenshot: bool = True,
+    capture_screenshot: bool = True, regression_observation: bool = False,
 ) -> tuple[
     PageObservation, bytes | None, list[BugFinding], Rendering | None,
     StagingJourney | None, AccessibilityAudit | None,
@@ -478,7 +503,10 @@ async def _inspect_page(
 
         async def observe_after_commit() -> None:
             nonlocal rendering
-            rendering = await observe_rendering(page, network, render_wait_ms)
+            rendering = await observe_rendering(
+                page, network, render_wait_ms,
+                minimum_ms=REGRESSION_OBSERVATION_MS if regression_observation else 0,
+            )
 
         if follow_redirects:
             await network.prepare_document()
@@ -506,14 +534,14 @@ async def _inspect_page(
         signals = await capture_signals(page, observation, device=device)
         screenshot = None
         if capture_screenshot:
-            if parent_path:
-                try:
+            try:
+                if parent_path:
                     image = await page.screenshot(type="jpeg", quality=55, timeout=2_500)
                     screenshot = image if len(image) <= MAX_ROUTE_IMAGE_BYTES else None
-                except BrowserError:
-                    pass
-            else:
-                screenshot = await page.screenshot(type="png")
+                else:
+                    screenshot = await page.screenshot(type="png", timeout=3_000)
+            except BrowserError:
+                pass
         target.check_request(page.url)
         incomplete = []
         if rendering is None and signals.loading and signals.loading.pending:
@@ -546,10 +574,13 @@ async def _inspect_page(
         # The entry has a dedicated rendering card. Record linked-page evidence in limitations.
         if rendering is None or parent_path:
             limitations.extend(f"{observation.url}: {message}" for message in incomplete)
+        if observation.links_nofollow:
+            limitations.append(f"{observation.url}: Public route discovery was stopped by the page's nofollow directive.")
         blocked.extend(network.blocked)
         for site, kinds in network.dependency_suggestions.items():
             if site in suggestions or len(suggestions) < MAX_REQUESTS:
                 suggestions.setdefault(site, set()).update(kinds)
+        access_blocked = observation.status_code in ACCESS_RESTRICTED_STATUS or bool(rendering and rendering.access_challenge)
         findings = default_engine().run(
             DetectionInput(page=signals, persona="crawler", path=[*parent_path, observation.url])
         ).findings
@@ -558,12 +589,12 @@ async def _inspect_page(
                 finding.evidence.append(Evidence(
                     kind="screenshot", summary="Viewport capture", data={"url": observation.url},
                 ))
-            if finding.category == BugCategory.network_failure or (
+            if access_blocked or finding.category == BugCategory.network_failure or (
                 incomplete and finding.category not in (BugCategory.http_error, BugCategory.broken_link)
             ):
                 finding.verification = VerificationStatus.suspected
                 finding.confidence = Confidence.low
-        observation.internal_links = links if observation.status_code not in {401, 403, 407, 429} else []
+        observation.internal_links = [] if access_blocked else links
         journey = await run_reviewed_journey(page, network, staging_plan, resumed) if (
             staging_plan is not None and resumed is not None and not incomplete
             and observation.status_code < 400 and document_url(httpx.URL(page.url)) == document_url(target.url)

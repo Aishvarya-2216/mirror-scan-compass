@@ -22,12 +22,17 @@ def website():
         "/": '<a href="/category">Category</a><a href="/category#dup">Again</a>',
         "/category": '<a href="/product">Product</a><a href="/">Home</a>',
         "/product": '<a href="/details">Details</a><a href="/category">Category</a>',
+        "/rate-root": '<h1>Catalog</h1><a href="/throttle">Next</a><a href="/product">Product</a>',
+        "/throttle": '<h1>Rate limited</h1>',
+        "/nofollow": '<meta name="robots" content="noindex, nofollow"><h1>Directory</h1><a href="/product">Product</a>',
+        "/challenge": '<title>Verify you are human</title><main><h1>Verify you are human</h1><a href="/product">Next</a></main>',
         "/hash": """<a href="#/shipping">Shipping</a><a href="#anchor">Anchor</a><h1>Store</h1>
           <script>if (location.hash === '#/shipping') {
              document.querySelector('h1').textContent = 'Shipping';
              document.title = 'Shipping';
           }</script>""",
         "/start": '<article><h1>Store</h1><a href="/repeat">Product</a></article>',
+        "/delayed-bug": '<h1>Updates</h1><script>setTimeout(() => {throw new Error("Late update failed")}, 2450)</script>',
         "/repeat": "<h1>Catalog</h1>",
         "/one-off": "<h1>Catalog</h1>",
         "/a11y": '<meta name="viewport" content="width=device-width"><main style="width:1350px"><img src="data:image/png;base64,broken"><button></button></main>',
@@ -46,7 +51,7 @@ def website():
             payload = pages.get(self.path, "").encode()
             if self.path == "/repeat" or (self.path == "/one-off" and hits.count(self.path) == 1):
                 payload += b"<script>throw new Error('Fixture exception')</script>"
-            self.send_response(200 if self.path in pages else 404)
+            self.send_response(429 if self.path == "/throttle" else 200 if self.path in pages else 404)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -178,3 +183,52 @@ async def test_regression_suite_can_include_a_verified_linked_route(website):
     )
     assert result.suite is not None and result.suite.generated == 1
     assert result.suite.tests[0].target_url == fixture + "/repeat"
+
+
+@pytest.mark.anyio
+async def test_public_inspection_reports_human_verification_without_following_challenge_links(website):
+    fixture, hits = website
+    result = await inspect_root(
+        Target(httpx.URL(fixture + "/challenge"), IPv4Address("127.0.0.1")),
+        follow_links=True, adaptive_rendering=True,
+    )
+    assert hits == ["/challenge"]
+    assert result.graph.nodes[0].state == "blocked"
+    assert result.rendering is not None and result.rendering.access_challenge
+    assert result.coverage is not None and result.coverage.complete is False
+
+
+@pytest.mark.anyio
+async def test_public_discovery_honors_page_nofollow_directives(website):
+    fixture, hits = website
+    result = await inspect_root(
+        Target(httpx.URL(fixture + "/nofollow"), IPv4Address("127.0.0.1")),
+        follow_links=True, adaptive_rendering=True, render_wait_ms=1500,
+    )
+    assert hits == ["/nofollow"]
+    assert result.coverage is not None and result.coverage.complete is False
+    assert any("nofollow directive" in detail for detail in result.limitations)
+
+
+@pytest.mark.anyio
+async def test_target_rate_limit_stops_passive_crawl(website):
+    fixture, hits = website
+    result = await inspect_root(
+        Target(httpx.URL(fixture + "/rate-root"), IPv4Address("127.0.0.1")),
+        follow_links=True, max_pages=8, adaptive_rendering=True, render_wait_ms=1500,
+    )
+    assert hits == ["/rate-root", "/throttle"]
+    assert [node.state for node in result.graph.nodes] == ["scanned", "blocked", "discovered"]
+    assert result.coverage is not None and result.coverage.limits == ["target rate limit"]
+
+
+@pytest.mark.anyio
+async def test_regression_observation_captures_delayed_uncaught_errors(website):
+    fixture, _ = website
+    result = await inspect_root(
+        Target(httpx.URL(fixture + "/delayed-bug"), IPv4Address("127.0.0.1")),
+        adaptive_rendering=True, generate_tests=True,
+    )
+    assert any("Late update failed" in message for message in result.page.javascript_errors)
+    assert result.suite is not None and result.suite.generated == 1
+    assert result.reproduction[0].status == "reproduced"

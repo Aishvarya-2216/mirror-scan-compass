@@ -86,6 +86,7 @@ async def crawl(
     mobile: bool = False,
     probe_focus: bool = False,
     render_wait_ms: int = 0,
+    minimum_observation_ms: int = 0,
     on_start_screenshot: Callable[[str], None] | None = None,
 ) -> CrawlResult:
     start = document_url(target.url)
@@ -115,7 +116,7 @@ async def crawl(
 
                     async def settle() -> None:
                         nonlocal rendering
-                        rendering = await observe_rendering(page, network, render_wait_ms)
+                        rendering = await observe_rendering(page, network, render_wait_ms, minimum_ms=minimum_observation_ms)
 
                     report = await observe(
                         page, network, crawl=True,

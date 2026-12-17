@@ -59,10 +59,16 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
         )}
         <fieldset className="flex min-w-0 flex-wrap gap-x-5 text-xs">
           <legend className="font-medium">Inspection settings</legend>
-          <label className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" checked={mobile} onChange={(e) => setMobile(e.target.checked)} />
-            Mobile viewport (390 × 844)
-          </label>
+          {workflow === "legacy" && (
+            <label className="flex min-h-11 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mobile}
+                onChange={(e) => setMobile(e.target.checked)}
+              />
+              Mobile viewport (390 × 844)
+            </label>
+          )}
           <label className="flex min-h-11 items-center gap-2">
             <input
               type="checkbox"
@@ -76,7 +82,6 @@ export function ManagedSites({ onDemo }: { onDemo: () => void }) {
       {workflow === "dynamic" ? (
         <DynamicRegistryPanel
           onInspect={setReport}
-          mobile={mobile}
           generate={generate}
           suggestions={report?.dependency_suggestions}
         />
@@ -294,10 +299,9 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
 
 function DynamicRegistryPanel({
   onInspect,
-  mobile,
   generate,
   suggestions,
-}: InspectionPanelProps & { suggestions?: Inspection["dependency_suggestions"] }) {
+}: Omit<InspectionPanelProps, "mobile"> & { suggestions?: Inspection["dependency_suggestions"] }) {
   const [websites, setWebsites] = useState<DynamicWebsite[]>([]);
   const [urlInput, setUrlInput] = useState("");
   const [mode, setMode] = useState<"public_passive" | "verified_owner">("public_passive");
@@ -313,7 +317,7 @@ function DynamicRegistryPanel({
   const [maxPages, setMaxPages] = useState(3);
   const [maxDepth, setMaxDepth] = useState(1);
   const [staging, setStaging] = useState(false);
-  const [tablet, setTablet] = useState(false);
+  const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [checkAccessibility, setCheckAccessibility] = useState(false);
   const [runningSite, setRunningSite] = useState<string | null>(null);
   const [continuation, setContinuation] = useState<DynamicInspectionInput | null>(null);
@@ -424,12 +428,12 @@ function DynamicRegistryPanel({
     return inspect(
       {
         id: website.id,
-        mobile,
+        mobile: viewport === "mobile",
         generate_tests: generate,
         permission_confirmed: permission,
-        ...(!quick && renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
-        ...(!quick && tablet ? { device: "tablet" as const } : {}),
-        ...(!quick && checkAccessibility ? { check_accessibility: true } : {}),
+        ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
+        ...(viewport === "tablet" ? { device: "tablet" as const } : {}),
+        ...(checkAccessibility ? { check_accessibility: true } : {}),
         ...(maxPages !== 3 ? { max_pages: maxPages } : {}),
         ...(maxDepth !== 1 ? { max_depth: maxDepth } : {}),
         ...(!quick && staging && website.verification_status === "verified"
@@ -568,13 +572,17 @@ function DynamicRegistryPanel({
       {enabled && (
         <div className="flex flex-wrap gap-x-5 text-xs">
           <label className="flex min-h-11 items-center gap-2">
-            <input
-              type="checkbox"
-              checked={tablet}
+            Viewport
+            <select
+              value={viewport}
+              onChange={(event) => setViewport(event.target.value as typeof viewport)}
               disabled={busy}
-              onChange={(event) => setTablet(event.target.checked)}
-            />
-            Use tablet viewport (820 × 1180)
+              className="min-h-11 rounded-lg border border-border bg-background px-2"
+            >
+              <option value="desktop">Desktop (1440 × 900)</option>
+              <option value="tablet">Tablet (820 × 1180)</option>
+              <option value="mobile">Mobile (390 × 844)</option>
+            </select>
           </label>
           <label className="flex min-h-11 items-center gap-2">
             <input
@@ -734,6 +742,9 @@ function DynamicRegistryPanel({
           </button>
           <p>
             Confirm permission again to continue with the same viewport and dependency approvals.
+            {continuation.dependency_origins?.length
+              ? ` Approved origins: ${continuation.dependency_origins.join(", ")}.`
+              : ""}
           </p>
         </div>
       )}
@@ -902,6 +913,7 @@ function DynamicRegistryPanel({
                           if (!res.ok) setError(res.error.message);
                           else {
                             if (challenge?.website_id === w.id) setChallenge(null);
+                            if (continuation?.id === w.id) setContinuation(null);
                             setStatusMsg("Registration revoked.");
                             await reload(signal);
                           }

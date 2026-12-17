@@ -58,13 +58,19 @@ marks coverage partial when it exhausts limits, cannot inspect a route or
 cannot settle its rendering. JS-only controls without a rendered URL are
 outside passive route discovery. Ordinary section anchors are deduplicated.
 
-Fresh-context verification covers supported findings on all inspected routes
-and shares each batch's request, byte and time limits. Per-route viewport
+Fresh-context verification covers supported findings on inspected routes
+and shares each batch's request, byte and time limits. Asking for generated
+tests gives the observer a longer minimum window for late JavaScript errors. Per-route viewport
 captures and failed or blocked network requests are available from the graph.
 The downloadable report JSON omits image bytes and continuation tokens. Large pages, cross-origin frames and accessibility rules requiring
 human judgment have limited automated coverage. Performance evidence covers
 browser timings under the inspection policy. Lighthouse, credentials, session
 APIs, WebSockets and automated submissions are outside this release scope.
+
+## Validation
+
+See [the controlled benchmark](platform-benchmark.md) for reproduction commands,
+measured outcomes and exclusions.
 
 ## Azure release and rollback
 

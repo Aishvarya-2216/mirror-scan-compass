@@ -42,12 +42,14 @@ VIEWPORTS: dict[Device, ViewportSize] = {
 LINKS_SCRIPT = r"""
 ({maxLength, maxLinks, crawl, discoverHashRoutes}) => {
     const links = new Set();
+    const nofollow = discoverHashRoutes && [...document.querySelectorAll('meta[name="robots" i]')]
+        .slice(0, 32).some(meta => /(?:^|[\s,])(?:nofollow|none)(?:$|[\s,])/i.test(meta.content));
     const limit = Math.min(document.links.length, 4000);
-    for (let i = 0; i < limit; i++) {
+    for (let i = 0; !nofollow && i < limit; i++) {
         const link = document.links[i];
         if (links.size === maxLinks) break;
         if (link.origin === location.origin && !link.username && !link.password &&
-            (!discoverHashRoutes || (!link.hasAttribute('download') &&
+            (!discoverHashRoutes || (!link.hasAttribute('download') && !link.relList?.contains('nofollow') &&
                 !['post', 'put', 'patch', 'delete'].includes(link.getAttribute('data-method')?.toLowerCase()))) &&
             ['http:', 'https:'].includes(link.protocol) &&
             link.href.length <= maxLength) {
@@ -64,7 +66,7 @@ LINKS_SCRIPT = r"""
             }
         }
     }
-    return { urls: [...links], truncated: document.links.length > limit || links.size >= maxLinks };
+    return { urls: [...links], nofollow, truncated: document.links.length > limit || links.size >= maxLinks };
 }
 """
 
@@ -145,6 +147,11 @@ async def observe(
         LINKS_SCRIPT,
         {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS + 1, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
     )
+    nofollow = discover_hash_routes and (
+        discovery["nofollow"] or bool(re.search(
+            r"(?:^|[\s,])(?:nofollow|none)(?=$|[\s,])", response.headers.get("x-robots-tag", ""), re.I,
+        ))
+    )
     # Keep the single-page event listeners collecting through screenshot capture.
     screenshot = None if crawl else await page.screenshot(type="png")
     network.target.check_request(page.url)
@@ -154,8 +161,8 @@ async def observe(
         url=navigation if crawl else page.url,
         title=title[:512],
         status_code=response.status,
-        internal_links=discovery["urls"][:MAX_LINKS],
-        route_discovery_limited=discovery["truncated"],
+        internal_links=[] if nofollow else discovery["urls"][:MAX_LINKS],
+        route_discovery_limited=discovery["truncated"] or nofollow, links_nofollow=nofollow,
         javascript_errors=errors,
         failed_requests=failures,
         load_duration_ms=elapsed_ms,

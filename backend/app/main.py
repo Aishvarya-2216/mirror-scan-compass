@@ -56,7 +56,7 @@ from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
 from .scanner import Device, scan
 from .staging import reviewed_plan
-from .inspection import MAX_PUBLIC_DEPTH, CrawlCheckpoint, Inspection, inspect_root
+from .inspection import MAX_PUBLIC_DEPTH, TARGET_RATE_LIMIT, CrawlCheckpoint, Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, ScanHistoryEntry, WebsiteRecord
 from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
 from .url_safety import UnsafeUrlError
@@ -615,7 +615,10 @@ def create_app() -> FastAPI:
                 except sqlite3.Error:
                     report.limitations.append("The scan completed, but its summary could not be saved to history.")
                 pending_crawl = None
-                if checkpoint.has_pending and batches < MAX_SCAN_BATCHES and not body.staging_confirmed:
+                if (
+                    checkpoint.has_pending and batches < MAX_SCAN_BATCHES and not body.staging_confirmed
+                    and report.coverage is not None and TARGET_RATE_LIMIT not in report.coverage.limits
+                ):
                     token = secrets.token_hex(16)
                     report.resume_token = token
                     pending_crawl = PendingCrawl(
