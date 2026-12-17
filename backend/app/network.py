@@ -300,14 +300,16 @@ class Network:
                     raise Blocked("Unexpected initial document request.")
                 status, headers, body = self.initial_response
                 self.initial_response = None
-            else:
+            elif self.dependencies and not initial:
                 status, headers, body = await self.fetch(
                     request.method, request.url,
-                    resource_type=None if initial else request.resource_type,
+                    resource_type=request.resource_type,
                     authorization="authorization" in request.headers,
                     cors_required=(request.headers.get("sec-fetch-mode") == "cors"
                                    or "origin" in request.headers),
                 )
+            else:
+                status, headers, body = await self.fetch(request.method, request.url)
             if not initial and status >= 400:
                 self.record_resource_issue(request.resource_type, request.url, f"HTTP {status}")
             if initial:
