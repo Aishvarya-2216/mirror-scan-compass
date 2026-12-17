@@ -65,7 +65,7 @@ def page_findings(page: PageObservation, path: list[str]) -> Iterator[Finding]:
         kind: FindingKind
         if failure.status_code is not None:
             kind = "http_error"
-        elif "ERR_BLOCKED_BY_CLIENT" in failure.error:
+        elif failure.policy_blocked or "ERR_BLOCKED_BY_CLIENT" in failure.error:
             kind = "blocked_request"
         else:
             kind = "network_error"

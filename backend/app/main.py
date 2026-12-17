@@ -51,7 +51,7 @@ from .policy import (
 )
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
-from .scanner import scan
+from .scanner import Device, scan
 from .staging import reviewed_plan
 from .inspection import Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, WebsiteRecord
@@ -144,6 +144,8 @@ class DynamicInspectionRequest(InspectionRequest):
     max_pages: int = Field(default=3, ge=1, le=8)
     max_depth: int = Field(default=1, ge=0, le=3)
     staging_confirmed: bool = False
+    device: Device | None = None
+    check_accessibility: bool = False
 
 
 class DynamicSiteRef(BaseModel):
@@ -545,6 +547,7 @@ def create_app() -> FastAPI:
                     render_wait_ms=body.render_wait_ms,
                     max_pages=body.max_pages, max_depth=body.max_depth,
                     deadline=deadline, resumed=resumed, staging_plan=plan,
+                    device=body.device, check_accessibility=body.check_accessibility,
                 )
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:

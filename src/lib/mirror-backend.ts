@@ -684,6 +684,12 @@ const inspectionSchema = z.object({
   failed_checks: z.array(z.string()).optional(),
   unsupported_checks: z.array(z.string()).optional(),
   approved_dependency_origins: z.array(z.string()).optional(),
+  device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  accessibility: z.object({
+    status: z.enum(["complete", "unsupported", "inconclusive"]), rules_checked: z.number(),
+    violations: z.array(z.object({ rule: z.string(), impact: z.string().nullable(), elements: z.array(z.string()) })),
+    manual_review: z.array(z.string()), reason: z.string().nullable(),
+  }).nullable().optional(),
   coverage: z.object({
     visited_pages: z.number(), discovered_pages: z.number(), page_limit: z.number(),
     depth_limit: z.number(), limits: z.array(z.string()),
@@ -701,6 +707,8 @@ const inspectionSchema = z.object({
     waited_ms: z.number().int().nonnegative(),
     timed_out: z.boolean().optional(),
     quiet_ms: z.number().int().nonnegative().nullable().optional(),
+    dom_content_loaded_ms: z.number().int().nonnegative().nullable().optional(),
+    first_contentful_paint_ms: z.number().int().nonnegative().nullable().optional(),
     load_event_ms: z.number().int().nonnegative().nullable(),
     reasons: z.array(z.string()),
   }).nullable().optional(),
@@ -806,6 +814,8 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   max_pages: z.number().int().min(1).max(8).optional(),
   max_depth: z.number().int().min(0).max(3).optional(),
   staging_confirmed: z.boolean().optional(),
+  device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  check_accessibility: z.boolean().optional(),
 });
 
 export function inspectDynamicSite(data: z.infer<typeof dynamicInspectionRequestSchema>, options: CallOptions = {}) {

@@ -42,7 +42,10 @@ READINESS_SCRIPT = r"""
         parsing: document.readyState === 'loading',
         fontsPending: document.fonts.status === 'loading',
         signature: [text.length, text.slice(0, 256), text.slice(-256), visibleMedia],
-        loadEvent: navigation?.loadEventEnd > 0 ? Math.round(navigation.loadEventEnd) : null
+        loadEvent: navigation?.loadEventEnd > 0 ? Math.round(navigation.loadEventEnd) : null,
+        domContentLoaded: navigation?.domContentLoadedEventEnd > 0
+            ? Math.round(navigation.domContentLoadedEventEnd) : null,
+        firstContentfulPaint: Math.round(performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0) || null
     };
 }
 """
@@ -53,6 +56,8 @@ class Rendering(BaseModel):
     waited_ms: int
     timed_out: bool = False
     quiet_ms: int | None = None
+    dom_content_loaded_ms: int | None = None
+    first_contentful_paint_ms: int | None = None
     load_event_ms: int | None
     reasons: list[str]
 
@@ -63,7 +68,7 @@ async def observe_rendering(page: Page, network: Network, window_ms: int) -> Ren
     stable_since: float | None = None
     sample = {
         "loading": False, "content": False, "parsing": True, "fontsPending": False,
-        "signature": None, "loadEvent": None,
+        "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
     }
     quiet_ms = None
     try:
@@ -110,5 +115,7 @@ async def observe_rendering(page: Page, network: Network, window_ms: int) -> Ren
         quiet_ms=quiet_ms,
         waited_ms=round((monotonic() - started) * 1000),
         load_event_ms=sample["loadEvent"],
+        dom_content_loaded_ms=sample["domContentLoaded"],
+        first_contentful_paint_ms=sample["firstContentfulPaint"],
         reasons=reasons,
     )

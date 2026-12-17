@@ -311,6 +311,8 @@ function DynamicRegistryPanel({
   const [maxPages, setMaxPages] = useState(3);
   const [maxDepth, setMaxDepth] = useState(1);
   const [staging, setStaging] = useState(false);
+  const [tablet, setTablet] = useState(false);
+  const [checkAccessibility, setCheckAccessibility] = useState(false);
   const [runningSite, setRunningSite] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
@@ -478,6 +480,28 @@ function DynamicRegistryPanel({
             <option value={30000}>30 seconds</option>
           </select>
         </label>
+      )}
+      {enabled && (
+        <div className="flex flex-wrap gap-x-5 text-xs">
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={tablet}
+              disabled={busy}
+              onChange={(event) => setTablet(event.target.checked)}
+            />
+            Use tablet viewport (820 × 1180)
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={checkAccessibility}
+              disabled={busy}
+              onChange={(event) => setCheckAccessibility(event.target.checked)}
+            />
+            Run axe-core accessibility checks
+          </label>
+        </div>
       )}
       {enabled && (
         <details className="min-w-0 space-y-3 rounded-lg border border-border p-3">
@@ -738,6 +762,8 @@ function DynamicRegistryPanel({
                               generate_tests: generate,
                               permission_confirmed: permission,
                               ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
+                              ...(tablet ? { device: "tablet" as const } : {}),
+                              ...(checkAccessibility ? { check_accessibility: true } : {}),
                               ...(w.verification_status === "verified"
                                 ? {
                                     max_pages: maxPages,
@@ -875,6 +901,36 @@ function InspectionReport({ report }: { report: Inspection }) {
           )}
         </div>
       )}
+      {report.rendering &&
+        (report.rendering.dom_content_loaded_ms != null ||
+          report.rendering.first_contentful_paint_ms != null) && (
+          <p>
+            Browser timing
+            {report.rendering.dom_content_loaded_ms != null &&
+              ` · DOM ready ${report.rendering.dom_content_loaded_ms} ms`}
+            {report.rendering.first_contentful_paint_ms != null &&
+              ` · first contentful paint ${report.rendering.first_contentful_paint_ms} ms`}
+          </p>
+        )}
+      {report.accessibility && (
+        <details>
+          <summary>
+            axe-core · {report.accessibility.status} · {report.accessibility.rules_checked}{" "}
+            applicable rules
+          </summary>
+          {report.accessibility.reason && <p>{report.accessibility.reason}</p>}
+          <ul className="space-y-1">
+            {report.accessibility.violations.map((item) => (
+              <li key={item.rule}>
+                {item.rule} · {item.impact ?? "impact unavailable"} · {item.elements.join(", ")}
+              </li>
+            ))}
+          </ul>
+          {report.accessibility.manual_review.length > 0 && (
+            <p>Manual review · {report.accessibility.manual_review.join(", ")}</p>
+          )}
+        </details>
+      )}
       {Boolean(report.approved_dependency_origins?.length) && (
         <p>
           Dependency origins approved for this inspection ·{" "}
@@ -920,8 +976,8 @@ function InspectionReport({ report }: { report: Inspection }) {
           </p>
         ))}
       <p>
-        {report.mobile ? "Mobile" : "Desktop"} · {scanned} {scanned === 1 ? "page" : "pages"}{" "}
-        observed · Sensitive query values are redacted.
+        {report.device ?? (report.mobile ? "Mobile" : "Desktop")} · {scanned}{" "}
+        {scanned === 1 ? "page" : "pages"} observed · Sensitive query values are redacted.
       </p>
       <NavGraph graph={report.graph} onSelect={setNode} selectedUrl={node} />
       <p>

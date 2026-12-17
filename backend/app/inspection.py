@@ -9,6 +9,7 @@ from playwright.async_api import Browser, Error as BrowserError
 
 from pydantic import BaseModel, Field
 
+from .accessibility import AccessibilityAudit, audit_accessibility
 from .crawler import document_url, internal_links
 from .detection.engine import default_engine
 from .detection.models import (
@@ -16,6 +17,7 @@ from .detection.models import (
     BugFinding,
     Confidence,
     DetectionInput,
+    Evidence,
     VerificationStatus,
 )
 from .detection.signals import capture_signals
@@ -30,7 +32,7 @@ from .redaction import redact_text, redact_url
 from .regression.api import RegressionSuite, build_suite
 from .network import MAX_REQUESTS, Budget, BudgetExceeded
 from .policy import Blocked, Target, origin
-from .scanner import MAX_SETTLE_MS, browser_session, observe, open_page
+from .scanner import MAX_SETTLE_MS, Device, browser_session, observe, open_page
 from .staging import StagingJourney, StagingPlan, run_reviewed_journey
 
 
@@ -67,6 +69,8 @@ class Inspection(BaseModel):
     dependency_suggestions: list[DependencySuggestion] = Field(default_factory=list)
     coverage: Coverage | None = None
     staging_journey: StagingJourney | None = None
+    accessibility: AccessibilityAudit | None = None
+    device: Device = "desktop"
 
 
 def passive_suite(page: PageObservation, findings: list[BugFinding]) -> RegressionSuite:
@@ -97,7 +101,9 @@ async def inspect_root(
     render_wait_ms: int = ENTRY_WINDOW_MS,
     max_pages: int = 3, max_depth: int = 1, deadline: float | None = None,
     resumed: asyncio.Event | None = None, staging_plan: StagingPlan | None = None,
+    device: Device | None = None, check_accessibility: bool = False,
 ) -> Inspection:
+    device = device or ("mobile" if mobile else "desktop")
     budget = Budget()
     limitations: list[str] = []
     failed_checks: list[str] = []
@@ -112,10 +118,11 @@ async def inspect_root(
         resumed = asyncio.Event()
         resumed.set()
     async with browser_session(target) as browser:
-        observation, screenshot, root_findings, rendering, journey = await _inspect_page(
+        observation, screenshot, root_findings, rendering, journey, accessibility = await _inspect_page(
             browser, target, budget, mobile, [], limitations, unsupported_checks, blocked,
             follow_redirects, adaptive_rendering, dependencies, render_wait_ms, suggestions,
             staging_plan=staging_plan, resumed=resumed,
+            device=device, check_accessibility=check_accessibility,
         )
         findings.update((finding.fingerprint, finding) for finding in root_findings)
         start = document_url(target.url)
@@ -167,10 +174,10 @@ async def inspect_root(
             try:
                 child = Target(target.check_request(link), target.address)
                 async with asyncio.timeout(min(5.0, remaining)):
-                    details, _, child_findings, _, _ = await _inspect_page(
+                    details, _, child_findings, _, _, _ = await _inspect_page(
                         browser, child, budget, mobile, [nodes[item].url for item in path[:-1]],
                         limitations, unsupported_checks, blocked, follow_redirects, adaptive_rendering,
-                        dependencies, LINK_WINDOW_MS, suggestions,
+                        dependencies, LINK_WINDOW_MS, suggestions, device=device,
                     )
             except (Blocked, BrowserError, httpx.HTTPError, OSError, TimeoutError) as exc:
                 node.state = "blocked" if isinstance(exc, Blocked) else "failed"
@@ -199,6 +206,8 @@ async def inspect_root(
             if finding.category == BugCategory.http_error and not all(
                 item.data.get("url") == observation.url for item in finding.evidence
             ):
+                continue
+            if finding.category == BugCategory.mobile_overflow and device == "tablet":
                 continue
             if finding.category in {BugCategory.http_error, BugCategory.mobile_overflow}:
                 portable_inputs.append(
@@ -246,6 +255,7 @@ async def inspect_root(
             limits=sorted(limits),
         ),
         staging_journey=journey,
+        accessibility=accessibility, device=device,
         dependency_suggestions=[
             DependencySuggestion(origin=site, resource_types=sorted(kinds))
             for site, kinds in suggestions.items()
@@ -260,10 +270,14 @@ async def _inspect_page(
     adaptive_rendering: bool, dependencies: tuple[Target, ...],
     render_wait_ms: int, suggestions: dict[str, set[str]], *,
     staging_plan: StagingPlan | None = None, resumed: asyncio.Event | None = None,
-) -> tuple[PageObservation, bytes | None, list[BugFinding], Rendering | None, StagingJourney | None]:
+    device: Device = "desktop", check_accessibility: bool = False,
+) -> tuple[
+    PageObservation, bytes | None, list[BugFinding], Rendering | None,
+    StagingJourney | None, AccessibilityAudit | None,
+]:
     async with open_page(
         browser, target, budget, mobile=mobile, dependencies=dependencies,
-        observe_dependencies=adaptive_rendering,
+        observe_dependencies=adaptive_rendering, device=device,
     ) as (page, network):
         rendering: Rendering | None = None
 
@@ -288,13 +302,13 @@ async def _inspect_page(
         for request in observation.failed_requests:
             request.url = redact_url(request.url)
         observation.javascript_errors = [redact_text(err) for err in observation.javascript_errors]
-        signals = await capture_signals(page, observation, device="mobile" if mobile else "desktop")
+        signals = await capture_signals(page, observation, device=device)
         screenshot = None if parent_path else await page.screenshot(type="png")
         target.check_request(page.url)
         incomplete = []
         if rendering is None and signals.loading and signals.loading.pending:
             incomplete.append("Loading was still in progress at capture.")
-        if any(failure.status_code is None and "ERR_BLOCKED_BY_CLIENT" not in failure.error
+        if any(failure.status_code is None and not failure.policy_blocked and "ERR_BLOCKED_BY_CLIENT" not in failure.error
                for failure in observation.failed_requests):
             reasons = rendering.reasons if rendering is not None else incomplete
             reasons.append("The browser failed to load one or more resources before receiving a usable response.")
@@ -315,7 +329,7 @@ async def _inspect_page(
             incomplete.extend(rendering.reasons)
         elif network.blocked:
             incomplete.append("Requests were blocked by isolation. Rendering may be incomplete.")
-        if target.url.host.endswith(".streamlit.app") or any(
+        if any(
             entry.startswith("WebSocket ·") for entry in network.blocked
         ):
             unsupported_checks.append("WebSocket-dependent checks are unavailable. Evidence covers the HTTP-rendered page.")
@@ -330,6 +344,10 @@ async def _inspect_page(
             DetectionInput(page=signals, persona="crawler", path=[*parent_path, observation.url])
         ).findings
         for finding in findings:
+            if screenshot is not None:
+                finding.evidence.append(Evidence(
+                    kind="screenshot", summary="Entry viewport capture", data={"url": observation.url},
+                ))
             if finding.category == BugCategory.network_failure or (
                 incomplete and finding.category not in (BugCategory.http_error, BugCategory.broken_link)
             ):
@@ -342,4 +360,5 @@ async def _inspect_page(
         ) else None
         if staging_plan is not None and journey is None:
             journey = StagingJourney(stopped_by="The reviewed entry did not render at its exact approved URL.")
-        return observation, screenshot, findings, rendering, journey
+        accessibility = await audit_accessibility(page) if check_accessibility else None
+        return observation, screenshot, findings, rendering, journey, accessibility

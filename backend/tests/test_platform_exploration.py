@@ -22,6 +22,7 @@ def website():
         "/": '<a href="/category">Category</a><a href="/category#dup">Again</a>',
         "/category": '<a href="/product">Product</a><a href="/">Home</a>',
         "/product": '<a href="/details">Details</a><a href="/category">Category</a>',
+        "/a11y": '<meta name="viewport" content="width=device-width"><main style="width:1350px"><img src="data:image/png;base64,broken"><button></button></main>',
         "/staging": """<button type="button" aria-expanded="false" id="menu">Open menu</button>
           <form><input type="email" required aria-label="Test email"></form>
           <script>document.querySelector('#menu').onclick = function () {
@@ -110,3 +111,18 @@ def test_staging_requires_exact_https_entry_and_unexpired_review(tmp_path):
     path.write_text("[" + plan.model_dump_json() + "]")
     with pytest.raises(Blocked):
         reviewed_plan(path, target)
+
+@pytest.mark.anyio
+async def test_tablet_capture_has_axe_rule_evidence_and_viewport(website):
+    fixture, _ = website
+    report = await inspect_root(
+        Target(httpx.URL(fixture + "/a11y"), IPv4Address("127.0.0.1")),
+        adaptive_rendering=True, render_wait_ms=1000, device="tablet", check_accessibility=True,
+    )
+    assert report.device == "tablet" and report.screenshot_base64
+    assert report.accessibility is not None
+    assert report.accessibility.status == "complete", report.accessibility.reason
+    assert any(rule.rule == "image-alt" and rule.elements for rule in report.accessibility.violations)
+    overflow = next(item for item in report.findings if item.category == "mobile_overflow")
+    assert overflow.viewport["width"] == 820
+    assert any(evidence.kind == "screenshot" for evidence in overflow.evidence)

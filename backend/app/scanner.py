@@ -30,6 +30,11 @@ MAX_EVENTS = 50
 MAX_LINKS = 100
 MAX_SETTLE_MS = 3_000
 VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
+Device = Literal["desktop", "tablet", "mobile"]
+VIEWPORTS: dict[Device, ViewportSize] = {
+    "desktop": VIEWPORT, "tablet": {"width": 820, "height": 1180},
+    "mobile": {"width": 390, "height": 844},
+}
 
 # Let the browser resolve relative URLs, including any <base> element.
 LINKS_SCRIPT = """
@@ -87,6 +92,7 @@ async def observe(
                          else request.url[:MAX_URL_LENGTH]),
                     method=request.method,
                     status_code=status,
+                    policy_blocked=status is None and request.url in network.denied_urls,
                     error=f"HTTP {status}"
                     if status
                     else request.failure or "Request failed",
@@ -214,8 +220,10 @@ def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
 async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
     dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
+    device: Device | None = None,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
+    device = device or ("mobile" if mobile else "desktop")
     proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
     async with AsyncExitStack() as stack:
         primary = target_client(target, proxy_url)
@@ -229,9 +237,9 @@ async def open_page(
             offline=True,
             service_workers="block",
             accept_downloads=False,
-            viewport={"width": 390, "height": 844} if mobile else VIEWPORT,
-            is_mobile=mobile,
-            has_touch=mobile,
+            viewport=VIEWPORTS[device],
+            is_mobile=device != "desktop",
+            has_touch=device != "desktop",
         ))
         network = Network(
             target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,

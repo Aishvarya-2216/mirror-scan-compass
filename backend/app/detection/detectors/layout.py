@@ -162,7 +162,7 @@ class MobileOverflowDetector(Detector):
 
     def detect(self, data: DetectionInput) -> list[BugFinding]:
         page = data.page
-        if page.device != "mobile":
+        if page.device not in {"mobile", "tablet"}:
             return []
         if page.horizontal_overflow_px <= MOBILE_OVERFLOW_PX:
             return []
@@ -176,9 +176,9 @@ class MobileOverflowDetector(Detector):
             make_finding(
                 data=data,
                 category=BugCategory.mobile_overflow,
-                title="Content overflows the mobile viewport",
+                title=f"Content overflows the {page.device} viewport",
                 description=(
-                    "The page is wider than the mobile viewport, forcing horizontal "
+                    f"The page is wider than the {page.device} viewport, forcing horizontal "
                     "scrolling and hiding content off-screen."
                 ),
                 key="viewport",
@@ -189,7 +189,7 @@ class MobileOverflowDetector(Detector):
                 repro_steps=[
                     ReproductionStep(
                         index=1,
-                        action=f"Open {data.page.url} on a mobile viewport "
+                        action=f"Open {data.page.url} on a {page.device} viewport "
                         f"({page.viewport.get('width')}x{page.viewport.get('height')})",
                         expected="No horizontal scrolling is required.",
                         actual=f"Page overflows by {page.horizontal_overflow_px}px.",

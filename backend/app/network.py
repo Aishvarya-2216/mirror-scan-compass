@@ -128,6 +128,7 @@ class Network:
         self.latency_ms = 0
         self.allowed_after_load: frozenset[str] | None = None
         self.blocked: list[str] = []
+        self.denied_urls: set[str] = set()
 
     @property
     def in_flight(self) -> int:
@@ -400,6 +401,8 @@ class Network:
             return
         except (Blocked, httpx.HTTPError, httpx.InvalidURL) as exc:
             if isinstance(exc, Blocked):
+                if len(self.denied_urls) < MAX_REQUESTS:
+                    self.denied_urls.add(request.url)
                 evidence_url = request.url
                 if isinstance(route, ChromiumRoute) and route.visited:
                     evidence_url = origin(httpx.URL(request.url)) + "/"

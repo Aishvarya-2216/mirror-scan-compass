@@ -29,6 +29,7 @@ class CrawlRequest(ScanRequest):
 
 
 class FailedRequest(BaseModel):
+    policy_blocked: bool = False
     url: str
     method: str
     status_code: int | None = None
