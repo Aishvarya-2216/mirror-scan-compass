@@ -93,7 +93,7 @@ it("waits for consent, reports live progress and aborts a cancelled inspection",
       ),
   );
   render(<ManagedSites onDemo={vi.fn()} />);
-  const inspect = await screen.findByRole("button", { name: "Inspect", exact: true });
+  const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
   expect(inspect).toBeDisabled();
   fireEvent.click(screen.getByLabelText(/I have permission/));
   fireEvent.click(inspect);
@@ -104,6 +104,6 @@ it("waits for consent, reports live progress and aborts a cancelled inspection",
   });
   fireEvent.click(screen.getByRole("button", { name: "Cancel inspection" }));
   await screen.findByText("Stopped waiting for the inspection.");
-  expect(api.inspectDynamicSite.mock.calls[0][0].signal.aborted).toBe(true);
+  expect(api.inspectDynamicSite.mock.calls[0]?.[0].signal.aborted).toBe(true);
   expect(inspect).toBeDisabled();
 });
