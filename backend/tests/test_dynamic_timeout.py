@@ -142,3 +142,27 @@ async def test_cancel_during_stalled_browser_operation_cleans_up(catalog, tmp_pa
         item["stage"] == "playwright_stop" and item["outcome"] == "ok"
         for item in traces[0]["stages"]
     )
+
+
+@pytest.mark.anyio
+async def test_commit_timeout_returns_validated_http_response(catalog, tmp_path, monkeypatch):
+    from playwright.async_api import Page
+
+    app = configure(tmp_path, monkeypatch, catalog)
+
+    async def never_commits(*args, **kwargs):
+        await asyncio.Future()
+
+    monkeypatch.setattr(Page, "goto", never_commits)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+        response = await api.post("/api/v1/registry/inspect", json=await register(api, "/fast"))
+    assert response.status_code == 200
+    report = response.json()
+    assert report["page"]["status_code"] == 200 and report["page"]["title"] == ""
+    assert report["rendering"]["load_event_ms"] is None and not report["screenshot_base64"]
+    assert not report["coverage"]["complete"]
+    assert "Chromium did not commit" in report["rendering"]["reasons"][0]
+    assert any(
+        item["stage"] == "document_commit" and item["outcome"] == "timeout"
+        for item in report["timings"]
+    )

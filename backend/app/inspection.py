@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from typing import Literal
 
 import httpx
-from playwright.async_api import Browser, Error as BrowserError
+from playwright.async_api import Browser, Error as BrowserError, TimeoutError as BrowserTimeout
 
 from pydantic import BaseModel, Field
 
@@ -527,14 +527,38 @@ async def _inspect_page(
             if timing and rendering.timed_out:
                 timing.observation_timed_out()
 
+        preflight_status: int | None = None
+        preflight_started = asyncio.get_running_loop().time()
         if follow_redirects:
             async with timing.stage("document_fetch", limit=6) if timing else nullcontext():
                 await network.prepare_document()
-        observation = await observe(
-            page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS,
-            after_commit=observe_after_commit if adaptive_rendering else None,
-            discover_hash_routes=adaptive_rendering, timing=timing, evidence_limits=evidence_limits,
-        )
+            if network.initial_response:
+                preflight_status = network.initial_response[0]
+        fetch_ms = round((asyncio.get_running_loop().time() - preflight_started) * 1000)
+        try:
+            observation = await observe(
+                page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS,
+                after_commit=observe_after_commit if adaptive_rendering else None,
+                discover_hash_routes=adaptive_rendering, timing=timing, evidence_limits=evidence_limits,
+            )
+        except (TimeoutError, BrowserTimeout):
+            if timing is None or timing.last_timeout != "document_commit" or preflight_status is None:
+                raise
+            # The approved fetch already produced HTTP evidence. No browser
+            # state is safe to infer if Chromium never committed the document.
+            url = route_label(network.document_url)
+            reason = "The scanner received the HTTP response, but Chromium did not commit the document in time."
+            limitations.append(f"{url}: {reason}")
+            observation = PageObservation(
+                url=url, title="", status_code=preflight_status, internal_links=[],
+                route_discovery_limited=True, javascript_errors=[], failed_requests=[],
+                load_duration_ms=fetch_ms,
+            )
+            rendering = Rendering(
+                status="incomplete", waited_ms=0, timed_out=True, load_event_ms=None, reasons=[reason],
+            )
+            blocked.extend(network.blocked)
+            return observation, None, [], rendering, None, None
         observation = observation.model_copy(deep=True)
         if rendering is not None and rendering.load_event_ms is not None:
             observation.load_duration_ms = rendering.load_event_ms

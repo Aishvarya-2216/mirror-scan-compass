@@ -141,8 +141,9 @@ delivery. The private gateway already has an idle timeout above those web
 deadlines and the longer demonstration replay deadline.
 
 A timeout before initial HTTP evidence is available returns HTTP 504 with
-a stage description. A committed document can return HTTP 200 with partial
-coverage and the evidence collected so far. A site that stalls after commit
+a stage description. After a validated HTTP response reaches the scanner,
+it can return HTTP 200 with partial coverage and the evidence collected so
+far, even if Chromium does not commit the document. A site that stalls after commit
 may have no screenshot. The scanner still closes the browser before releasing
 its scan slot.
 
