@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from collections import deque
+from typing import Literal
 
 import httpx
 from playwright.async_api import Browser, Error as BrowserError
@@ -49,6 +50,12 @@ class Coverage(BaseModel):
     limits: list[str]
 
 
+class Reproduction(BaseModel):
+    finding_id: str
+    status: Literal["reproduced", "not_reproduced", "inconclusive"]
+    reason: str
+
+
 class Inspection(BaseModel):
     page: PageObservation
     graph: NavigationGraph
@@ -71,17 +78,21 @@ class Inspection(BaseModel):
     staging_journey: StagingJourney | None = None
     accessibility: AccessibilityAudit | None = None
     device: Device = "desktop"
+    reproduction: list[Reproduction] = Field(default_factory=list)
 
 
-def passive_suite(page: PageObservation, findings: list[BugFinding]) -> RegressionSuite:
-    """Narrow exports to assertions needing no user text, selectors or interaction."""
-    supported = [
+def passive_candidates(
+    page: PageObservation, findings: list[BugFinding], *, include_javascript: bool = False,
+) -> list[BugFinding]:
+    """Select repeatable assertions requiring no user input or interaction."""
+    return [
         finding
         for finding in findings
         if finding.verification == VerificationStatus.confirmed
         and finding.url == page.url
         and (
             finding.category == BugCategory.mobile_overflow
+            or (include_javascript and finding.category == BugCategory.javascript_exception)
             or (
                 finding.category == BugCategory.http_error
                 and page.status_code >= 400
@@ -91,7 +102,6 @@ def passive_suite(page: PageObservation, findings: list[BugFinding]) -> Regressi
             )
         )
     ]
-    return build_suite(supported, page.url)
 
 
 async def inspect_root(
@@ -114,6 +124,7 @@ async def inspect_root(
     page_limit = max_pages if follow_links else 1
     depth_limit = max_depth if follow_links else 0
     limits: set[str] = set()
+    reproduction: list[Reproduction] = []
     if resumed is None:
         resumed = asyncio.Event()
         resumed.set()
@@ -195,12 +206,59 @@ async def inspect_root(
             elif unseen:
                 paths.extend([*path, url] for url in unseen)
 
+        export_allowed = generate_tests and not target.url.query and not entry_redirected
+        export_findings = passive_candidates(
+            observation, root_findings, include_javascript=adaptive_rendering,
+        ) if export_allowed else []
+        if adaptive_rendering and export_findings:
+            remaining = deadline - asyncio.get_running_loop().time() - 0.8 if deadline else 8.0
+            repeated: set[str] = set()
+            complete = False
+            reason = "The fresh context did not complete within the remaining scan budget."
+            try:
+                budget.check_available()
+                if remaining < 1.5:
+                    raise TimeoutError
+                async with asyncio.timeout(min(8.0, remaining)):
+                    await resumed.wait()
+                    repeat_page, _, repeat_findings, repeat_rendering, _, _ = await _inspect_page(
+                        browser, target, budget, mobile, [], [], [], [], follow_redirects,
+                        True, dependencies, render_wait_ms, {}, device=device, capture_screenshot=False,
+                    )
+                if repeat_page.url == observation.url:
+                    repeated = {
+                        finding.fingerprint
+                        for finding in passive_candidates(repeat_page, repeat_findings, include_javascript=True)
+                    }
+                    complete = repeat_rendering is not None and repeat_rendering.status == "settled"
+                    reason = "The fresh context did not reach a settled rendering state."
+                else:
+                    reason = "The fresh context navigated to a different URL."
+            except (Blocked, BrowserError, BudgetExceeded, httpx.HTTPError, OSError, TimeoutError):
+                pass
+            for finding in export_findings:
+                if finding.fingerprint in repeated:
+                    reproduction.append(Reproduction(
+                        finding_id=finding.fingerprint, status="reproduced",
+                        reason="The same signal was observed in a fresh browser context.",
+                    ))
+                elif complete:
+                    reproduction.append(Reproduction(
+                        finding_id=finding.fingerprint, status="not_reproduced",
+                        reason="The signal was absent from a settled repeat visit.",
+                    ))
+                else:
+                    reproduction.append(Reproduction(
+                        finding_id=finding.fingerprint, status="inconclusive", reason=reason,
+                    ))
+            export_findings = [finding for finding in export_findings if finding.fingerprint in repeated]
+
     if budget.stopped_by:
         limitations.append(f"Stopped by the {budget.stopped_by} budget.")
     observation.internal_links = list(dict.fromkeys(map(redact_url, observation.internal_links)))
     portable_inputs: list[PortableTestSpec] = []
-    if generate_tests and not target.url.query and not entry_redirected:
-        for finding in root_findings:
+    if export_allowed:
+        for finding in export_findings:
             if finding.verification != VerificationStatus.confirmed:
                 continue
             if finding.category == BugCategory.http_error and not all(
@@ -220,10 +278,7 @@ async def inspect_root(
                         mobile=mobile,
                     )
                 )
-    suite = (
-        passive_suite(observation, root_findings)
-        if generate_tests and not target.url.query and not entry_redirected else None
-    )
+    suite = build_suite(export_findings, observation.url) if export_allowed else None
     if generate_tests and target.url.query:
         unsupported_checks.append("Test export for an entry URL with a query is unavailable.")
     if generate_tests and entry_redirected:
@@ -255,7 +310,7 @@ async def inspect_root(
             limits=sorted(limits),
         ),
         staging_journey=journey,
-        accessibility=accessibility, device=device,
+        accessibility=accessibility, device=device, reproduction=reproduction,
         dependency_suggestions=[
             DependencySuggestion(origin=site, resource_types=sorted(kinds))
             for site, kinds in suggestions.items()
@@ -271,6 +326,7 @@ async def _inspect_page(
     render_wait_ms: int, suggestions: dict[str, set[str]], *,
     staging_plan: StagingPlan | None = None, resumed: asyncio.Event | None = None,
     device: Device = "desktop", check_accessibility: bool = False,
+    capture_screenshot: bool = True,
 ) -> tuple[
     PageObservation, bytes | None, list[BugFinding], Rendering | None,
     StagingJourney | None, AccessibilityAudit | None,
@@ -303,7 +359,7 @@ async def _inspect_page(
             request.url = redact_url(request.url)
         observation.javascript_errors = [redact_text(err) for err in observation.javascript_errors]
         signals = await capture_signals(page, observation, device=device)
-        screenshot = None if parent_path else await page.screenshot(type="png")
+        screenshot = await page.screenshot(type="png") if capture_screenshot and not parent_path else None
         target.check_request(page.url)
         incomplete = []
         if rendering is None and signals.loading and signals.loading.pending:

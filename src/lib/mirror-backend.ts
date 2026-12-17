@@ -685,6 +685,10 @@ const inspectionSchema = z.object({
   unsupported_checks: z.array(z.string()).optional(),
   approved_dependency_origins: z.array(z.string()).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  reproduction: z.array(z.object({
+    finding_id: z.string(), status: z.enum(["reproduced", "not_reproduced", "inconclusive"]),
+    reason: z.string(),
+  })).optional(),
   accessibility: z.object({
     status: z.enum(["complete", "unsupported", "inconclusive"]), rules_checked: z.number(),
     violations: z.array(z.object({ rule: z.string(), impact: z.string().nullable(), elements: z.array(z.string()) })),

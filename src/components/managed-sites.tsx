@@ -831,6 +831,7 @@ function InspectionReport({ report }: { report: Inspection }) {
   const selected = report.graph.nodes.find((entry) => entry.url === node);
   const scanned = report.graph.nodes.filter((entry) => entry.state === "scanned").length;
   const rootFindings = findings.filter((finding) => finding.url === page.url);
+  const reproduction = new Map(report.reproduction?.map((check) => [check.finding_id, check]));
   return (
     <section
       className="min-w-0 max-w-full space-y-3 break-words text-xs leading-5 [overflow-wrap:anywhere]"
@@ -973,6 +974,11 @@ function InspectionReport({ report }: { report: Inspection }) {
         .map((f) => (
           <p key={f.fingerprint}>
             <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
+            {reproduction.get(f.fingerprint) && (
+              <span className="block text-muted-foreground">
+                {reproduction.get(f.fingerprint)?.reason}
+              </span>
+            )}
           </p>
         ))}
       <p>
@@ -987,10 +993,14 @@ function InspectionReport({ report }: { report: Inspection }) {
       {report.suite && (
         <>
           <p>
-            Export supports confirmed entry-page HTTP errors and mobile overflow.{" "}
-            {rootFindings.length - report.suite.generated} entry-page findings excluded. No
-            automatic replay.
+            Structured tests cover supported entry-page findings.{" "}
+            {rootFindings.length - report.suite.generated} entry-page findings excluded.
           </p>
+          <DownloadButton
+            filename="mirror-regression.json"
+            content={JSON.stringify(report.suite, null, 2)}
+            label="Download regression JSON"
+          />
           <RegressionPanel suite={report.suite} bugs={rootFindings} />
         </>
       )}

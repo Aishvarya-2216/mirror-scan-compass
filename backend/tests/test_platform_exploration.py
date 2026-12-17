@@ -22,6 +22,8 @@ def website():
         "/": '<a href="/category">Category</a><a href="/category#dup">Again</a>',
         "/category": '<a href="/product">Product</a><a href="/">Home</a>',
         "/product": '<a href="/details">Details</a><a href="/category">Category</a>',
+        "/repeat": "<h1>Catalog</h1>",
+        "/one-off": "<h1>Catalog</h1>",
         "/a11y": '<meta name="viewport" content="width=device-width"><main style="width:1350px"><img src="data:image/png;base64,broken"><button></button></main>',
         "/staging": """<button type="button" aria-expanded="false" id="menu">Open menu</button>
           <form><input type="email" required aria-label="Test email"></form>
@@ -36,6 +38,8 @@ def website():
         def do_GET(self):
             hits.append(self.path)
             payload = pages.get(self.path, "").encode()
+            if self.path == "/repeat" or (self.path == "/one-off" and hits.count(self.path) == 1):
+                payload += b"<script>throw new Error('Fixture exception')</script>"
             self.send_response(200 if self.path in pages else 404)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(payload)))
@@ -126,3 +130,21 @@ async def test_tablet_capture_has_axe_rule_evidence_and_viewport(website):
     overflow = next(item for item in report.findings if item.category == "mobile_overflow")
     assert overflow.viewport["width"] == 820
     assert any(evidence.kind == "screenshot" for evidence in overflow.evidence)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("path", "result", "generated"), [
+    ("/repeat", "reproduced", 1),
+    ("/one-off", "not_reproduced", 0),
+])
+async def test_regression_export_requires_the_same_signal_in_a_fresh_context(
+    website, path, result, generated,
+):
+    fixture, hits = website
+    report = await inspect_root(
+        Target(httpx.URL(fixture + path), IPv4Address("127.0.0.1")),
+        generate_tests=True, adaptive_rendering=True, render_wait_ms=1000,
+    )
+    assert hits == [path, path]
+    assert [(item.status) for item in report.reproduction] == [result]
+    assert report.suite is not None and report.suite.generated == generated
