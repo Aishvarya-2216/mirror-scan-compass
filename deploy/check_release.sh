@@ -58,6 +58,9 @@ else
 fi
 case "$1" in
   exec)
+    if [[ $3 == gateway ]]; then
+      exit 0
+    fi
     read -r probe
     printf '%s %s\n' "$MIRROR_RELEASE" "$probe" >> "$FIXTURE_LOG"
     if [[ $probe == 'CHECK DYNAMIC' ]]; then
@@ -96,8 +99,21 @@ cat > "$test_root/bin/tailscale" <<'TAILSCALE'
 #!/bin/bash
 case "$*" in
   'status --json') printf '%s\n' '{"Self":{"DNSName":"mirror.fixture.example."}}' ;;
-  'serve status --json') printf '%s\n' '{"AllowFunnel":{"mirror.fixture.example:443":true}}' ;;
-  *) echo 'Serve was invoked despite Funnel being enabled.' >&2; exit 99 ;;
+  'serve status --json')
+    if [[ ${FIXTURE_FUNNEL:-yes} == yes ]]; then
+      printf '%s\n' '{"AllowFunnel":{"mirror.fixture.example:443":true}}'
+    elif [[ -f "$FIXTURE_LOG.serve" ]]; then
+      printf '%s\n' '{"AllowFunnel":{}}'
+    else
+      printf '%s\n' 'No serve config'
+    fi
+    ;;
+  'serve --bg http://127.0.0.1:3400')
+    [[ ${FIXTURE_FUNNEL:-yes} == no ]] || exit 99
+    touch "$FIXTURE_LOG.serve"
+    ;;
+  'serve status') test -f "$FIXTURE_LOG.serve" ;;
+  *) exit 99 ;;
 esac
 TAILSCALE
 chmod +x "$test_root/bin/sudo" "$test_root/bin/tailscale"
@@ -107,3 +123,6 @@ if result=$(bash deploy/tailscale-serve.sh 2>&1); then
 fi
 [[ $result == *"Funnel is enabled for the MIRROR HTTPS endpoint"* ]]
 echo 'PASS private Serve refuses an endpoint with Funnel enabled'
+FIXTURE_FUNNEL=no bash deploy/tailscale-serve.sh
+test -f "$FIXTURE_LOG.serve"
+echo 'PASS initial private Serve setup can start from an empty configuration'

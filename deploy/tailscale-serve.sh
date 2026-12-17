@@ -26,7 +26,10 @@ require_private_https() {
 import json
 import sys
 
-config = json.load(sys.stdin) or {}
+status = sys.stdin.read().strip()
+if status.rstrip(".").lower() == "no serve config":
+    sys.exit(0)
+config = json.loads(status) or {}
 if (config.get("AllowFunnel") or {}).get(sys.argv[1]):
     sys.exit("Funnel is enabled for the MIRROR HTTPS endpoint. Resolve that before configuring private Serve.")
 ' "${dns_name}:443"
