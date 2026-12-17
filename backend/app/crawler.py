@@ -9,7 +9,7 @@ from playwright.async_api import Error as BrowserError
 
 from .detection.engine import default_engine
 from .detection.models import DetectionInput
-from .detection.signals import capture_signals
+from .detection.signals import apply_rendering_signals, capture_signals
 from .models import (
     CrawlResult,
     Edge,
@@ -135,6 +135,7 @@ async def crawl(
                         device="mobile" if mobile else "desktop",
                         probe_focus=probe_focus and child.address.is_loopback,
                     )
+                    apply_rendering_signals(signals, rendering)
             except BudgetExceeded:
                 node.state = "limited"
                 break

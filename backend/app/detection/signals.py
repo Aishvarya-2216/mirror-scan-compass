@@ -15,6 +15,7 @@ from __future__ import annotations
 from playwright.async_api import Error as BrowserError
 from playwright.async_api import Page
 
+from ..readiness import Rendering
 from .models import (
     ElementSignal,
     FailedRequestSignal,
@@ -243,3 +244,15 @@ async def capture_signals(
         indicator_present=busy, pending=busy, completed=not busy
     )
     return signals
+
+
+def apply_rendering_signals(signals: PageSignals, rendering: Rendering | None) -> None:
+    if rendering is None:
+        return
+    signals.load_event_ms = rendering.load_event_ms
+    signals.dom_content_loaded_ms = rendering.dom_content_loaded_ms
+    if rendering.observed_busy_ms is not None:
+        signals.loading = LoadingSignal(
+            indicator_present=True, pending=True, completed=False,
+            pending_ms=rendering.observed_busy_ms,
+        )

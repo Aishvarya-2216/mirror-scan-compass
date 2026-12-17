@@ -31,41 +31,45 @@ def axe_source() -> str:
 
 
 async def audit_accessibility(page: Page) -> AccessibilityAudit:
-    if await page.evaluate("() => document.querySelectorAll('*').length > 1600"):
-        return AccessibilityAudit(status="unsupported", reason="The document exceeds the axe-core DOM budget.")
     session = await page.context.new_cdp_session(page)
     try:
-        async with asyncio.timeout(1.8):
-            tree = await session.send("Page.getFrameTree")
-            world = await session.send("Page.createIsolatedWorld", {
-                "frameId": tree["frameTree"]["frame"]["id"], "worldName": "mirror-accessibility",
-            })
-            context = world["executionContextId"]
-            injection = await session.send("Runtime.evaluate", {"contextId": context, "expression": axe_source()})
-            if "exceptionDetails" in injection:
-                raise ValueError("axe initialization failed")
-            result = await session.send("Runtime.evaluate", {
-                "contextId": context, "awaitPromise": True, "returnByValue": True,
-                "expression": """(async () => {
-                    const result = await axe.run({ iframes: false, runOnly: {
-                      type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
-                    }, selectors: true });
-                    return {
-                      status: 'complete',
-                      rules_checked: result.passes.length + result.violations.length + result.incomplete.length,
-                      violations: result.violations.slice(0, 24).map(rule => ({
-                        rule: rule.id, impact: rule.impact ?? null,
-                        elements: rule.nodes.slice(0, 8).map(node => node.target.join(' ').slice(0, 160))
-                      })),
-                      manual_review: result.incomplete.slice(0, 24).map(rule => rule.id)
-                    };
-                })()""",
-            })
-            return AccessibilityAudit.model_validate(result["result"]["value"])
+        tree = await session.send("Page.getFrameTree")
+        world = await session.send("Page.createIsolatedWorld", {
+            "frameId": tree["frameTree"]["frame"]["id"], "worldName": "mirror-accessibility",
+        })
+        context = world["executionContextId"]
+        size = await session.send("Runtime.evaluate", {
+            "contextId": context, "expression": "document.getElementsByTagName('*').length",
+            "returnByValue": True,
+        })
+        if size["result"]["value"] > 6000:
+            return AccessibilityAudit(status="unsupported", reason="The document exceeds the axe-core DOM limit.")
+        injection = await session.send("Runtime.evaluate", {"contextId": context, "expression": axe_source()})
+        if "exceptionDetails" in injection:
+            raise ValueError("axe initialization failed")
+        result = await session.send("Runtime.evaluate", {
+            "contextId": context, "awaitPromise": True, "returnByValue": True,
+            "expression": """(async () => {
+                const result = await axe.run({ iframes: false, runOnly: {
+                  type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
+                }, selectors: true });
+                return {
+                  status: 'complete',
+                  rules_checked: result.passes.length + result.violations.length + result.incomplete.length,
+                  violations: result.violations.slice(0, 24).map(rule => ({
+                    rule: rule.id, impact: rule.impact ?? null,
+                    elements: rule.nodes.slice(0, 8).map(node => node.target.join(' ').slice(0, 160))
+                  })),
+                  manual_review: result.incomplete.slice(0, 24).map(rule => rule.id)
+                };
+            })()""",
+        })
+        return AccessibilityAudit.model_validate(result["result"]["value"])
     except (TimeoutError, BrowserError, KeyError, ValueError, ValidationError):
         return AccessibilityAudit(status="inconclusive", reason="axe-core did not complete within the audit budget.")
     finally:
         try:
-            await session.detach()
-        except BrowserError:
+            async with asyncio.timeout(0.25):
+                await session.detach()
+        except (TimeoutError, BrowserError):
             pass

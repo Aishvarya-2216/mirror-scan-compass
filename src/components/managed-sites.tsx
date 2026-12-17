@@ -984,6 +984,7 @@ function InspectionReport({ report }: { report: Inspection }) {
   const scanned = report.graph.nodes.filter((entry) => entry.state === "scanned").length;
   const route = routes?.find((entry) => entry.url === node);
   const routeImage = route?.screenshot_jpeg;
+  const accessibility = node === page.url ? report.accessibility : route?.accessibility;
   const selectedImage =
     routeImage && /^[a-z0-9+/]+=*$/i.test(routeImage)
       ? `data:image/jpeg;base64,${routeImage}`
@@ -1093,22 +1094,21 @@ function InspectionReport({ report }: { report: Inspection }) {
               ` · first contentful paint ${report.rendering.first_contentful_paint_ms} ms`}
           </p>
         )}
-      {report.accessibility && (
+      {accessibility && (
         <details>
           <summary>
-            axe-core · {report.accessibility.status} · {report.accessibility.rules_checked}{" "}
-            applicable rules
+            axe-core · {accessibility.status} · {accessibility.rules_checked} applicable rules
           </summary>
-          {report.accessibility.reason && <p>{report.accessibility.reason}</p>}
+          {accessibility.reason && <p>{accessibility.reason}</p>}
           <ul className="space-y-1">
-            {report.accessibility.violations.map((item) => (
+            {accessibility.violations.map((item) => (
               <li key={item.rule}>
                 {item.rule} · {item.impact ?? "impact unavailable"} · {item.elements.join(", ")}
               </li>
             ))}
           </ul>
-          {report.accessibility.manual_review.length > 0 && (
-            <p>Manual review · {report.accessibility.manual_review.join(", ")}</p>
+          {accessibility.manual_review.length > 0 && (
+            <p>Manual review · {accessibility.manual_review.join(", ")}</p>
           )}
         </details>
       )}

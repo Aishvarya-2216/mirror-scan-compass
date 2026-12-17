@@ -135,8 +135,8 @@ jobs:
           python -m playwright install --with-deps --only-shell chromium
       - name: Score labelled detection fixtures
         run: |
-          python -m validation.accuracy
-          python -m validation.accuracy --extended-observation
+          python -m validation.accuracy --enforce
+          python -m validation.accuracy --extended-observation --enforce
       - name: Render 104 controlled sites across three viewports
         run: python -m validation.platform
 

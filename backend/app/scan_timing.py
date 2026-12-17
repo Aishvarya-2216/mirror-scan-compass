@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Literal
 
 from pydantic import BaseModel
@@ -71,3 +71,24 @@ class ScanTiming:
         # errors, registry identifiers, credentials, or dependency destinations.
         summary = {"outcome": outcome, "stages": [item.model_dump() for item in self.entries]}
         print("dynamic_scan_timing " + json.dumps(summary, separators=(",", ":")), flush=True)
+
+
+class EvidenceBudget:
+    """Share the remaining page time across selected evidence, reclaiming unused time."""
+
+    def __init__(self, timing: ScanTiming, deadline: float, *, screenshot: bool, accessibility: bool) -> None:
+        self.timing = timing
+        self.deadline = min(deadline, timing.work_deadline)
+        self.weights = {"page_metadata": 2, "detector_signals": 2}
+        if screenshot:
+            self.weights["screenshot"] = 3
+        if accessibility:
+            self.weights["accessibility"] = 5
+
+    def available(self) -> float:
+        return max(0, self.deadline - self.timing.clock())
+
+    def stage(self, name: str) -> AbstractAsyncContextManager[None]:
+        share = self.weights[name] / sum(self.weights.values())
+        self.weights.pop(name)
+        return self.timing.stage(name, limit=self.available() * share)

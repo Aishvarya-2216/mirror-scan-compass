@@ -26,7 +26,7 @@ from .egress_proxy import PROXY_LIFETIME_SECONDS, scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
 from .network import MAX_CONNECTIONS, Budget, DependencyClient, Network
 from .policy import Target, origin
-from .scan_timing import ScanTiming
+from .scan_timing import EvidenceBudget, ScanTiming
 
 MAX_EVENTS = 50
 MAX_LINKS = 100
@@ -67,7 +67,7 @@ LINKS_SCRIPT = r"""
             }
         }
     }
-    return { urls: [...links], nofollow, truncated: document.links.length > limit || links.size >= maxLinks };
+    return { title: document.title.slice(0, 512), urls: [...links], nofollow, truncated: document.links.length > limit || links.size >= maxLinks };
 }
 """
 
@@ -77,7 +77,7 @@ async def observe(
     page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
     discover_hash_routes: bool = False, timing: ScanTiming | None = None,
-    evidence_limits: list[str] | None = None,
+    evidence_limits: list[str] | None = None, evidence_budget: EvidenceBudget | None = None,
 ) -> PageObservation: ...
 
 
@@ -91,7 +91,7 @@ async def observe(
     page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
     discover_hash_routes: bool = False, timing: ScanTiming | None = None,
-    evidence_limits: list[str] | None = None,
+    evidence_limits: list[str] | None = None, evidence_budget: EvidenceBudget | None = None,
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -149,23 +149,17 @@ async def observe(
     title = ""
     discovery: dict[str, Any] = {"urls": [], "nofollow": False, "truncated": False}
     try:
-        async with timing.stage("page_title", limit=0.65) if timing else nullcontext():
-            title = await page.title()
-    except (TimeoutError, BrowserError):
-        if evidence_limits is None:
-            raise
-        evidence_limits.append("The page title could not be captured within the browser evidence budget.")
-    try:
-        async with timing.stage("route_discovery", limit=0.85) if timing else nullcontext():
+        async with evidence_budget.stage("page_metadata") if evidence_budget else nullcontext():
             discovery = await page.evaluate(
                 LINKS_SCRIPT,
                 {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS + 1, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
             )
+            title = discovery["title"]
     except (TimeoutError, BrowserError):
         if evidence_limits is None:
             raise
         discovery["truncated"] = True
-        evidence_limits.append("Route discovery did not finish within the browser evidence budget.")
+        evidence_limits.append("Title and route discovery did not finish within the browser evidence budget.")
     nofollow = discover_hash_routes and (
         discovery["nofollow"] or bool(re.search(
             r"(?:^|[\s,])(?:nofollow|none)(?=$|[\s,])", response.headers.get("x-robots-tag", ""), re.I,
@@ -315,6 +309,30 @@ async def open_page(
                 await context.route("**/*", network.handle)
                 page = await context.new_page()
         yield page, network
+
+
+async def capture_viewport(page: Page, *, jpeg: bool, max_bytes: int) -> bytes | None:
+    """Capture the Chromium compositor viewport without waiting on document fonts."""
+    session = await page.context.new_cdp_session(page)
+    try:
+        options: dict[str, object] = {
+            "format": "jpeg" if jpeg else "png", "fromSurface": True,
+            "captureBeyondViewport": False, "optimizeForSpeed": True,
+        }
+        if jpeg:
+            options["quality"] = 58
+        encoded = (await session.send("Page.captureScreenshot", options))["data"]
+        if len(encoded) > ((max_bytes + 2) // 3) * 4:
+            return None
+        data = base64.b64decode(encoded, validate=True)
+        return data if len(data) <= max_bytes else None
+    finally:
+        # The context owns the session if cancellation already closed it.
+        try:
+            async with asyncio.timeout(0.25):
+                await session.detach()
+        except (TimeoutError, BrowserError):
+            pass
 
 
 async def scan(target: Target) -> ScanResult:

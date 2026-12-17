@@ -55,7 +55,7 @@ Expanded pilot failures, grouped by page pattern:
 | settings-demo | data on all three viewports, module on desktop and tablet, static on tablet |
 | web-component | module on mobile, static on tablet |
 
-The labelled detection run covered 20 pages, including seven clean controls.
+Before the adaptive evidence release, the labelled detection run covered 20 pages, including seven clean controls.
 Across confirmed and suspected findings it recorded 13 true positives,
 zero false positives and one false negative. Precision was 100% and recall
 was 92.86%, below the 95% recall target on this sample. The missed case was
@@ -79,3 +79,43 @@ sites. It does not certify specific frameworks, CMS products, or e-commerce
 installations. It excludes Internet variability, external production accounts,
 CAPTCHA, browser authentication flows and state-changing actions. Dependency
 and redirect restrictions are covered by separate controlled integration tests.
+
+
+## Adaptive evidence release
+
+The standard labelled fixture run now uses the regular live readiness window.
+Executable scripts allow a bounded startup observation. The extended run adds
+a longer minimum even on other pages. The target labels are unchanged. A busy
+finding is confirmed only for the finite period covered by consecutive browser
+samples. A confirmed parser delay requires both browser milestones to cross the
+document-readiness threshold. A loading indicator does not add time to a
+completed navigation measurement.
+
+Run both acceptance checks with the same Chromium used by the scanner.
+
+```bash
+cd backend
+python -m validation.accuracy --enforce
+python -m validation.accuracy --extended-observation --enforce
+```
+
+Each command checks 95% recall and 98% precision for all findings and again
+for confirmed findings alone. The existing per-category evidence and fixture
+exclusions still apply. Public live readiness remains a separate acceptance
+check on exact authorized targets.
+
+
+The local adaptive-evidence runs used the same 20 labelled pages and seven
+clean controls. Each row represents 14 labelled positive observations.
+
+| Profile | True positives | False positives | False negatives | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard, all findings | 14 | 0 | 0 | 100% | 100% |
+| Standard, confirmed only | 14 | 0 | 0 | 100% | 100% |
+| Extended, all findings | 14 | 0 | 0 | 100% | 100% |
+| Extended, confirmed only | 14 | 0 | 0 | 100% | 100% |
+
+The finite busy observation, browser-measured parser delay, and late JavaScript
+exception account for the change in confirmed standard recall. These scores
+apply to the labelled fixture set. They do not measure detection precision
+or recall on public sites.

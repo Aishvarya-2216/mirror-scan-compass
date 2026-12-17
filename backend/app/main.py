@@ -548,8 +548,10 @@ def create_app() -> FastAPI:
             dependency_urls = parse_dependency_origins(body.dependency_origins, record.origin)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        extra_seconds = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
-        async with scan_slot(extra_seconds) as deadline:
+        render_extra = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
+        route_extra = 2.5 * (body.max_pages - 1) if body.max_depth else 0
+        audit_extra = 4.0 if body.check_accessibility else 0
+        async with scan_slot(render_extra + route_extra + audit_extra) as deadline:
             timing = ScanTiming(deadline)
             device = body.device or ("mobile" if body.mobile else "desktop")
             profile = (device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))))

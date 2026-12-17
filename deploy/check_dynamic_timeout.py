@@ -35,7 +35,7 @@ async def check():
         stalled = await scan(await register("/stalled"), max_pages=1, max_depth=0)
         assert stalled["page"]["status_code"] == 200 and not stalled["coverage"]["complete"]
         assert any(
-            item["stage"] == "page_title" and item["outcome"] == "timeout"
+            item["stage"] == "page_metadata" and item["outcome"] == "timeout"
             for item in stalled["timings"]
         )
         print("PASS renderer stall returned partial evidence and closed Chromium")

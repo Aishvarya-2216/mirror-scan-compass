@@ -219,10 +219,13 @@ async def test_benchmark_counts_misses_false_alarms_and_runner_errors():
 async def test_labelled_browser_suite():
     report = await measure()
     assert report["pages"] == 20 and report["clean"] == 7
-    assert report["all"]["tp"] >= 13
+    assert report["all"]["tp"] == 14
+    assert report["confirmed_only"]["tp"] == 14
     assert report["false_positives"] == []
-    assert ("delay", "slow_loading") in report["suspected"]
-    assert ("busy", "stuck_loading") in report["suspected"]
+    assert report["missed"] == []
+    assert ("delay", "slow_loading") in report["confirmed"]
+    assert ("busy", "stuck_loading") in report["confirmed"]
+    assert ("async", "javascript_exception") in report["confirmed"]
     assert report["categories"]["broken_link"]["tp"] == 1
 
 
