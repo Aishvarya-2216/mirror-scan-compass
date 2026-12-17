@@ -79,3 +79,27 @@ sites. It does not certify specific frameworks, CMS products, or e-commerce
 installations. It excludes Internet variability, external production accounts,
 CAPTCHA, browser authentication flows and state-changing actions. Dependency
 and redirect restrictions are covered by separate controlled integration tests.
+
+
+## Adaptive evidence release
+
+The standard labelled fixture run now uses the regular live readiness window.
+Executable scripts allow a bounded startup observation. The extended run adds
+a longer minimum even on other pages. The target labels are unchanged. A busy
+finding is confirmed only for the finite period covered by consecutive browser
+samples. A confirmed parser delay requires both browser milestones to cross the
+document-readiness threshold. A loading indicator does not add time to a
+completed navigation measurement.
+
+Run both acceptance checks with the same Chromium used by the scanner.
+
+```bash
+cd backend
+python -m validation.accuracy --enforce
+python -m validation.accuracy --extended-observation --enforce
+```
+
+Each command checks 95% recall and 98% precision for all findings and again
+for confirmed findings alone. The existing per-category evidence and fixture
+exclusions still apply. Public live readiness remains a separate acceptance
+check on exact authorized targets.

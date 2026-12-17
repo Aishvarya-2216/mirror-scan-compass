@@ -13,7 +13,7 @@ from threading import Thread
 from app.crawler import crawl
 from app.policy import Policy, parse_url
 from app.regression import generate
-from app.readiness import ENTRY_WINDOW_MS, REGRESSION_OBSERVATION_MS
+from app.readiness import ENTRY_WINDOW_MS
 
 ROOT = Path(__file__).resolve().parents[1] / "fixture" / "validation"
 
@@ -86,8 +86,8 @@ async def measure(*, extended_observation: bool = False) -> dict[str, object]:
                     max_pages=3,
                     mobile=case["mobile"],
                     probe_focus=True,
-                    render_wait_ms=ENTRY_WINDOW_MS if extended_observation else 0,
-                    minimum_observation_ms=REGRESSION_OBSERVATION_MS if extended_observation else 0,
+                    render_wait_ms=ENTRY_WINDOW_MS,
+                    minimum_observation_ms=3_500 if extended_observation else 0,
                 )
             if result.limits_reached or not result.pages:
                 raise RuntimeError(f"Incomplete benchmark case {name}")
@@ -129,5 +129,13 @@ async def measure(*, extended_observation: bool = False) -> dict[str, object]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--extended-observation", action="store_true")
+    parser.add_argument("--enforce", action="store_true", help="Require 95% recall and 98% precision, including confirmed-only.")
     args = parser.parse_args()
-    print(json.dumps(asyncio.run(measure(extended_observation=args.extended_observation)), indent=2))
+    metrics = asyncio.run(measure(extended_observation=args.extended_observation))
+    print(json.dumps(metrics, indent=2))
+    if args.enforce:
+        for mode in ("all", "confirmed_only"):
+            values = metrics[mode]
+            assert isinstance(values, dict)
+            if (values["recall"] or 0) < 0.95 or (values["precision"] or 0) < 0.98:
+                raise SystemExit(f"{mode}: detection acceptance target missed")

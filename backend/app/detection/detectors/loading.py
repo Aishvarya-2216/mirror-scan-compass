@@ -20,7 +20,7 @@ from ..thresholds import (
 
 
 class StuckLoadingDetector(Detector):
-    """Reports a loading state that never resolves."""
+    """Report a loading state that persisted within a finite observation."""
 
     name = "stuck_loading"
     categories = (BugCategory.stuck_loading,)
@@ -39,7 +39,7 @@ class StuckLoadingDetector(Detector):
             make_finding(
                 data=data,
                 category=BugCategory.stuck_loading,
-                title="Loading indicator still active at observation",
+                title="Loading state still active at observation",
                 description=(
                     "The page still reported a busy state at the last observation. "
                     "Check whether it clears after the observation window."
@@ -90,11 +90,14 @@ class SlowLoadingDetector(Detector):
         duration = self._duration(data)
         if duration < SLOW_LOADING_SUSPECT_MS:
             return []
-        confidence = (
-            Confidence.medium
-            if duration >= SLOW_LOADING_CONFIRM_MS
-            else Confidence.low
+        # A delayed DOMContentLoaded and completed load are two browser
+        # milestones. A long pending indicator or an isolated slow resource
+        # alone does not confirm that initial document readiness was delayed.
+        parser_delay = (
+            data.page.dom_content_loaded_ms is not None and data.page.load_event_ms is not None
+            and SLOW_LOADING_SUSPECT_MS <= data.page.dom_content_loaded_ms <= data.page.load_event_ms
         )
+        confidence = Confidence.medium if parser_delay or duration >= SLOW_LOADING_CONFIRM_MS else Confidence.low
         return [
             make_finding(
                 data=data,
@@ -124,6 +127,8 @@ class SlowLoadingDetector(Detector):
                         summary="Measured time to settle",
                         data={
                             "duration_ms": duration,
+                            "dom_content_loaded_ms": data.page.dom_content_loaded_ms,
+                            "load_event_ms": data.page.load_event_ms,
                             "suspect_threshold_ms": SLOW_LOADING_SUSPECT_MS,
                             "confirm_threshold_ms": SLOW_LOADING_CONFIRM_MS,
                         },
@@ -140,5 +145,7 @@ class SlowLoadingDetector(Detector):
     @staticmethod
     def _duration(data: DetectionInput) -> int:
         page = data.page
+        if page.load_event_ms is not None:
+            return page.load_event_ms
         pending = page.loading.pending_ms if page.loading else 0
         return max(page.load_duration_ms, pending)

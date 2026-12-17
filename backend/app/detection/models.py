@@ -218,6 +218,8 @@ class PageSignals(BaseModel):
     failed_requests: list[FailedRequestSignal] = Field(default_factory=list)
     internal_links: list[str] = Field(default_factory=list)
     load_duration_ms: int = 0
+    load_event_ms: int | None = None
+    dom_content_loaded_ms: int | None = None
     device: str = "desktop"
     viewport: dict[str, int] = Field(default_factory=dict)
     elements: list[ElementSignal] = Field(default_factory=list)

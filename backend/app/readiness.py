@@ -2,10 +2,10 @@
 
 import asyncio
 from time import monotonic
-from typing import Literal
+from typing import Literal, TypedDict
 
 from playwright.async_api import Page
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .network import Network
 
@@ -43,7 +43,10 @@ READINESS_SCRIPT = r"""
     const navigation = performance.getEntriesByType('navigation')[0];
     return {
         loading: onlyLoading || marker,
+        title: document.title.slice(0, 512),
         access_challenge: challenge,
+        executable_scripts: Array.from(document.scripts).slice(0, 64).some(script =>
+            !script.type || script.type === "module" || /^(?:text|application)\/(?:java|ecma)script$/i.test(script.type)),
         content: (!onlyLoading && Boolean(text)) || visibleMedia > 0,
         parsing: document.readyState === 'loading',
         fontsPending: document.fonts.status === 'loading',
@@ -57,12 +60,28 @@ READINESS_SCRIPT = r"""
 """
 
 
+class ReadinessSample(TypedDict):
+    loading: bool
+    content: bool
+    parsing: bool
+    fontsPending: bool
+    signature: list[int | str] | None
+    loadEvent: int | None
+    domContentLoaded: int | None
+    firstContentfulPaint: int | None
+    access_challenge: bool
+    title: str
+    executable_scripts: bool
+
+
 class Rendering(BaseModel):
     status: Literal["settled", "partial", "incomplete"]
     waited_ms: int
     timed_out: bool = False
     access_challenge: bool = False
     quiet_ms: int | None = None
+    observed_busy_ms: int | None = None
+    sampled_title: str = Field(default="", exclude=True)
     dom_content_loaded_ms: int | None = None
     first_contentful_paint_ms: int | None = None
     load_event_ms: int | None
@@ -75,12 +94,15 @@ async def observe_rendering(
     started = monotonic()
     deadline = started + window_ms / 1000
     stable_since: float | None = None
-    sample = {
+    sample: ReadinessSample = {
         "loading": False, "content": False, "parsing": True, "fontsPending": False,
         "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
-        "access_challenge": False,
+        "access_challenge": False, "title": "", "executable_scripts": False,
     }
     quiet_ms = None
+    busy_since: float | None = None
+    last_busy: float | None = None
+    script_floor = min(REGRESSION_OBSERVATION_MS, max(0, window_ms - 750)) / 1000
     # Leave time for sampling and browser work after longer evidence observations.
     evidence_floor = min(minimum_ms, max(0, window_ms - 750))
     minimum_seconds = max(min(window_ms / 2000, 1.05), evidence_floor / 1000)
@@ -90,6 +112,12 @@ async def observe_rendering(
                 previous_signature = sample["signature"]
                 sample = await page.evaluate(READINESS_SCRIPT)
                 now = monotonic()
+                if sample["loading"]:
+                    if last_busy is None or now - last_busy > 3 * POLL_SECONDS:
+                        busy_since = now
+                    last_busy = now
+                else:
+                    busy_since = last_busy = None
                 if sample["access_challenge"]:
                     break
                 if (
@@ -100,7 +128,8 @@ async def observe_rendering(
                         stable_since = now
                     quiet = now - max(stable_since, network.last_activity)
                     # Allow the app to begin hydration before accepting a quiet window.
-                    if quiet >= QUIET_SECONDS and (now - started) >= minimum_seconds:
+                    startup_floor = max(minimum_seconds, script_floor) if sample["executable_scripts"] else minimum_seconds
+                    if quiet >= QUIET_SECONDS and (now - started) >= startup_floor:
                         quiet_ms = round(quiet * 1000)
                         break
                 else:
@@ -131,6 +160,9 @@ async def observe_rendering(
         timed_out=quiet_ms is None and not sample["access_challenge"],
         access_challenge=bool(sample["access_challenge"]),
         quiet_ms=quiet_ms,
+        sampled_title=sample["title"],
+        observed_busy_ms=round((last_busy - busy_since) * 1000)
+        if last_busy is not None and busy_since is not None else None,
         waited_ms=round((monotonic() - started) * 1000),
         load_event_ms=sample["loadEvent"],
         dom_content_loaded_ms=sample["domContentLoaded"],
