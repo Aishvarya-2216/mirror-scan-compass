@@ -1,0 +1,37 @@
+# CI only. Synthetic DNS/TLS lives on an internal bridge with no public route.
+services:
+  scanner:
+    volumes:
+      - ${MIRROR_DYNAMIC_FIXTURE_TLS:?fixture TLS directory}/cert.pem:/usr/local/lib/python3.12/site-packages/certifi/cacert.pem:ro
+  egress-proxy:
+    extra_hosts:
+      - dns.google:192.0.0.10
+    networks:
+      fixture-outbound: {}
+    depends_on:
+      dynamic-fixture:
+        condition: service_healthy
+  dynamic-fixture:
+    image: mirror-scanner:${MIRROR_RELEASE:-8a}
+    command: ["python", "/dynamic-test/site.py"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./deploy/fixtures/dynamic-site.py:/dynamic-test/site.py:ro
+      - ${MIRROR_DYNAMIC_FIXTURE_TLS:?fixture TLS directory}:/dynamic-test/tls:ro
+    networks:
+      fixture-outbound:
+        ipv4_address: 192.0.0.10
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 443), 2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 12
+
+networks:
+  fixture-outbound:
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.0.0.8/29

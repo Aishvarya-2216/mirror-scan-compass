@@ -68,6 +68,9 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
   ]) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
+  // Covers the web deadlines for live scans and the longer demo replay.
+  // Leave scanner timeout responses and completed partial reports intact.
+  let upstreamTimedOut = false;
   const upstream = http.request(
     { hostname: "web", port: 3100, path: req.url, method: req.method, headers, timeout: 215000 },
     (response) => {
@@ -83,8 +86,11 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
       response.pipe(res);
     },
   );
-  upstream.on("timeout", () => upstream.destroy());
-  upstream.on("error", () => (res.headersSent ? res.destroy() : reject(502)));
+  upstream.on("timeout", () => {
+    upstreamTimedOut = true;
+    upstream.destroy();
+  });
+  upstream.on("error", () => (res.headersSent ? res.destroy() : reject(upstreamTimedOut ? 504 : 502)));
   res.on("close", () => {
     if (!res.writableFinished) upstream.destroy();
   });

@@ -1,0 +1,168 @@
+"""Dynamic deadline tests with a real Chromium renderer and controlled HTML."""
+
+import asyncio
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address
+from threading import Thread
+
+import httpx
+import pytest
+
+from app import main
+from app.policy import Policy, Target
+
+
+@pytest.fixture
+def catalog():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"<!doctype html><title>Catalog</title><main><h1>Catalog</h1></main>"
+            if self.path.startswith("/stall"):
+                body += b"""<progress></progress><script>
+                setTimeout(() => {
+                    const until = performance.now() + 16000;
+                    while (performance.now() < until) {}
+                }, 2200);
+                </script>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield httpx.URL(f"http://127.0.0.1:{server.server_port}")
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def configure(tmp_path, monkeypatch, catalog):
+    monkeypatch.setenv("MIRROR_DYNAMIC_EGRESS", "1")
+    monkeypatch.setenv("MIRROR_DYNAMIC_STATE", str(tmp_path / "registry.db"))
+
+    async def approve(self, url, **kwargs):
+        return Target(catalog.copy_with(raw_path=url.raw_path), IPv4Address("127.0.0.1"))
+
+    monkeypatch.setattr(Policy, "approve_dynamic", approve)
+    return main.create_app()
+
+
+async def register(api, path):
+    result = await api.post("/api/v1/registry/register", json={"url": f"https://catalog.example{path}"})
+    assert result.is_success
+    return {"id": result.json()["id"], "permission_confirmed": True, "max_pages": 1, "max_depth": 0}
+
+
+@pytest.mark.anyio
+async def test_renderer_stall_keeps_http_evidence_and_releases_browser_slot(catalog, tmp_path, monkeypatch, capsys):
+    app = configure(tmp_path, monkeypatch, catalog)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+        request = await register(api, "/stall?search=private-fixture-value")
+        stalled = await api.post("/api/v1/registry/inspect", json=request)
+        assert stalled.status_code == 200, stalled.text
+        report = stalled.json()
+        assert report["page"]["status_code"] == 200
+        assert report["rendering"]["status"] == "incomplete"
+        assert report["coverage"]["complete"] is False
+        assert "time" in report["coverage"]["limits"]
+        timings = {item["stage"]: item["outcome"] for item in report["timings"]}
+        assert timings["page_title"] == "timeout"
+        assert timings["browser_close"] == timings["playwright_stop"] == "ok"
+        next_scan = await api.post("/api/v1/registry/inspect", json=await register(api, "/fast"))
+        assert next_scan.status_code == 200 and next_scan.json()["screenshot_base64"]
+    lines = capsys.readouterr().out
+    assert "catalog.example" not in lines and "private-fixture-value" not in lines
+    traces = [json.loads(line.split(" ", 1)[1]) for line in lines.splitlines() if line.startswith("dynamic_scan_timing ")]
+    assert [trace["outcome"] for trace in traces] == ["partial", "complete"]
+
+
+@pytest.mark.anyio
+async def test_dns_timeout_has_a_stage_and_does_not_occupy_the_next_scan(catalog, tmp_path, monkeypatch, capsys):
+    app = configure(tmp_path, monkeypatch, catalog)
+    original = Policy.approve_dynamic
+    released = asyncio.Event()
+
+    async def slow(self, url, **kwargs):
+        if url.path == "/slow-dns":
+            try:
+                await asyncio.Future()
+            finally:
+                released.set()
+        return await original(self, url, **kwargs)
+
+    monkeypatch.setattr(Policy, "approve_dynamic", slow)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+        with monkeypatch.context() as override:
+            override.setattr(main, "SCAN_TIMEOUT_SECONDS", 3)
+            result = await api.post("/api/v1/registry/inspect", json=await register(api, "/slow-dns"))
+        assert result.status_code == 504 and result.json()["detail"] == "Scan timed out during target dns."
+        assert released.is_set()
+        result = await api.post("/api/v1/registry/inspect", json=await register(api, "/fast"))
+        assert result.status_code == 200
+    assert '"stage":"target_dns"' in capsys.readouterr().out
+
+
+@pytest.mark.anyio
+async def test_cancel_during_stalled_browser_operation_cleans_up(catalog, tmp_path, monkeypatch, capsys):
+    from playwright.async_api import Page
+
+    app = configure(tmp_path, monkeypatch, catalog)
+    capturing = asyncio.Event()
+    original = Page.title
+
+    async def title(page):
+        capturing.set()
+        return await original(page)
+
+    monkeypatch.setattr(Page, "title", title)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+        slow = await register(api, "/stall")
+        task = asyncio.create_task(api.post("/api/v1/registry/inspect", json=slow))
+        await asyncio.wait_for(capturing.wait(), 12)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        recovered = await api.post("/api/v1/registry/inspect", json=await register(api, "/fast"))
+        assert recovered.status_code == 200 and recovered.json()["screenshot_base64"]
+    traces = [
+        json.loads(line.split(" ", 1)[1])
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("dynamic_scan_timing ")
+    ]
+    assert traces[0]["outcome"] == "cancelled"
+    assert any(
+        item["stage"] == "playwright_stop" and item["outcome"] == "ok"
+        for item in traces[0]["stages"]
+    )
+
+
+@pytest.mark.anyio
+async def test_commit_timeout_returns_validated_http_response(catalog, tmp_path, monkeypatch):
+    from playwright.async_api import Page
+
+    app = configure(tmp_path, monkeypatch, catalog)
+
+    async def never_commits(*args, **kwargs):
+        await asyncio.Future()
+
+    monkeypatch.setattr(Page, "goto", never_commits)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+        response = await api.post("/api/v1/registry/inspect", json=await register(api, "/fast"))
+    assert response.status_code == 200
+    report = response.json()
+    assert report["page"]["status_code"] == 200 and report["page"]["title"] == ""
+    assert report["rendering"]["load_event_ms"] is None and not report["screenshot_base64"]
+    assert not report["coverage"]["complete"]
+    assert "Chromium did not commit" in report["rendering"]["reasons"][0]
+    assert any(
+        item["stage"] == "document_commit" and item["outcome"] == "timeout"
+        for item in report["timings"]
+    )

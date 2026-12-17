@@ -3,11 +3,12 @@
 import asyncio
 import base64
 from dataclasses import dataclass, field
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 from typing import Literal
 
 import httpx
-from playwright.async_api import Browser, Error as BrowserError
+from playwright.async_api import Browser, Error as BrowserError, TimeoutError as BrowserTimeout
 
 from pydantic import BaseModel, Field
 
@@ -22,7 +23,7 @@ from .detection.models import (
     Evidence,
     VerificationStatus,
 )
-from .detection.signals import capture_signals
+from .detection.signals import capture_signals, observation_signals
 from .models import Edge, NavigationGraph, Node, PageObservation
 from .portable_regression import (
     PortableTestSpec,
@@ -31,6 +32,7 @@ from .portable_regression import (
 )
 from .readiness import ENTRY_WINDOW_MS, REGRESSION_OBSERVATION_MS, Rendering, observe_rendering
 from .redaction import redact_text, redact_url
+from .scan_timing import ScanTiming, TimingEntry
 from .regression.api import RegressionSuite, build_suite
 from .network import MAX_REQUESTS, Budget, BudgetExceeded
 from .policy import Blocked, Target, origin
@@ -117,6 +119,7 @@ class Inspection(BaseModel):
     reproduction: list[Reproduction] = Field(default_factory=list)
     routes: list[RouteEvidence] = Field(default_factory=list)
     resume_token: str | None = None
+    timings: list[TimingEntry] = Field(default_factory=list)
 
 
 @dataclass
@@ -168,8 +171,11 @@ async def inspect_root(
     resumed: asyncio.Event | None = None, staging_plan: StagingPlan | None = None,
     device: Device | None = None, check_accessibility: bool = False,
     checkpoint: CrawlCheckpoint | None = None,
+    timing: ScanTiming | None = None,
 ) -> Inspection:
     device = device or ("mobile" if mobile else "desktop")
+    if timing is not None:
+        deadline = timing.work_deadline
     budget = Budget()
     checkpoint = checkpoint if checkpoint is not None else CrawlCheckpoint()
     previous = checkpoint.report
@@ -212,7 +218,7 @@ async def inspect_root(
                 edge_keys.add(pair)
                 edges.append(Edge(source=pair[0], target=pair[1]))
 
-    async with browser_session(target) as browser:
+    async with browser_session(target, timing=timing) as browser:
         if previous:
             observation, rendering = previous.page, previous.rendering
             journey, accessibility = previous.staging_journey, previous.accessibility
@@ -223,6 +229,7 @@ async def inspect_root(
                 follow_redirects, adaptive_rendering, dependencies, render_wait_ms, suggestions,
                 staging_plan=staging_plan, resumed=resumed,
                 device=device, check_accessibility=check_accessibility, regression_observation=generate_tests,
+                timing=timing,
             )
             root_image = base64.b64encode(screenshot).decode("ascii") if screenshot else ""
             if not root_image:
@@ -278,7 +285,7 @@ async def inspect_root(
                         dependencies, min(render_wait_ms, max(500, int(available * 1000))),
                         suggestions, device=device, check_accessibility=check_accessibility,
                         capture_screenshot=image_bytes < MAX_CRAWL_IMAGE_BYTES,
-                        regression_observation=generate_tests,
+                        regression_observation=generate_tests, timing=timing,
                     )
             except BudgetExceeded:
                 limits.add("resources")
@@ -356,7 +363,7 @@ async def inspect_root(
                 child = Target(target.check_request(address), target.address)
                 confirmed = await verify_passive(
                     browser, child, budget, mobile, device, follow_redirects, dependencies,
-                    render_wait_ms, deadline, resumed, observed_page, eligible,
+                    render_wait_ms, deadline, resumed, observed_page, eligible, timing=timing,
                 )
                 reproduction.extend(confirmed)
                 ids = {item.finding_id for item in confirmed if item.status == "reproduced"}
@@ -364,6 +371,8 @@ async def inspect_root(
 
     if checkpoint.truncated_graph:
         limits.add("discovery")
+    if timing is not None and timing.last_timeout:
+        limits.add("time")
     if budget.stopped_by:
         limitations.append(f"Stopped by the {budget.stopped_by} budget.")
     observation = observation.model_copy(update={"internal_links": list(dict.fromkeys(map(route_label, observation.internal_links)))})
@@ -438,7 +447,7 @@ async def verify_passive(
     browser: Browser, target: Target, budget: Budget, mobile: bool, device: Device,
     follow_redirects: bool, dependencies: tuple[Target, ...], render_wait_ms: int,
     deadline: float | None, resumed: asyncio.Event, observed_page: PageObservation,
-    eligible: list[BugFinding],
+    eligible: list[BugFinding], *, timing: ScanTiming | None = None,
 ) -> list[Reproduction]:
     remaining = deadline - asyncio.get_running_loop().time() - 0.8 if deadline else 8
     repeated: set[str] = set()
@@ -453,6 +462,7 @@ async def verify_passive(
             page, _, findings, rendering, _, _ = await _inspect_page(
                 browser, target, budget, mobile, [], [], [], [], follow_redirects, True,
                 dependencies, render_wait_ms, {}, device=device, capture_screenshot=False, regression_observation=True,
+                timing=timing,
             )
         if page.url == observed_page.url:
             repeated = {
@@ -491,30 +501,64 @@ async def _inspect_page(
     staging_plan: StagingPlan | None = None, resumed: asyncio.Event | None = None,
     device: Device = "desktop", check_accessibility: bool = False,
     capture_screenshot: bool = True, regression_observation: bool = False,
+    timing: ScanTiming | None = None,
 ) -> tuple[
     PageObservation, bytes | None, list[BugFinding], Rendering | None,
     StagingJourney | None, AccessibilityAudit | None,
 ]:
     async with open_page(
         browser, target, budget, mobile=mobile, dependencies=dependencies,
-        observe_dependencies=adaptive_rendering, device=device,
+        observe_dependencies=adaptive_rendering, device=device, timing=timing,
     ) as (page, network):
         rendering: Rendering | None = None
+        evidence_limits: list[str] | None = [] if timing else None
 
         async def observe_after_commit() -> None:
             nonlocal rendering
-            rendering = await observe_rendering(
-                page, network, render_wait_ms,
-                minimum_ms=REGRESSION_OBSERVATION_MS if regression_observation else 0,
-            )
+            # Clamp the observation itself while leaving room for optional evidence.
+            window = render_wait_ms
+            if timing:
+                window = min(window, max(0, int((timing.available() - 1.25) * 1000)))
+            async with timing.stage("render_readiness") if timing else nullcontext():
+                rendering = await observe_rendering(
+                    page, network, window,
+                    minimum_ms=REGRESSION_OBSERVATION_MS if regression_observation else 0,
+                )
+            if timing and rendering.timed_out:
+                timing.observation_timed_out()
 
+        preflight_status: int | None = None
+        preflight_started = asyncio.get_running_loop().time()
         if follow_redirects:
-            await network.prepare_document()
-        observation = await observe(
-            page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS,
-            after_commit=observe_after_commit if adaptive_rendering else None,
-            discover_hash_routes=adaptive_rendering,
-        )
+            async with timing.stage("document_fetch", limit=6) if timing else nullcontext():
+                await network.prepare_document()
+            if network.initial_response:
+                preflight_status = network.initial_response[0]
+        fetch_ms = round((asyncio.get_running_loop().time() - preflight_started) * 1000)
+        try:
+            observation = await observe(
+                page, network, crawl=True, settle_ms=500 if parent_path else MAX_SETTLE_MS,
+                after_commit=observe_after_commit if adaptive_rendering else None,
+                discover_hash_routes=adaptive_rendering, timing=timing, evidence_limits=evidence_limits,
+            )
+        except (TimeoutError, BrowserTimeout):
+            if timing is None or timing.last_timeout != "document_commit" or preflight_status is None:
+                raise
+            # The approved fetch already produced HTTP evidence. No browser
+            # state is safe to infer if Chromium never committed the document.
+            url = route_label(network.document_url)
+            reason = "The scanner received the HTTP response, but Chromium did not commit the document in time."
+            limitations.append(f"{url}: {reason}")
+            observation = PageObservation(
+                url=url, title="", status_code=preflight_status, internal_links=[],
+                route_discovery_limited=True, javascript_errors=[], failed_requests=[],
+                load_duration_ms=fetch_ms,
+            )
+            rendering = Rendering(
+                status="incomplete", waited_ms=0, timed_out=True, load_event_ms=None, reasons=[reason],
+            )
+            blocked.extend(network.blocked)
+            return observation, None, [], rendering, None, None
         observation = observation.model_copy(deep=True)
         if rendering is not None and rendering.load_event_ms is not None:
             observation.load_duration_ms = rendering.load_event_ms
@@ -531,19 +575,27 @@ async def _inspect_page(
         for request in observation.failed_requests:
             request.url = redact_url(request.url)
         observation.javascript_errors = [redact_text(err) for err in observation.javascript_errors]
-        signals = await capture_signals(page, observation, device=device)
+        try:
+            async with timing.stage("detector_signals", limit=0.9) if timing else nullcontext():
+                signals = await capture_signals(page, observation, device=device)
+        except TimeoutError:
+            signals = observation_signals(observation, device=device)
+            assert evidence_limits is not None
+            evidence_limits.append("DOM evidence for layout and controls exceeded the browser evidence budget.")
         screenshot = None
         if capture_screenshot:
             try:
-                if parent_path:
-                    image = await page.screenshot(type="jpeg", quality=55, timeout=2_500)
-                    screenshot = image if len(image) <= MAX_ROUTE_IMAGE_BYTES else None
-                else:
-                    screenshot = await page.screenshot(type="png", timeout=3_000)
-            except BrowserError:
-                pass
+                async with timing.stage("screenshot", limit=1.4) if timing else nullcontext():
+                    if parent_path:
+                        image = await page.screenshot(type="jpeg", quality=55, timeout=2_500)
+                        screenshot = image if len(image) <= MAX_ROUTE_IMAGE_BYTES else None
+                    else:
+                        screenshot = await page.screenshot(type="png", timeout=3_000)
+            except (BrowserError, TimeoutError):
+                if evidence_limits is not None:
+                    evidence_limits.append("Screenshot capture did not finish within the browser evidence budget.")
         target.check_request(page.url)
-        incomplete = []
+        incomplete = list(evidence_limits or [])
         if rendering is None and signals.loading and signals.loading.pending:
             incomplete.append("Loading was still in progress at capture.")
         if any(failure.status_code is None and not failure.policy_blocked and "ERR_BLOCKED_BY_CLIENT" not in failure.error
@@ -557,7 +609,8 @@ async def _inspect_page(
                 f"{count} {resource} request{'s' if count > 1 else ''} from {authority} · {reason}"
                 for (resource, authority, reason), count in network.resource_issues.items()
             ]
-            rendering.reasons.extend(issues[:8])
+            rendering.reasons.extend(incomplete + issues[:8])
+            incomplete.clear()
             if len(issues) > 8:
                 rendering.reasons.append("See the resource evidence for additional failures.")
             if network.blocked and not issues:
@@ -595,11 +648,25 @@ async def _inspect_page(
                 finding.verification = VerificationStatus.suspected
                 finding.confidence = Confidence.low
         observation.internal_links = [] if access_blocked else links
-        journey = await run_reviewed_journey(page, network, staging_plan, resumed) if (
+        journey = None
+        if (
             staging_plan is not None and resumed is not None and not incomplete
             and observation.status_code < 400 and document_url(httpx.URL(page.url)) == document_url(target.url)
-        ) else None
+        ):
+            try:
+                async with timing.stage("staging_actions", limit=5) if timing else nullcontext():
+                    journey = await run_reviewed_journey(page, network, staging_plan, resumed)
+            except TimeoutError:
+                journey = StagingJourney(stopped_by="The staging observation exceeded its remaining time budget.")
         if staging_plan is not None and journey is None:
             journey = StagingJourney(stopped_by="The reviewed entry did not render at its exact approved URL.")
-        accessibility = await audit_accessibility(page) if check_accessibility else None
+        accessibility = None
+        if check_accessibility:
+            try:
+                async with timing.stage("accessibility", limit=2) if timing else nullcontext():
+                    accessibility = await audit_accessibility(page)
+            except (BrowserError, TimeoutError):
+                accessibility = AccessibilityAudit(
+                    status="inconclusive", reason="Accessibility evidence exceeded the browser evidence budget.",
+                )
         return observation, screenshot, findings, rendering, journey, accessibility

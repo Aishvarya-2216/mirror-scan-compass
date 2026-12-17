@@ -116,3 +116,51 @@ appropriate. The screenshot is entry-page evidence.
   uses bundled fixtures and works independently of the VM.
 
 See [recovery and rollback](recovery.md).
+
+## Diagnosing dynamic scan deadlines
+
+Each admitted dynamic scan writes one `dynamic_scan_timing` line. It lists
+server-defined stages, elapsed milliseconds, milliseconds left for inspection,
+and outcomes. It does not record target URLs, registration IDs, tokens,
+document content or browser error text. The same timing data is available in
+the private report. Check the first timed-out stage before changing a budget.
+
+Run the existing deployment log command to see these lines.
+
+```bash
+bash deploy/stack.sh logs --tail=120 scanner
+```
+
+The scanner's default hard limit is 15 seconds. Only an explicitly requested
+render window above 4.5 seconds extends it, by the difference, to a maximum of
+40.5 seconds. The last 2.5 seconds are reserved for cleanup and returning the
+report. DNS, document fetch, browser startup, and individual browser evidence
+operations have their own smaller limits within that allocation. The web
+request allows five additional seconds for cleanup overruns and report
+delivery. The private gateway already has an idle timeout above those web
+deadlines and the longer demonstration replay deadline.
+
+A timeout before initial HTTP evidence is available returns HTTP 504 with
+a stage description. After a validated HTTP response reaches the scanner,
+it can return HTTP 200 with partial coverage and the evidence collected so
+far, even if Chromium does not commit the document. A site that stalls after commit
+may have no screenshot. The scanner still closes the browser before releasing
+its scan slot.
+
+### Timeout regression comparison
+
+A controlled page displayed an indeterminate progress indicator and then
+temporarily stopped responding to browser evaluation. With one page and depth
+zero, the baseline `006549e` returned HTTP 200 with a screenshot in 5.14 s.
+`afb2448` waited on the progress indicator, then blocked in the title read
+for 6.74 s before returning HTTP 504 at 15.11 s. With bounded evidence
+operations, the same fixture returned a partial HTTP 200 at 10.67 s with the
+HTTP evidence and no screenshot. Chromium close took 181 ms and Playwright
+shutdown took 35 ms in that run. These measurements reproduce a regression
+mechanism. They do not identify the stage of any earlier Azure request that
+predates the instrumentation.
+
+CI exercises the signed Docker dynamic-egress path over TLS with controlled
+DNS and authorized page fixtures. The test overlay is confined to CI. Use
+the production dynamic smoke command only for targets whose owners have
+explicitly approved the scan.
