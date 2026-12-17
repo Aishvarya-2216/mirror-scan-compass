@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import os
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from time import perf_counter
@@ -29,6 +30,7 @@ from .policy import Target, origin
 MAX_EVENTS = 50
 MAX_LINKS = 100
 MAX_SETTLE_MS = 3_000
+HASH_ROUTE = re.compile(r"/(?:[a-zA-Z0-9._~/-]){0,160}")
 VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
 Device = Literal["desktop", "tablet", "mobile"]
 VIEWPORTS: dict[Device, ViewportSize] = {
@@ -37,25 +39,32 @@ VIEWPORTS: dict[Device, ViewportSize] = {
 }
 
 # Let the browser resolve relative URLs, including any <base> element.
-LINKS_SCRIPT = """
-({maxLength, maxLinks, crawl}) => {
+LINKS_SCRIPT = r"""
+({maxLength, maxLinks, crawl, discoverHashRoutes}) => {
     const links = new Set();
-    for (const link of document.links) {
+    const limit = Math.min(document.links.length, 4000);
+    for (let i = 0; i < limit; i++) {
+        const link = document.links[i];
         if (links.size === maxLinks) break;
         if (link.origin === location.origin && !link.username && !link.password &&
+            (!discoverHashRoutes || (!link.hasAttribute('download') &&
+                !['post', 'put', 'patch', 'delete'].includes(link.getAttribute('data-method')?.toLowerCase()))) &&
             ['http:', 'https:'].includes(link.protocol) &&
             link.href.length <= maxLength) {
             if (crawl) {
                 // Fragments do not request another document.
-                const url = link.href.split('#')[0];
-                if (url === location.href.split('#')[0] && link.href.includes('#')) continue;
+                const base = link.href.split('#')[0];
+                const route = discoverHashRoutes && /^#!?\/[a-zA-Z0-9._~/-]{0,160}$/.test(link.hash);
+                const url = route ? link.href : base;
+                if (url === location.href ||
+                    (!route && base === location.href.split('#')[0] && link.href.includes('#'))) continue;
                 links.add(url);
             } else if (link.href !== location.href) {
                 links.add(link.href);
             }
         }
     }
-    return [...links];
+    return { urls: [...links], truncated: document.links.length > limit || links.size >= maxLinks };
 }
 """
 
@@ -64,6 +73,7 @@ LINKS_SCRIPT = """
 async def observe(
     page: Page, network: Network, *, crawl: Literal[True], settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
+    discover_hash_routes: bool = False,
 ) -> PageObservation: ...
 
 
@@ -76,6 +86,7 @@ async def observe(
 async def observe(
     page: Page, network: Network, *, crawl: bool = False, settle_ms: int = 0,
     after_commit: Callable[[], Awaitable[None]] | None = None,
+    discover_hash_routes: bool = False,
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -107,10 +118,13 @@ async def observe(
     page.on("pageerror", on_error)
     page.on("requestfailed", on_failure)
     page.on("response", on_response)
+    route = network.target.url.fragment if discover_hash_routes else ""
+    route = route if HASH_ROUTE.fullmatch(route.removeprefix("!")) else ""
+    navigation = str(httpx.URL(network.document_url).copy_with(fragment=route or None)) if route else network.document_url
     started = perf_counter()
     try:
         response = await page.goto(
-            network.document_url, wait_until="commit" if after_commit else "load",
+            navigation, wait_until="commit" if after_commit else "load",
         )
     except BrowserError as exc:
         if network.navigation_error:
@@ -127,9 +141,9 @@ async def observe(
         # window for delayed hydration. All network gates remain in force.
         await asyncio.sleep(min(MAX_SETTLE_MS, settle_ms) / 1000)
     title = await page.title()
-    links = await page.evaluate(
+    discovery = await page.evaluate(
         LINKS_SCRIPT,
-        {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS, "crawl": crawl},
+        {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS + 1, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
     )
     # Keep the single-page event listeners collecting through screenshot capture.
     screenshot = None if crawl else await page.screenshot(type="png")
@@ -137,10 +151,11 @@ async def observe(
     report = PageObservation(
         # A script can update location through the History API. Keep the
         # original document URL as the key that joins a crawl to its graph.
-        url=network.document_url if crawl else page.url,
+        url=navigation if crawl else page.url,
         title=title[:512],
         status_code=response.status,
-        internal_links=links[:MAX_LINKS],
+        internal_links=discovery["urls"][:MAX_LINKS],
+        route_discovery_limited=discovery["truncated"],
         javascript_errors=errors,
         failed_requests=failures,
         load_duration_ms=elapsed_ms,

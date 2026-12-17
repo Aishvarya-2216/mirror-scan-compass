@@ -21,6 +21,11 @@ SENSITIVE_QUERY_KEYS = frozenset(
         "session",
         "sid",
         "code",
+        "access_key", "auth_token", "authorization", "client_secret", "client_token",
+        "code_verifier", "credential", "jwt", "session_id", "session_token", "sig",
+        "signature", "__session",
+        "x-amz-credential", "x-amz-security-token", "x-amz-signature",
+        "x-goog-credential", "x-goog-signature",
     }
 )
 BEARER_RE = re.compile(r"(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]+")

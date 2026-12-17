@@ -113,6 +113,31 @@ jobs:
         # Phase 5 evidence refers to.
         run: cat .ts-runner/mirror-regression.spec.ts
 
+  compatibility:
+    name: Controlled website compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install the local benchmark runner
+        run: |
+          python -m pip install -r requirements.txt
+          python -m playwright install --with-deps --only-shell chromium
+      - name: Score labelled detection fixtures
+        run: python -m validation.accuracy
+      - name: Render 104 controlled sites across three viewports
+        run: python -m validation.platform
+
   frontend:
     name: Frontend tests and build
     runs-on: ubuntu-24.04

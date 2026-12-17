@@ -8,10 +8,11 @@
 
 ## Rendering, exploration and retained evidence
 
-Dynamic inspection requires active registration and explicit permission or
-current ownership verification. The passive entry works without domain control.
-Linked-page traversal requires current ownership and remains within one exact
-origin. Each visit uses an isolated, offline browser context with service
+Dynamic inspection requires active registration and explicit permission confirmation. Multi-page passive traversal works without domain
+control and remains within one exact origin. Each continuation repeats
+authorization and public-address validation before connecting. Continuation
+tokens are opaque, short-lived, tied to the registration, bounded in number,
+and invalidated by revocation. A restart discards continuation state. Each visit uses an isolated, offline browser context with service
 workers disabled. Network transport handles only allowlisted methods and
 resource kinds, exact pinned destinations, and bounded redirects. Suggested
 dependency origins are observations. An operator must explicitly approve them

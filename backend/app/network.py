@@ -34,13 +34,7 @@ DEPENDENCY_TYPES = {
     }),
     "image": frozenset(),
 }
-CREDENTIAL_QUERY_KEYS = SENSITIVE_QUERY_KEYS | {
-    "access_key", "auth_token", "authorization", "client_secret", "client_token",
-    "code_verifier", "credential", "jwt", "session_id", "session_token", "sig",
-    "signature", "__session",
-    "x-amz-credential", "x-amz-security-token", "x-amz-signature",
-    "x-goog-credential", "x-goog-signature",
-}
+CREDENTIAL_QUERY_KEYS = SENSITIVE_QUERY_KEYS
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 FetchResult = tuple[int, dict[str, str], bytes]
 
@@ -339,6 +333,8 @@ class Network:
         url = self.target.url.copy_with(raw_path=self.target.url.raw_path, fragment=None)
         visited = {str(url)}
         for _ in range(MAX_DOCUMENT_REDIRECTS + 1):
+            if self.observe_dependencies and any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params):
+                raise Blocked("A public document URL contained an authentication or signature parameter.")
             try:
                 self.initial_response = await self.fetch("GET", str(url), preflight=True)
             except DocumentRedirect as redirect:

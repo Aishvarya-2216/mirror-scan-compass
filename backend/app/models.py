@@ -41,6 +41,7 @@ class PageObservation(BaseModel):
     title: str
     status_code: int
     internal_links: list[str]
+    route_discovery_limited: bool = False
     javascript_errors: list[str]
     failed_requests: list[FailedRequest]
     load_duration_ms: int = Field(ge=0)

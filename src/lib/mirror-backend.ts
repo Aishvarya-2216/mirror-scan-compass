@@ -694,9 +694,19 @@ const inspectionSchema = z.object({
     violations: z.array(z.object({ rule: z.string(), impact: z.string().nullable(), elements: z.array(z.string()) })),
     manual_review: z.array(z.string()), reason: z.string().nullable(),
   }).nullable().optional(),
+  resume_token: z.string().nullable().optional(),
+  routes: z.array(z.object({
+    url: z.string(), page: pageObservationSchema, screenshot_jpeg: z.string().nullable(),
+    requests: z.number().optional(), response_bytes: z.number().optional(),
+    rendering: z.object({
+      status: z.enum(["settled", "partial", "incomplete"]), reasons: z.array(z.string()),
+      waited_ms: z.number(),
+    }).nullable(),
+  })).optional(),
   coverage: z.object({
     visited_pages: z.number(), discovered_pages: z.number(), page_limit: z.number(),
     depth_limit: z.number(), limits: z.array(z.string()),
+    settled_pages: z.number().optional(), complete: z.boolean().optional(),
   }).nullable().optional(),
   staging_journey: z.object({
     steps: z.array(z.object({
@@ -830,11 +840,14 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   max_pages: z.number().int().min(1).max(8).optional(),
   max_depth: z.number().int().min(0).max(3).optional(),
   staging_confirmed: z.boolean().optional(),
+  resume_token: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
   check_accessibility: z.boolean().optional(),
 });
 
-export function inspectDynamicSite(data: z.infer<typeof dynamicInspectionRequestSchema>, options: CallOptions = {}) {
+export type DynamicInspectionInput = z.infer<typeof dynamicInspectionRequestSchema>;
+
+export function inspectDynamicSite(data: DynamicInspectionInput, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
     request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: LIVE_TIMEOUT_MS + Math.max(0, (data.render_wait_ms ?? 4500) - 4500), body: data }, options));
 }

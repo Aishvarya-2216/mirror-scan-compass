@@ -22,6 +22,12 @@ def website():
         "/": '<a href="/category">Category</a><a href="/category#dup">Again</a>',
         "/category": '<a href="/product">Product</a><a href="/">Home</a>',
         "/product": '<a href="/details">Details</a><a href="/category">Category</a>',
+        "/hash": """<a href="#/shipping">Shipping</a><a href="#anchor">Anchor</a><h1>Store</h1>
+          <script>if (location.hash === '#/shipping') {
+             document.querySelector('h1').textContent = 'Shipping';
+             document.title = 'Shipping';
+          }</script>""",
+        "/start": '<article><h1>Store</h1><a href="/repeat">Product</a></article>',
         "/repeat": "<h1>Catalog</h1>",
         "/one-off": "<h1>Catalog</h1>",
         "/a11y": '<meta name="viewport" content="width=device-width"><main style="width:1350px"><img src="data:image/png;base64,broken"><button></button></main>',
@@ -148,3 +154,27 @@ async def test_regression_export_requires_the_same_signal_in_a_fresh_context(
     assert hits == [path, path]
     assert [(item.status) for item in report.reproduction] == [result]
     assert report.suite is not None and report.suite.generated == generated
+
+
+@pytest.mark.anyio
+async def test_public_spa_hash_routes_are_distinct_and_section_anchors_are_not(website):
+    fixture, hits = website
+    result = await inspect_root(
+        Target(httpx.URL(fixture + "/hash"), IPv4Address("127.0.0.1")),
+        follow_links=True, adaptive_rendering=True, render_wait_ms=1500,
+    )
+    assert hits == ["/hash", "/hash"]
+    assert [node.url for node in result.graph.nodes] == [fixture + "/hash", fixture + "/hash#/shipping"]
+    assert result.routes[0].page.title == "Shipping"
+    assert result.routes[0].screenshot_jpeg
+
+
+@pytest.mark.anyio
+async def test_regression_suite_can_include_a_verified_linked_route(website):
+    fixture, _ = website
+    result = await inspect_root(
+        Target(httpx.URL(fixture + "/start"), IPv4Address("127.0.0.1")),
+        follow_links=True, adaptive_rendering=True, render_wait_ms=1500, generate_tests=True,
+    )
+    assert result.suite is not None and result.suite.generated == 1
+    assert result.suite.tests[0].target_url == fixture + "/repeat"

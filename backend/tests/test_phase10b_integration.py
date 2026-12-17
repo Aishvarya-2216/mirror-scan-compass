@@ -534,10 +534,10 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
 
                 denied = await client.post("/api/v1/registry/inspect", json={"id": site_id})
                 assert denied.status_code == 403 and "permission" in denied.json()["detail"]
-                # 1) Unverified public-passive inspection: passive root only.
+                # 1) A consented public site can inspect multiple routes and resume without ownership.
                 inspected = await client.post(
                     "/api/v1/registry/inspect",
-                    json={"id": site_id, "mobile": False, "generate_tests": False, "permission_confirmed": True},
+                    json={"id": site_id, "permission_confirmed": True, "max_pages": 1},
                     headers=_headers(),
                 )
                 assert inspected.status_code == 200, inspected.text
@@ -545,8 +545,35 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
                 assert report["page"]["title"] == "Fixture Home"
                 assert report["screenshot_base64"]
 
-                # 2) Verify via the real default resolver seam, then inspect:
-                # verified owners additionally get the bounded same-origin crawl.
+                assert report["coverage"]["visited_pages"] == 1
+                assert report["coverage"]["complete"] is False
+                cursor = report["resume_token"]
+                assert cursor
+                denied_resume = await client.post(
+                    "/api/v1/registry/inspect", json={"id": site_id, "resume_token": cursor}, headers=_headers(),
+                )
+                assert denied_resume.status_code == 403
+                invalid_resume = await client.post(
+                    "/api/v1/registry/inspect",
+                    json={"id": site_id, "resume_token": "a" * 32, "permission_confirmed": True},
+                    headers=_headers(),
+                )
+                assert invalid_resume.status_code == 409
+                resumed_scan = await client.post(
+                    "/api/v1/registry/inspect",
+                    json={"id": site_id, "resume_token": cursor, "permission_confirmed": True, "max_pages": 1},
+                    headers=_headers(),
+                )
+                assert resumed_scan.status_code == 200, resumed_scan.text
+                continued = resumed_scan.json()
+                assert continued["coverage"]["visited_pages"] == 2
+                assert continued["coverage"]["complete"] is True
+                assert continued["resume_token"] is None
+                assert continued["requests_used"] == 2
+                assert continued["routes"][0]["screenshot_jpeg"]
+                assert continued["routes"][0]["rendering"]["status"] == "settled"
+
+                # 2) Owners retain the same passive capabilities after verification.
                 challenge = await client.post(
                     "/api/v1/registry/verify/start",
                     json={"id": site_id, "method": "dns_txt"},

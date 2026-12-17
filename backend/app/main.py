@@ -9,6 +9,8 @@ import re
 from collections import deque
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
+from copy import deepcopy
+from dataclasses import dataclass
 from time import monotonic
 from typing import Any, TypeVar
 
@@ -54,7 +56,7 @@ from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
 from .scanner import Device, scan
 from .staging import reviewed_plan
-from .inspection import Inspection, inspect_root
+from .inspection import MAX_PUBLIC_DEPTH, CrawlCheckpoint, Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, ScanHistoryEntry, WebsiteRecord
 from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
 from .url_safety import UnsafeUrlError
@@ -64,6 +66,8 @@ SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
 MAX_BODY_BYTES = 4096
 DEMO_STARTS_PER_MINUTE = 12
+RESUME_SECONDS = 600
+MAX_SCAN_BATCHES = 6
 #: A demonstration replay drives several real browser runs over the reviewed
 #: fixtures, so it needs a longer deadline than a single live scan.
 DEMO_TIMEOUT_SECONDS = 180
@@ -143,10 +147,21 @@ class DynamicInspectionRequest(InspectionRequest):
     dependencies_confirmed: bool = False
     render_wait_ms: int = Field(default=ENTRY_WINDOW_MS, ge=1_000, le=MAX_RENDER_WINDOW_MS)
     max_pages: int = Field(default=3, ge=1, le=8)
-    max_depth: int = Field(default=1, ge=0, le=3)
+    max_depth: int = Field(default=1, ge=0, le=MAX_PUBLIC_DEPTH)
     staging_confirmed: bool = False
     device: Device | None = None
     check_accessibility: bool = False
+    resume_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+
+
+@dataclass(frozen=True)
+class PendingCrawl:
+    site_id: str
+    token: str
+    expires: float
+    batches: int
+    profile: tuple[Device, bool, bool, tuple[str, ...]]
+    checkpoint: CrawlCheckpoint
 
 
 class DynamicSiteRef(BaseModel):
@@ -217,6 +232,7 @@ def create_app() -> FastAPI:
     running = asyncio.Lock()
     verifying = asyncio.Lock()
     active_inspections: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
+    pending_crawl: PendingCrawl | None = None
     demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
 
@@ -468,10 +484,13 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/registry/revoke")
     async def revoke_dynamic_website(body: DynamicSiteRef) -> dict[str, Any]:
+        nonlocal pending_crawl
         try:
             record = dynamic_registry.revoke_website(body.id, owner=dynamic_owner)
             if active := active_inspections.get(body.id):
                 active[0].set()
+            if pending_crawl and pending_crawl.site_id == body.id:
+                pending_crawl = None
             return _serialize_website(record)
         except RegistryError as exc:
             raise HTTPException(404, str(exc)) from exc
@@ -489,6 +508,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/registry/inspect")
     async def inspect_dynamic_website(body: DynamicInspectionRequest, request: Request) -> Inspection:
+        nonlocal pending_crawl
         try:
             record = dynamic_registry.get_website(body.id, owner=dynamic_owner)
         except RegistryError as exc:
@@ -509,8 +529,10 @@ def create_app() -> FastAPI:
             url = parse_url(record.canonical_url)
         except ValueError as exc:
             raise HTTPException(403, "Registered URL is not an inspectable origin.") from exc
-        if record.verification_status != "verified" and not body.permission_confirmed:
+        if not body.permission_confirmed:
             raise HTTPException(403, "Confirm that you have permission to inspect this website.")
+        if body.resume_token and body.staging_confirmed:
+            raise HTTPException(422, "Continuation supports passive inspection only.")
         if body.staging_confirmed and record.verification_status != "verified":
             raise HTTPException(403, "Staging journeys require current ownership verification.")
         if body.dependency_origins and not body.dependencies_confirmed:
@@ -521,6 +543,29 @@ def create_app() -> FastAPI:
             raise HTTPException(422, str(exc)) from exc
         extra_seconds = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
         async with scan_slot(extra_seconds) as deadline:
+            device = body.device or ("mobile" if body.mobile else "desktop")
+            profile = (device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))))
+            checkpoint = CrawlCheckpoint()
+            batches = 1
+            if pending_crawl and pending_crawl.expires <= monotonic():
+                pending_crawl = None
+            if body.resume_token:
+                if (
+                    pending_crawl is None or pending_crawl.site_id != body.id
+                    or not secrets.compare_digest(body.resume_token, pending_crawl.token)
+                ):
+                    raise HTTPException(409, "This continuation is unavailable. Start a fresh inspection.")
+                if pending_crawl.profile != profile:
+                    raise HTTPException(409, "Keep the original viewport, dependency approvals and check settings to continue.")
+                if not any(
+                    item.state == "discovered" and item.depth <= body.max_depth
+                    for item in pending_crawl.checkpoint.nodes.values()
+                ):
+                    raise HTTPException(409, "Increase the depth limit to inspect the remaining routes.")
+                checkpoint = deepcopy(pending_crawl.checkpoint)
+                batches = pending_crawl.batches + 1
+            else:
+                pending_crawl = None
             revoked = asyncio.Event()
             resumed = asyncio.Event()
             resumed.set()
@@ -534,8 +579,6 @@ def create_app() -> FastAPI:
                 refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if refreshed.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
-                if refreshed.verification_status != "verified" and not body.permission_confirmed:
-                    raise Blocked("Confirm that you have permission to inspect this website.")
                 plan = None
                 if body.staging_confirmed:
                     if refreshed.verification_status != "verified" or refreshed.verification_expires_at is None:
@@ -546,13 +589,12 @@ def create_app() -> FastAPI:
                     plan.expires_at = min(plan.expires_at, refreshed.verification_expires_at)
                 result = await inspect_root(
                     target, mobile=body.mobile, generate_tests=body.generate_tests,
-                    follow_links=(refreshed.verification_status == "verified"
-                                  and refreshed.permitted_mode == "verified_owner"),
+                    follow_links=True,
                     follow_redirects=True, adaptive_rendering=True, dependencies=dependencies,
                     render_wait_ms=body.render_wait_ms,
                     max_pages=body.max_pages, max_depth=body.max_depth,
                     deadline=deadline, resumed=resumed, staging_plan=plan,
-                    device=body.device, check_accessibility=body.check_accessibility,
+                    device=device, check_accessibility=body.check_accessibility, checkpoint=checkpoint,
                 )
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:
@@ -572,6 +614,15 @@ def create_app() -> FastAPI:
                     raise HTTPException(403, str(exc)) from exc
                 except sqlite3.Error:
                     report.limitations.append("The scan completed, but its summary could not be saved to history.")
+                pending_crawl = None
+                if checkpoint.has_pending and batches < MAX_SCAN_BATCHES and not body.staging_confirmed:
+                    token = secrets.token_hex(16)
+                    report.resume_token = token
+                    pending_crawl = PendingCrawl(
+                        body.id, token, monotonic() + RESUME_SECONDS, batches, profile, checkpoint,
+                    )
+                elif checkpoint.has_pending and batches >= MAX_SCAN_BATCHES and report.coverage:
+                    report.coverage.limits.append("continuation capacity")
                 return report
             finally:
                 active_inspections.pop(body.id, None)
