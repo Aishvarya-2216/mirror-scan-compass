@@ -81,7 +81,9 @@ async def observe_rendering(
         "access_challenge": False,
     }
     quiet_ms = None
-    minimum_seconds = max(min(window_ms / 2000, 1.05), min(minimum_ms, window_ms * 0.75) / 1000)
+    # Leave time for sampling and browser work after longer evidence observations.
+    evidence_floor = min(minimum_ms, max(0, window_ms - 750))
+    minimum_seconds = max(min(window_ms / 2000, 1.05), evidence_floor / 1000)
     try:
         async with asyncio.timeout_at(asyncio.get_running_loop().time() + window_ms / 1000):
             while True:

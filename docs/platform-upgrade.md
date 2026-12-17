@@ -7,9 +7,9 @@ private scanner slot, controlled fixtures and an exact-origin network policy.
 | --- | --- | --- |
 | 1 · Rendering | Adaptive capture, per-run windows up to 30 seconds, elapsed and timeout evidence, safe dependency suggestions for explicit review, and bounded demo capture. | 36 controlled tests passed, including redirect, stalled parser and delayed hydration. |
 | 2 · Exploration | Consented public same-origin BFS, optional continuation, pause, reviewed offline staging states, and role-based fixture controls. | 19 exploration, persona, registry and deployment tests passed. |
-| 3 · Detection | Fourteen detectors, isolated automated accessibility checks, tablet emulation, performance timings and screenshot references. | 60 accessibility, dependency, deployment and detector tests passed. |
+| 3 · Detection | Fourteen detectors, isolated automated accessibility checks, tablet emulation, performance timings and screenshot references. | 60 accessibility, dependency, deployment and detector tests passed. See the benchmark for labelled accuracy. |
 | 4 · Verification | Fresh-context checks for supported entry-page signals, explicit repeat status, repeat-gated structured exports, and downloadable regression JSON. | 50 tests passed, including a recurring exception and a transient exception. |
-| 5 · Production hardening | URL-first passive inspection, retained summaries, report JSON, severity filters, and responsive graph. | Registry restart and retention checks passed. Integration verification is in progress. |
+| 5 · Production hardening | URL-first passive inspection, retained summaries, report JSON, severity filters, and responsive graph. | Registry restart, retention, public continuation, redirect reporting and scoped browser checks passed. |
 
 Verified staging plans are the only opt-in source of reviewed browser actions. Public inspection is passive. Session APIs, credentials and WebSockets are outside the
 supported release scope pending a separately reviewed design. Rendering uses browser signals

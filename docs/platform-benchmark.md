@@ -64,7 +64,10 @@ an asynchronous JavaScript exception that fired 2.5 seconds after load
 positives and three false negatives. The three unsupported generated assertions
 covered stuck loading, slow loading and focus styling. The extended run
 uses the same bounded observation floor as the opt-in regression checks
-and scores against the same labels.
+and scores against the same labels. It recorded 14 true positives, zero
+false positives and zero false negatives. Counting only confirmed findings
+in the extended run leaves 12 true positives, zero false positives and two
+false negatives. Both remaining observations were labelled suspected.
 
 The replay sample used eight findings, eight executable tests, 24 expected
 failures on buggy fixtures and 24 expected passes on corrected fixtures.
