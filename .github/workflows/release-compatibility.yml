@@ -12,6 +12,9 @@ on:
       continuation_pages:
         type: number
         default: 0
+      expanded_public:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       owner_permission:
@@ -31,12 +34,13 @@ jobs:
   live:
     if: inputs.owner_permission
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 24
     strategy:
-      max-parallel: 1
+      max-parallel: ${{ inputs.expanded_public && 5 || 1 }}
       fail-fast: false
       matrix:
         phase: ${{ fromJSON(inputs.candidate_only && '["candidate"]' || '["baseline","candidate"]') }}
+        shard: ${{ fromJSON(inputs.expanded_public && '[0,1,2,3,4]' || '[0]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -66,17 +70,24 @@ jobs:
           docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" build web scanner
           docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" up -d --wait --wait-timeout 150 --pull never --no-build
       - name: Verify scope and run the authorized public checks
+        env:
+          EXPANDED_PUBLIC: ${{ inputs.expanded_public }}
+          SHARD: ${{ matrix.shard }}
         run: |
           stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml")
           "${stack[@]}" exec -T scanner python - < deploy/check_dynamic.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/scan.py' < deploy/benchmark/scan.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/suite.py' < deploy/benchmark/suite.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
-          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < deploy/benchmark/authorized-compatibility.json
+          manifest=deploy/benchmark/authorized-compatibility.json
           extra=()
-          if [[ "${{ matrix.phase }}" == candidate ]]; then
+          if [[ "$EXPANDED_PUBLIC" == true ]]; then
+            manifest=deploy/benchmark/authorized-public-practice.json
+            extra+=(--devices desktop mobile --shard "$SHARD" --shards 5)
+          elif [[ "${{ matrix.phase }}" == candidate ]]; then
             extra+=(--continue-limited --continuation-pages "${{ inputs.continuation_pages || 0 }}")
           fi
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < "$manifest"
           "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
           "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
       - name: Preserve sanitized scan stage timings
@@ -88,7 +99,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         if: always()
         with:
-          name: authorized-live-${{ matrix.phase }}
+          name: ${{ inputs.expanded_public && format('public-practice-{0}', matrix.shard) || format('authorized-live-{0}', matrix.phase) }}
           path: |
             ${{ runner.temp }}/live.json
             ${{ runner.temp }}/screenshots.tar.gz
@@ -96,7 +107,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Evaluate live release gates
-        if: matrix.phase == 'candidate'
+        if: matrix.phase == 'candidate' && !inputs.expanded_public
         run: |
           PYTHONPATH=deploy/benchmark python3 - "$RUNNER_TEMP/live.json" <<'SMOKE'
           import json

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 from time import monotonic
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -73,7 +74,7 @@ async def inspect(api, payload, evidence_directory):
 
 
 async def run(manifest, repetitions=1, screenshots=None, existing_only=False, continue_limited=False,
-              continuation_pages=0):
+              continuation_pages=0, devices=("desktop",), shard=0, shards=1):
     token = os.environ["MIRROR_SERVICE_TOKEN"]
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8765", timeout=70, trust_env=False,
                                  headers={"Authorization": f"Bearer {token}"}) as api:
@@ -84,8 +85,11 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False, co
             existing = {entry["canonical_url"]: entry["id"] for entry in registry.json()
                         if entry["verification_status"] not in {"revoked", "expired"}}
         output = []
-        targets = [(round_number, entry) for round_number in range(1, repetitions + 1) for entry in manifest]
-        for index, (round_number, entry) in enumerate(targets):
+        hosts = sorted({urlsplit(entry["url"]).hostname for entry in manifest})
+        selected = set(hosts[shard::shards])
+        targets = [(round_number, entry, device) for round_number in range(1, repetitions + 1)
+                   for entry in manifest if urlsplit(entry["url"]).hostname in selected for device in devices]
+        for index, (round_number, entry, device) in enumerate(targets):
             url = entry["url"]
             registration_status = None
             if existing_only:
@@ -97,27 +101,31 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False, co
             approved = entry.get("approved_dependencies", [])
             row = {
                 "target": url, "repetition": round_number, "registration_status": registration_status,
-                "approved_dependencies": approved,
+                "approved_dependencies": approved, "device": device,
             }
-            evidence_directory = screenshots / f"scan-{index + 1:02d}" if screenshots else None
+            settings = {
+                "device": device, "max_pages": entry.get("max_pages", 4),
+                "max_depth": entry.get("max_depth", 1), "render_wait_ms": 12_000, "check_accessibility": True,
+            }
+            if continuation_pages:
+                settings["continuation_pages"] = continuation_pages
+            row["scan_settings"] = settings
+            prefix = f"s{shard}-" if shards > 1 else ""
+            evidence_directory = screenshots / f"{prefix}scan-{index + 1:02d}" if screenshots else None
             if existing_only and site_id is None:
                 row["error"] = "No active matching registration. The production registry was not modified."
             if site_id is not None:
-                payload = {"id": site_id, "permission_confirmed": True, "device": "desktop",
-                           "max_pages": 4, "max_depth": 1, "render_wait_ms": 12_000, "check_accessibility": True,
-                           "generate_tests": False, "dependency_origins": approved, "dependencies_confirmed": bool(approved)}
-                if continuation_pages:
-                    payload["continuation_pages"] = continuation_pages
-                row["scan_settings"] = {key: payload[key] for key in ("max_pages", "max_depth", "render_wait_ms", "device", "check_accessibility")}
-                if continuation_pages:
-                    row["scan_settings"]["continuation_pages"] = continuation_pages
+                payload = settings | {
+                    "id": site_id, "permission_confirmed": True, "generate_tests": False,
+                    "dependency_origins": approved, "dependencies_confirmed": bool(approved),
+                }
                 result, resume_token = await inspect(api, payload, evidence_directory)
                 row.update(result)
                 if continue_limited and resume_token and round_number == repetitions:
                     # Retain the primary profile's metrics. A single optional
                     # continuation inspects its authorized frontier separately.
                     await asyncio.sleep(15)
-                    continuation_dir = screenshots / f"scan-{index + 1:02d}-continuation" if screenshots else None
+                    continuation_dir = screenshots / f"{prefix}scan-{index + 1:02d}-continuation" if screenshots else None
                     continuation, _ = await inspect(api, payload | {"resume_token": resume_token}, continuation_dir)
                     row["continuation"] = continuation
             output.append(row)
@@ -136,10 +144,16 @@ if __name__ == "__main__":
     parser.add_argument("--existing-only", action="store_true")
     parser.add_argument("--continue-limited", action="store_true", help="Resume page-limited scans once in the last round.")
     parser.add_argument("--continuation-pages", type=int, choices=range(5), default=0)
+    parser.add_argument("--devices", nargs="+", choices=("desktop", "mobile"), default=["desktop"])
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--shards", type=int, default=1)
     arguments = parser.parse_args()
+    if not 0 <= arguments.shard < arguments.shards or len(set(arguments.devices)) != len(arguments.devices):
+        parser.error("Use a valid shard index and unique device profiles.")
     if arguments.screenshots:
         arguments.screenshots.mkdir(parents=True, exist_ok=True)
     print(json.dumps(asyncio.run(run(
         json.loads(arguments.manifest.read_text()), arguments.repetitions, arguments.screenshots,
         arguments.existing_only, arguments.continue_limited, arguments.continuation_pages,
+        arguments.devices, arguments.shard, arguments.shards,
     )), indent=2))

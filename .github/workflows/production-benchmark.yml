@@ -7,6 +7,10 @@ on:
         description: Also run the passive live benchmark on the exact authorized manifest
         type: boolean
         default: false
+      public_benchmark:
+        description: Run desktop and mobile on the operator-authorized public practice cohort
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +22,13 @@ jobs:
     with:
       owner_permission: true
       continuation_pages: 2
+
+  public-practice:
+    if: inputs.public_benchmark
+    uses: ./.github/workflows/release-compatibility.yml
+    with:
+      owner_permission: true
+      expanded_public: true
 
   browser:
     name: Controlled browser shard ${{ matrix.shard }}
