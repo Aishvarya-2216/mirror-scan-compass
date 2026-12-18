@@ -75,6 +75,8 @@ async def test_media_only_delivers_a_valid_bounded_range():
     ("<main class=splash-screen style='height:100vh'>Preparing your application</main>", "incomplete", False),
     ("<main><svg width=64 height=64></svg>Loading InventoryHub...</main>", "incomplete", False),
     ("<main><h1>InventoryHub</h1><p>100%</p><p>Finalizing setup...</p></main>", "incomplete", False),
+    ("<main><h1>InventoryHub</h1><div>52%</div><div>Connecting to the catalogue...</div></main>", "incomplete", False),
+    ("<main><h1>Inventory utilisation</h1><p>52%</p><p>Current warehouse occupancy</p></main>", "rendered", True),
     ("<header><h1>InventoryHub</h1><nav><button>Dashboard</button></nav></header>"
      "<main><canvas width=900 height=500></canvas></main>", "incomplete", False),
     ("<header><nav><button>Dashboard</button></nav></header>"

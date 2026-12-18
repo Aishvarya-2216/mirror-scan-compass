@@ -31,8 +31,10 @@ READINESS_SCRIPT = r"""
     const startupText = /^(loading|please wait|initiali[sz]ing|starting|preparing|checking (?:your )?session)(?:\s+(?:(?:the|your)\s+)?(?:app(?:lication)?|dashboard|workspace|session))?[\s.…!]*$/i;
     const startupMessage = /^(?:(?:loading|initiali[sz]ing|starting|preparing)(?:\s+[\p{L}\p{N}_-]+){0,4}|finali[sz]ing setup)[\s.:]*(?:\.{2,}|…)$/iu;
     const lines = text.length <= 180 ? text.split(/\n+/).map(value => value.trim()).filter(Boolean) : [];
+    const loadingProgress = lines.some(value => /^(?:100|\d{1,2})\s*%$/.test(value)) &&
+        lines.some(value => !startupText.test(value) && /[\p{L}][\s\p{L}\p{N}-]*(?:\.{2,}|…)$/u.test(value));
     const onlyLoading = startupText.test(text) || (
-        lines.length > 0 && lines.length <= 5 && lines.some(value => startupMessage.test(value)) &&
+        lines.length > 0 && lines.length <= 5 && (loadingProgress || lines.some(value => startupMessage.test(value))) &&
         ![...((surface || body)?.querySelectorAll('a[href], button, input, select, textarea') || [])]
             .slice(0, 24).some(visible)
     );
