@@ -311,16 +311,20 @@ async def open_page(
         yield page, network
 
 
-async def capture_viewport(page: Page, *, jpeg: bool, max_bytes: int) -> bytes | None:
+async def capture_viewport(page: Page, *, jpeg: bool, max_bytes: int, compact: bool = False) -> bytes | None:
     """Capture the Chromium compositor viewport without waiting on document fonts."""
     session = await page.context.new_cdp_session(page)
     try:
         options: dict[str, object] = {
-            "format": "jpeg" if jpeg else "png", "fromSurface": True,
+            "format": "jpeg" if jpeg or compact else "png", "fromSurface": True,
             "captureBeyondViewport": False, "optimizeForSpeed": True,
         }
-        if jpeg:
-            options["quality"] = 58
+        if jpeg or compact:
+            options["quality"] = 72 if compact else 58
+        if compact and (viewport := page.viewport_size):
+            # Keep the whole viewport. A lower capture resolution reduces
+            # readback and encoding work on software-composited animations.
+            options["clip"] = {"x": 0, "y": 0, **viewport, "scale": 0.625}
         encoded = (await session.send("Page.captureScreenshot", options))["data"]
         if len(encoded) > ((max_bytes + 2) // 3) * 4:
             return None

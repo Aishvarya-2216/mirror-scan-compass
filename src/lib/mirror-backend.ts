@@ -700,6 +700,7 @@ const inspectionSchema = z.object({
   portable_specs: z.array(z.string()).optional(),
   combined_portable_spec: z.string().nullable().optional(),
   screenshot_base64: z.string(),
+  screenshot_media_type: z.enum(["image/png", "image/jpeg"]).optional(),
   requests_used: z.number().int(),
   response_bytes: z.number().int(),
   blocked: z.array(z.string()),

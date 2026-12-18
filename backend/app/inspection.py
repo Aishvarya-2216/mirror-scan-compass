@@ -113,6 +113,7 @@ class Inspection(BaseModel):
     combined_portable_spec: str | None = None
     mobile: bool
     screenshot_base64: str
+    screenshot_media_type: Literal["image/png", "image/jpeg"] = "image/png"
     requests_used: int
     response_bytes: int
     blocked: list[str] = Field(default_factory=list)
@@ -242,6 +243,7 @@ async def inspect_root(
             observation, rendering = previous.page, previous.rendering
             journey, accessibility = previous.staging_journey, previous.accessibility
             root_image = previous.screenshot_base64
+            root_media_type = previous.screenshot_media_type
         else:
             observation, screenshot, root_findings, rendering, journey, accessibility, entry_document = await _inspect_page(
                 browser, target, budget, mobile, [], limitations, unsupported_checks, blocked,
@@ -255,6 +257,7 @@ async def inspect_root(
                 ),
             )
             root_image = base64.b64encode(screenshot).decode("ascii") if screenshot else ""
+            root_media_type = "image/jpeg" if screenshot and screenshot.startswith(b"\xff\xd8\xff") else "image/png"
             if not root_image:
                 limitations.append("The entry screenshot was unavailable within the evidence budget.")
             findings.update((finding.fingerprint, finding) for finding in root_findings)
@@ -458,6 +461,7 @@ async def inspect_root(
         ],
         combined_portable_spec=render_combined_portable_spec(portable_inputs),
         screenshot_base64=root_image,
+        screenshot_media_type=root_media_type,
         requests_used=budget.requests + (previous.requests_used if previous else 0),
         response_bytes=budget.bytes_read + (previous.response_bytes if previous else 0),
         request_limit=budget.request_limit,
@@ -620,6 +624,7 @@ async def _inspect_page(
                         screenshot = await capture_viewport(
                             page, jpeg=bool(parent_path),
                             max_bytes=MAX_ROUTE_IMAGE_BYTES if parent_path else MAX_ENTRY_IMAGE_BYTES,
+                            compact=bool(rendering and rendering.large_animated_surface),
                         )
                 elif parent_path:
                     screenshot = await page.screenshot(type="jpeg", quality=55, timeout=2_500)

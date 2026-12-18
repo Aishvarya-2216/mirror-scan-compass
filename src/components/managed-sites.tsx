@@ -1037,7 +1037,12 @@ const resourceOutcome = {
 
 function InspectionReport({ report }: { report: Inspection }) {
   const { page, blocked, findings, limitations } = report;
-  const image = pngDataUrl(report.screenshot_base64);
+  const image =
+    report.screenshot_media_type === "image/jpeg"
+      ? /^[a-z0-9+/]+=*$/i.test(report.screenshot_base64)
+        ? `data:image/jpeg;base64,${report.screenshot_base64}`
+        : undefined
+      : pngDataUrl(report.screenshot_base64);
   const [node, setNode] = useState(page.url);
   const [confirmed, setConfirmed] = useState(false);
   const [severity, setSeverity] = useState("");

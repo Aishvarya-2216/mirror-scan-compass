@@ -75,5 +75,23 @@ jobs:
             ${{ runner.temp }}/screenshots.tar.gz
           retention-days: 7
           if-no-files-found: error
+      - name: Evaluate live release gates
+        if: matrix.phase == 'candidate'
+        run: |
+          PYTHONPATH=deploy/benchmark python3 - "$RUNNER_TEMP/live.json" <<'SMOKE'
+          import json
+          import os
+          import sys
+          from score_live import release_gates, score
+
+          metrics = score(json.load(open(sys.argv[1], encoding="utf-8")))
+          gates = release_gates(metrics)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print("## Live release gates", file=summary)
+              for name, passed in gates.items():
+                  print(f"- {name.replace('_', ' ')} — {'passed' if passed else 'failed'}", file=summary)
+              print(f"\nScanner execution completeness — {metrics['scanner_execution_complete']}", file=summary)
+          raise SystemExit(not all(gates.values()))
+          SMOKE
       - if: always()
         run: docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" down -v

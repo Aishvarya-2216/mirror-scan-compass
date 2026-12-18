@@ -212,3 +212,49 @@ async def test_bounded_retry_recovers_static_transport_but_never_retries_post():
             await network.fetch_browser_asset("POST", url, resource_type="xhr")
         assert blocked.value.kind == "non_passive_method"
         assert calls == ["GET", "GET"]
+
+
+@pytest.mark.anyio
+async def test_animated_viewport_keeps_real_bounded_screenshot_evidence():
+    import base64
+
+    class CanvasSite(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"""<!doctype html><html lang=en><title>Animated catalogue</title>
+                <main><h1>Canvas catalogue</h1><canvas id="hero" width="900" height="500"></canvas></main>
+                <script>
+                  const ctx = document.getElementById('hero').getContext('2d');
+                  function frame(t) {
+                    ctx.fillStyle = t % 500 < 250 ? '#105070' : '#165477';
+                    ctx.fillRect(0, 0, 900, 500);
+                    requestAnimationFrame(frame);
+                  }
+                  requestAnimationFrame(frame);
+                </script>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), CanvasSite)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        target = Target(httpx.URL(f"http://127.0.0.1:{server.server_port}/"), IPv4Address("127.0.0.1"))
+        deadline = asyncio.get_running_loop().time() + 15
+        timing = ScanTiming(deadline)
+        report = await inspect_root(
+            target, adaptive_rendering=True, follow_redirects=True, check_accessibility=True, timing=timing,
+        )
+        assert report.rendering and report.rendering.large_animated_surface
+        assert report.rendering.status == "settled" and report.rendering.content_visible
+        assert report.screenshot_media_type == "image/jpeg"
+        assert base64.b64decode(report.screenshot_base64, validate=True).startswith(b"\xff\xd8\xff")
+        assert report.accessibility and report.accessibility.status == "complete"
+        assert any(entry.stage == "screenshot" and entry.outcome == "ok" for entry in timing.entries)
+    finally:
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()

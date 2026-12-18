@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from math import ceil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,11 +27,15 @@ def ratio(count, total):
 
 
 def policy_restricted(page):
-    return (
-        page["rendering"].get("disposition") == "policy_restricted"
-        or page["http_status"] in (403, 407, 429)
-        or any(request.get("policy_blocked") for request in page.get("failed_requests", []))
-    )
+    render = page["rendering"]
+    if render.get("disposition") == "policy_restricted" or page["http_status"] in (403, 407, 429):
+        return True
+    typed = render.get("resource_evidence")
+    if typed:
+        return any(issue["kind"] in {
+            "approval_required", "policy_restricted", "scanner_limit", "non_passive_method",
+        } for issue in typed)
+    return any(request.get("policy_blocked") for request in page.get("failed_requests", []))
 
 
 def score(attempts):
@@ -39,6 +43,7 @@ def score(attempts):
     totals = Counter()
     status_counts = Counter()
     website_health_counts = Counter()
+    resource_causes = Counter()
     execution_complete_scans = 0
     content_signals_present = False
     for attempt in attempts:
@@ -61,6 +66,7 @@ def score(attempts):
             if page["http_status"] >= 400 and page["http_status"] not in (403, 407, 429):
                 target_defects.append({"kind": "document_status", "url": page["url"], "status": page["http_status"]})
             for issue in rendering.get("resource_evidence", []):
+                resource_causes[issue["kind"]] += issue["count"]
                 if issue["kind"] == "target_defect":
                     target_defects.append(issue)
             if rendering.get("status") == "settled" and 200 <= page["http_status"] < 300:
@@ -80,6 +86,7 @@ def score(attempts):
         totals["unobserved_routes"] += unobserved
 
         timings = report.get("timings") or []
+        totals["operation_timeouts"] += sum(stage["outcome"] == "timeout" for stage in timings)
         cleanup_verified = any(stage["stage"] == "browser_close" and stage["outcome"] == "ok" for stage in timings)
         evidence_stage_failed = any(
             stage["outcome"] in {"error", "timeout", "cancelled"} and stage["stage"] != "render_readiness"
@@ -124,6 +131,7 @@ def score(attempts):
         "attempt_statuses": dict(status_counts),
         "scanner_execution_complete": ratio(execution_complete_scans, len(attempts)),
         "website_health": dict(website_health_counts),
+        "resource_cause_observations": dict(resource_causes),
         "target_defect_observations": totals["target_defect_observations"],
         "eligible_complete_scans": ratio(status_counts["complete"], eligible),
         "all_complete_scans": ratio(status_counts["complete"], len(attempts)),
@@ -137,11 +145,39 @@ def score(attempts):
         "policy_restricted_pages": totals["policy_restricted_pages"],
         "unobserved_routes": totals["unobserved_routes"],
         "page_timeouts": totals["page_timeouts"],
+        "operation_timeouts": totals["operation_timeouts"],
         "api_timeouts": sum(attempt.get("api_status") == 504 or attempt.get("error") == "ReadTimeout" for attempt in attempts),
         "p95_duration_ms": percentile([attempt.get("duration_ms") for attempt in attempts], 0.95),
         "p95_scanner_peak_bytes": percentile([attempt.get("scanner_peak_bytes") for attempt in attempts], 0.95),
         "entries": entries,
     }
+
+
+def audit_labelled_urls(attempts, labels):
+    """Score only the independently checked document and resource URLs."""
+    decisions = []
+    for row in attempts:
+        report = row.get("observation") or {}
+        pages = report.get("pages") or []
+        for label in labels:
+            if row["target"] != label["target"]:
+                continue
+            url = label["url"]
+            if label["kind"] == "document_status":
+                predicted = any(page["url"] == url and page["http_status"] == 404 for page in pages)
+            else:
+                predicted = any(
+                    issue["url"] == url and issue["kind"] == "target_defect"
+                    for page in pages for issue in page["rendering"].get("resource_evidence", [])
+                ) or f"The requested media source did not return audio or video. · {url}" in (report.get("blocked") or [])
+            positive = label["independent_defect"]
+            result = "tp" if positive and predicted else "fn" if positive else "fp" if predicted else "tn"
+            decisions.append({"url": url, "repetition": row.get("repetition", 1), "result": result})
+    totals = Counter(decision["result"] for decision in decisions)
+    tp, fp, fn = (totals[key] for key in ("tp", "fp", "fn"))
+    return {"tp": tp, "fp": fp, "fn": fn, "tn": totals["tn"],
+            "precision": ratio(tp, tp + fp)["rate"], "recall": ratio(tp, tp + fn)["rate"],
+            "f1": ratio(2 * tp, 2 * tp + fp + fn)["rate"], "decisions": decisions}
 
 
 def release_gates(candidate):
@@ -156,7 +192,7 @@ def release_gates(candidate):
     gates["p95_under_20_seconds"] = (
         candidate["p95_duration_ms"] is not None and candidate["p95_duration_ms"] < P95_TARGET_MS
     )
-    gates["zero_timeouts"] = candidate["api_timeouts"] == candidate["page_timeouts"] == 0
+    gates["zero_timeouts"] = candidate["api_timeouts"] == candidate["page_timeouts"] == candidate["operation_timeouts"] == 0
     return gates
 
 
@@ -164,28 +200,43 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--independent-labels", type=Path)
     parser.add_argument("--enforce", action="store_true", help="Fail the candidate if either live release target is missed.")
     options = parser.parse_args()
     phases = {key: json.loads(getattr(options, key).read_text()) for key in ("baseline", "candidate")}
     for phase, rows in phases.items():
         if len({http_origin(row["target"]) for row in rows}) < 4:
             parser.error(f"{phase} lacks the four required website attempts")
-    fingerprints = {
-        phase: Counter((row["target"], json.dumps(row.get("scan_settings"), sort_keys=True)) for row in rows)
-        for phase, rows in phases.items()
-    }
-    if fingerprints["baseline"] != fingerprints["candidate"]:
-        parser.error("Live phases must have matching website entries and scan settings.")
+    rounds = {}
+    for phase, rows in phases.items():
+        groups = defaultdict(list)
+        for row in rows:
+            groups[row.get("repetition", 1)].append(row)
+        rounds[phase] = dict(groups)
+
+    def fingerprint(rows):
+        return Counter((row["target"], json.dumps(row.get("scan_settings"), sort_keys=True)) for row in rows)
+
+    expected = fingerprint(next(iter(rounds["baseline"].values())))
+    if any(fingerprint(rows) != expected for groups in rounds.values() for rows in groups.values()):
+        parser.error("Each live repetition must have matching website entries and scan settings.")
     results = {
-        phase: {"metrics": score(rows), "raw": rows} for phase, rows in phases.items()
+        phase: {
+            "metrics": score(rows), "raw": rows,
+            "rounds": {number: score(group) for number, group in rounds[phase].items()},
+        } for phase, rows in phases.items()
     }
     candidate = results["candidate"]["metrics"]
     gates = release_gates(candidate)
+    labels = json.loads(options.independent_labels.read_text()) if options.independent_labels else []
+    if labels:
+        for phase, rows in phases.items():
+            results[phase]["labelled_url_accuracy"] = audit_labelled_urls(rows, labels)
     print(json.dumps({
-        "target": TARGET, "live_gates": gates,
+        "target": TARGET, "live_gates": gates, "independently_checked_urls": labels,
         "request_counter_semantics": {
-            "baseline": "Requests counted before policy admission, including locally denied attempts.",
-            "candidate": "Outbound request attempts counted after local policy admission.",
+            "approved_phases": "Outbound request attempts after local policy admission.",
+            "historical_pre_policy_budgets": "Older releases could count locally denied requests in the same total.",
         },
         "phases": results,
     }, indent=2))

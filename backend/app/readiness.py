@@ -27,16 +27,16 @@ READINESS_SCRIPT = r"""
             getComputedStyle(element).visibility === 'visible' &&
             getComputedStyle(element).opacity !== '0';
     };
-    const text = body?.innerText.trim() ?? '';
+    const surface = document.querySelector('main, [role="main"]');
+    const text = (surface || body)?.innerText.trim() ?? '';
     const startupText = /^(loading|please wait|initiali[sz]ing|starting|preparing|checking (?:your )?session)(?:\s+(?:(?:the|your)\s+)?(?:app(?:lication)?|dashboard|workspace|session))?[\s.…!]*$/i;
     const onlyLoading = startupText.test(text);
     // Focus readiness on rendered application content. Navigation text can
     // appear before the main surface hydrates.
-    const surface = document.querySelector('main, [role="main"]');
     const contentRoot = surface || body;
     const visibleCopy = [...(contentRoot?.querySelectorAll(
-        'h1, h2, h3, p, li, td, button, [role="heading"], [role="dialog"], article, section'
-    ) || [])].slice(0, 120).filter(element => visible(element) &&
+        'h1, h2, h3, p, li, td, button, [role="heading"]'
+    ) || [])].slice(0, 40).filter(element => visible(element) &&
         !element.closest('[aria-hidden="true"], [aria-busy="true"], .spinner, [role="status"]'))
         .map(element => (element.innerText || '').trim())
         .filter(value => value && !startupText.test(value)).slice(0, 12).join(' ').slice(0, 512);
@@ -60,6 +60,12 @@ READINESS_SCRIPT = r"""
             (!element.matches('img') || element.naturalWidth > 0) &&
             (!element.matches('video') || element.readyState >= 2) &&
             !element.closest('[aria-busy="true"], .spinner, [role="progressbar"], [role="status"]')).length;
+    const largeAnimatedSurface = [...document.querySelectorAll('canvas, video')].slice(0, 24)
+        .some(element => {
+            if (!visible(element)) return false;
+            const rect = element.getBoundingClientRect();
+            return rect.width * rect.height >= innerWidth * innerHeight * .12;
+        });
     const challenge = /^[\s]*(verify (that )?you are human|checking your browser|human verification)\b/i
         .test(document.title) || [...document.querySelectorAll('[role="dialog"], main h1, main h2, body > h1')]
             .slice(0, 32).some(element => visible(element) &&
@@ -81,6 +87,7 @@ READINESS_SCRIPT = r"""
             !script.type || script.type === "module" || /^(?:text|application)\/(?:java|ecma)script$/i.test(script.type)),
         content: hasText || visibleMedia > 0,
         content_kind: hasText ? "visible_text" : visibleMedia > 0 ? "visible_media" : "none",
+        large_animated_surface: largeAnimatedSurface,
         parsing: document.readyState === 'loading',
         fontsPending: document.fonts.status === 'loading',
         signature: [contentCopy.length, contentCopy.slice(0, 256), contentCopy.slice(-256), visibleMedia],
@@ -97,6 +104,7 @@ class ReadinessSample(TypedDict):
     loading: bool
     content: bool
     content_kind: Literal["visible_text", "visible_media", "none"]
+    large_animated_surface: bool
     parsing: bool
     fontsPending: bool
     signature: list[int | str] | None
@@ -117,6 +125,7 @@ class Rendering(BaseModel):
     disposition: Literal["rendered", "authentication_required", "policy_restricted", "incomplete"] = "incomplete"
     content_visible: bool = False
     content_kind: Literal["visible_text", "visible_media", "none"] = "none"
+    large_animated_surface: bool = False
     quiet_ms: int | None = None
     observed_busy_ms: int | None = None
     sampled_title: str = Field(default="", exclude=True)
@@ -134,7 +143,7 @@ async def observe_rendering(
     deadline = started + window_ms / 1000
     stable_since: float | None = None
     sample: ReadinessSample = {
-        "loading": False, "content": False, "content_kind": "none", "parsing": True, "fontsPending": False,
+        "loading": False, "content": False, "content_kind": "none", "large_animated_surface": False, "parsing": True, "fontsPending": False,
         "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
         "access_challenge": False, "authentication_required": False, "title": "", "executable_scripts": False,
     }
@@ -206,6 +215,7 @@ async def observe_rendering(
         ),
         content_visible=bool(sample["content"] and not sample["loading"]),
         content_kind=sample.get("content_kind", "none") if not sample["loading"] else "none",
+        large_animated_surface=sample.get("large_animated_surface", False),
         access_challenge=bool(sample["access_challenge"]),
         quiet_ms=quiet_ms,
         sampled_title=sample["title"],

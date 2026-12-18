@@ -155,8 +155,8 @@ class DependencyClient:
     renew_after: float = float("inf")
 
     @asynccontextmanager
-    async def connection_client(self) -> AsyncIterator[httpx.AsyncClient]:
-        if self.renew is not None and monotonic() >= self.renew_after:
+    async def connection_client(self, *, fresh: bool = False) -> AsyncIterator[httpx.AsyncClient]:
+        if self.renew is not None and (fresh or monotonic() >= self.renew_after):
             async with self.renew() as connection:
                 yield connection
         else:
@@ -314,7 +314,7 @@ class Network:
         self, method: str, raw_url: str, *, preflight: bool = False,
         resource_type: str | None = None, authorization: bool = False, cors_required: bool = False,
         visited: frozenset[str] | None = None, request_origin: str | None = None,
-        media_range: str | None = None,
+        media_range: str | None = None, fresh_transport: bool = False,
     ) -> FetchResult:
         # Local policy refusals have their own cap, so an unapproved analytics
         # fan-out cannot consume the outbound allocation for first-party scripts.
@@ -354,7 +354,7 @@ class Network:
         # Via the proxy, retain the host for TLS and use the signed address pin.
         via_proxy = dependency.via_proxy if dependency else self.via_proxy
         scope = dependency or self.primary_scope
-        client_scope = scope.connection_client() if scope else nullcontext(self.client)
+        client_scope = scope.connection_client(fresh=fresh_transport) if scope else nullcontext(self.client)
         address = dependency.target.address if dependency else self.target.address
         request_headers = {"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"}
         requested_range: tuple[int, int] | None = None
@@ -513,7 +513,7 @@ class Network:
             self.budget.asset_retries += 1
             try:
                 async with asyncio.timeout(1.2):
-                    result = await self.fetch(method, url, resource_type=resource_type, **kwargs)
+                    result = await self.fetch(method, url, resource_type=resource_type, fresh_transport=True, **kwargs)
             except TimeoutError:
                 raise exc from None
             if 200 <= result[0] < 300:

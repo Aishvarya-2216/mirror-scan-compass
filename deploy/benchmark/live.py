@@ -22,17 +22,19 @@ def observe(report, evidence_directory=None):
         render = item.get("rendering") or {}
         audit = item.get("accessibility") or {}
         image = item.get("screenshot_jpeg") if index else report.get("screenshot_base64")
-        signature = b"\xff\xd8\xff" if index else b"\x89PNG\r\n\x1a\n"
+        jpeg = index > 0 or report.get("screenshot_media_type") == "image/jpeg"
+        signature = b"\xff\xd8\xff" if jpeg else b"\x89PNG\r\n\x1a\n"
         screenshot = base64.b64decode(image) if image_ok(image, signature) else None
         filename = None
         if screenshot and evidence_directory:
             evidence_directory.mkdir(parents=True, exist_ok=True)
-            filename = f"{index}.{'jpg' if index else 'png'}"
+            filename = f"{index}.{'jpg' if jpeg else 'png'}"
             (evidence_directory / filename).write_bytes(screenshot)
         pages.append({"url": page["url"], "route_url": item.get("url", page["url"]),
                       "http_status": page["status_code"], "title": page["title"],
                       "rendering": render, "screenshot_captured": bool(screenshot),
                       "screenshot_file": f"{evidence_directory.name}/{filename}" if filename else None,
+                      "screenshot_media_type": "image/jpeg" if jpeg else "image/png",
                       "screenshot_bytes": len(screenshot) if screenshot else 0,
                       "screenshot_sha256": sha256(screenshot).hexdigest() if screenshot else None,
                       "accessibility": audit.get("status"), "accessibility_reason": audit.get("reason"),
