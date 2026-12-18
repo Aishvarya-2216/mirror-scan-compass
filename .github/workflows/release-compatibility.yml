@@ -43,10 +43,10 @@ jobs:
         run: |
           stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml)
           "${stack[@]}" exec -T scanner python - < deploy/check_dynamic.py
-          "${stack[@]}" cp deploy/benchmark/scan.py scanner:/tmp/scan.py
-          "${stack[@]}" cp deploy/benchmark/suite.py scanner:/tmp/suite.py
-          "${stack[@]}" cp deploy/benchmark/live.py scanner:/tmp/live.py
-          "${stack[@]}" cp deploy/benchmark/authorized-compatibility.json scanner:/tmp/authorized.json
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/scan.py' < deploy/benchmark/scan.py
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/suite.py' < deploy/benchmark/suite.py
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < deploy/benchmark/authorized-compatibility.json
           "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission > "$RUNNER_TEMP/live.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
