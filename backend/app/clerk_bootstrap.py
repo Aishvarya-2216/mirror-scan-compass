@@ -47,6 +47,16 @@ class BootstrapReview(BaseModel):
     authorization_expires_at: datetime
     subsequent_credential_requests: list[str]
 
+    def matches_fixture_request(self, *, initiating_origin: str, method: str, url: str, body: bytes | None) -> bool:
+        """Match the review scope for a simulated request without authorizing live dispatch."""
+        return (
+            self.authorization_expires_at > datetime.now(timezone.utc)
+            and initiating_origin == self.registered_site_origin
+            and method == self.method
+            and url == self.isolated_frontend_api_origin + self.path
+            and not body
+        )
+
     @field_validator("registered_site_origin", "isolated_frontend_api_origin")
     @classmethod
     def exact_https_origin(cls, value: str) -> str:
