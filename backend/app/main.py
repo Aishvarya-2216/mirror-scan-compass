@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.base import RequestResponseEndpoint
 
 from .crawler import crawl
+from .network import Budget, MAX_LIVE_BYTES, MAX_LIVE_REQUESTS
 from .demo import (
     DemoFixtureList,
     DemoRegressionResult,
@@ -150,6 +151,8 @@ class DynamicInspectionRequest(InspectionRequest):
     render_wait_ms: int = Field(default=ENTRY_WINDOW_MS, ge=1_000, le=MAX_RENDER_WINDOW_MS)
     max_pages: int = Field(default=3, ge=1, le=8)
     max_depth: int = Field(default=1, ge=0, le=MAX_PUBLIC_DEPTH)
+    request_limit: int | None = Field(default=None, ge=40, le=MAX_LIVE_REQUESTS)
+    response_byte_limit: int | None = Field(default=None, ge=8 * 1024 * 1024, le=MAX_LIVE_BYTES)
     staging_confirmed: bool = False
     device: Device | None = None
     check_accessibility: bool = False
@@ -162,7 +165,7 @@ class PendingCrawl:
     token: str
     expires: float
     batches: int
-    profile: tuple[Device, bool, bool, tuple[str, ...]]
+    profile: tuple[Device, bool, bool, tuple[str, ...], int | None, int | None]
     checkpoint: CrawlCheckpoint
 
 
@@ -554,7 +557,10 @@ def create_app() -> FastAPI:
         async with scan_slot(render_extra + route_extra + audit_extra) as deadline:
             timing = ScanTiming(deadline)
             device = body.device or ("mobile" if body.mobile else "desktop")
-            profile = (device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))))
+            profile = (
+                device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))),
+                body.request_limit, body.response_byte_limit,
+            )
             checkpoint = CrawlCheckpoint()
             batches = 1
             if pending_crawl and pending_crawl.expires <= monotonic():
@@ -566,7 +572,7 @@ def create_app() -> FastAPI:
                 ):
                     raise HTTPException(409, "This continuation is unavailable. Start a fresh inspection.")
                 if pending_crawl.profile != profile:
-                    raise HTTPException(409, "Keep the original viewport, dependency approvals and check settings to continue.")
+                    raise HTTPException(409, "Keep the original viewport, dependency approvals, budgets and check settings to continue.")
                 if not any(
                     item.state == "discovered" and item.depth <= body.max_depth
                     for item in pending_crawl.checkpoint.nodes.values()
@@ -599,6 +605,11 @@ def create_app() -> FastAPI:
                         Path(os.getenv("MIRROR_STAGING_PLANS", "/approval/staging.json")), target
                     )
                     plan.expires_at = min(plan.expires_at, refreshed.verification_expires_at)
+                passive_pages = body.max_pages if body.max_depth else 1
+                budget = None if body.staging_confirmed else Budget(
+                    request_limit=body.request_limit or min(MAX_LIVE_REQUESTS, 56 + 16 * (passive_pages - 1)),
+                    byte_limit=body.response_byte_limit or min(MAX_LIVE_BYTES, (12 + 2 * (passive_pages - 1)) * 1024 * 1024),
+                )
                 result = await inspect_root(
                     target, mobile=body.mobile, generate_tests=body.generate_tests,
                     follow_links=True,
@@ -607,6 +618,7 @@ def create_app() -> FastAPI:
                     max_pages=body.max_pages, max_depth=body.max_depth,
                     deadline=deadline, resumed=resumed, staging_plan=plan,
                     device=device, check_accessibility=body.check_accessibility, checkpoint=checkpoint, timing=timing,
+                    budget=budget,
                 )
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:

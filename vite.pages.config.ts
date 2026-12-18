@@ -1,9 +1,10 @@
-import { copyFileSync, existsSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { publicPagePaths } from "./src/lib/public-page-paths";
 
 export default defineConfig({
   base: "/mirror-scan-compass/",
@@ -37,6 +38,11 @@ export default defineConfig({
         if (existsSync(pagesHtml)) {
           copyFileSync(pagesHtml, indexHtml);
           copyFileSync(pagesHtml, notFoundHtml);
+          for (const path of Object.values(publicPagePaths)) {
+            const directory = resolve(outDir, path.slice(1));
+            mkdirSync(directory, { recursive: true });
+            copyFileSync(pagesHtml, resolve(directory, "index.html"));
+          }
           rmSync(pagesHtml);
         }
       },

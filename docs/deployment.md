@@ -182,3 +182,36 @@ CI exercises the signed Docker dynamic-egress path over TLS with controlled
 DNS and authorized page fixtures. The test overlay is confined to CI. Use
 the production dynamic smoke command only for targets whose owners have
 explicitly approved the scan.
+
+## Azure RunShellScript for a reviewed dynamic release
+
+Use the full SHA of the merged commit after CI and the live compatibility gate pass. The current rollback SHA is `2e9dd5b5bdc0a5513580c1ef5e984605b8496f07`. Run these commands from an Azure CLI session that can invoke Run Command on the VM, with the three environment variables set for the existing resource group, VM and full reviewed release SHA.
+
+```bash
+rollback_sha=2e9dd5b5bdc0a5513580c1ef5e984605b8496f07
+candidate_sha="${MIRROR_REVIEWED_SHA:?Set the full reviewed main SHA}"
+resource_group="${MIRROR_AZURE_RESOURCE_GROUP:?Set the existing resource group}"
+vm_name="${MIRROR_AZURE_VM_NAME:?Set the existing VM name}"
+
+az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
+  --command-id RunShellScript --scripts @deploy/azure-release.sh \
+  --parameters deploy "$candidate_sha"
+
+az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
+  --command-id RunShellScript --scripts @deploy/azure-release.sh \
+  --parameters verify "$candidate_sha"
+```
+
+To roll back and verify the restored SHA, run the following commands with the same VM settings.
+
+```bash
+az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
+  --command-id RunShellScript --scripts @deploy/azure-release.sh \
+  --parameters rollback "$rollback_sha"
+
+az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
+  --command-id RunShellScript --scripts @deploy/azure-release.sh \
+  --parameters verify "$rollback_sha"
+```
+
+The wrapper uses the owner and supplementary Docker group declared in `mirror.service` for Git and Docker. It requires a clean checkout, checks that the selected SHA is in the history of `main`, and verifies all four running image tags, the private scanner safety checks, systemd and Tailscale Serve. It uses the existing Compose project and the release script's rollback path.

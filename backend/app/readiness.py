@@ -22,29 +22,42 @@ READINESS_SCRIPT = r"""
     const visible = element => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 &&
+            rect.bottom > 0 && rect.right > 0 &&
+            rect.top < window.innerHeight && rect.left < window.innerWidth &&
             getComputedStyle(element).visibility === 'visible' &&
             getComputedStyle(element).opacity !== '0';
     };
     const text = body?.innerText.trim() ?? '';
-    const onlyLoading = /^(loading|please wait|initiali[sz]ing|starting)(?:\s+(?:your\s+)?(?:app|dashboard|workspace|session))?[\s.…!]*$/i.test(text);
+    const startupText = /^(loading|please wait|initiali[sz]ing|starting|preparing|checking (?:your )?session)(?:\s+(?:(?:the|your)\s+)?(?:app(?:lication)?|dashboard|workspace|session))?[\s.…!]*$/i;
+    const onlyLoading = startupText.test(text);
     const loadingStatus = /^(loading\b|please wait\b|signing in\b|checking (?:your )?session\b)/i;
     const marker = [...document.querySelectorAll(
         '[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow]), .loading, ' +
-        '.loading-screen, .spinner, [data-loading="true"], [role="status"]'
+        '.loading-screen, .splash-screen, .spinner, [data-loading="true"], [data-skeleton], [role="status"]'
     )].slice(0, 64).some(element => visible(element) &&
         (element.getAttribute('role') !== 'status' || loadingStatus.test(element.textContent.trim())));
     const visibleMedia = [...document.querySelectorAll('img, video, canvas, svg')]
         .slice(0, 64).filter(element => visible(element) &&
-            (!element.matches('img') || element.naturalWidth > 0)).length;
+            (!element.matches('img') || element.naturalWidth > 0) &&
+            (!element.matches('video') || element.readyState >= 2) &&
+            !element.closest('[aria-busy="true"], .spinner, [role="progressbar"], [role="status"]')).length;
     const challenge = /^[\s]*(verify (that )?you are human|checking your browser|human verification)\b/i
         .test(document.title) || [...document.querySelectorAll('[role="dialog"], main h1, main h2, body > h1')]
             .slice(0, 32).some(element => visible(element) &&
                 /verify (that )?you are human|complete (the )?captcha/i.test(element.textContent));
+    const signInHeading = [...document.querySelectorAll('h1, h2, [role="heading"]')].slice(0, 32)
+        .some(element => visible(element) && /^(sign[ -]?in|log[ -]?in|authentication required)(?:\s|$)/i
+            .test(element.textContent.trim()));
+    const authPrompt = !marker && signInHeading && (
+        [...document.querySelectorAll('input[type="password"]')].slice(0, 16).some(visible) ||
+        /(?:sign[ -]?in|log[ -]?in) to (?:continue|access)|authentication required/i.test(text)
+    );
     const navigation = performance.getEntriesByType('navigation')[0];
     return {
         loading: onlyLoading || marker,
         title: document.title.slice(0, 512),
         access_challenge: challenge,
+        authentication_required: authPrompt,
         executable_scripts: Array.from(document.scripts).slice(0, 64).some(script =>
             !script.type || script.type === "module" || /^(?:text|application)\/(?:java|ecma)script$/i.test(script.type)),
         content: (!onlyLoading && Boolean(text)) || visibleMedia > 0,
@@ -70,6 +83,7 @@ class ReadinessSample(TypedDict):
     domContentLoaded: int | None
     firstContentfulPaint: int | None
     access_challenge: bool
+    authentication_required: bool
     title: str
     executable_scripts: bool
 
@@ -79,6 +93,8 @@ class Rendering(BaseModel):
     waited_ms: int
     timed_out: bool = False
     access_challenge: bool = False
+    disposition: Literal["rendered", "authentication_required", "policy_restricted", "incomplete"] = "incomplete"
+    content_visible: bool = False
     quiet_ms: int | None = None
     observed_busy_ms: int | None = None
     sampled_title: str = Field(default="", exclude=True)
@@ -97,7 +113,7 @@ async def observe_rendering(
     sample: ReadinessSample = {
         "loading": False, "content": False, "parsing": True, "fontsPending": False,
         "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
-        "access_challenge": False, "title": "", "executable_scripts": False,
+        "access_challenge": False, "authentication_required": False, "title": "", "executable_scripts": False,
     }
     quiet_ms = None
     busy_since: float | None = None
@@ -118,7 +134,7 @@ async def observe_rendering(
                     last_busy = now
                 else:
                     busy_since = last_busy = None
-                if sample["access_challenge"]:
+                if sample["access_challenge"] or sample.get("authentication_required"):
                     break
                 if (
                     sample["content"] and not sample["loading"] and not sample["parsing"]
@@ -141,6 +157,8 @@ async def observe_rendering(
     reasons = []
     if sample["access_challenge"]:
         reasons.append("The page displayed a human-verification or browser-check challenge.")
+    if sample.get("authentication_required"):
+        reasons.append("The public page displayed an authentication gate. No credentials were submitted.")
     if sample["loading"]:
         reasons.append("A loading indicator was still visible when the observation window ended.")
     if not sample["content"]:
@@ -157,7 +175,13 @@ async def observe_rendering(
         reasons.append("The browser load event had not completed by the readiness check.")
     return Rendering(
         status="incomplete" if quiet_ms is None else "partial" if reasons else "settled",
-        timed_out=quiet_ms is None and not sample["access_challenge"],
+        timed_out=quiet_ms is None and not sample["access_challenge"] and not sample.get("authentication_required"),
+        disposition=(
+            "authentication_required" if sample.get("authentication_required") else
+            "policy_restricted" if sample["access_challenge"] else
+            "rendered" if quiet_ms is not None and not reasons else "incomplete"
+        ),
+        content_visible=bool(sample["content"] and not sample["loading"]),
         access_challenge=bool(sample["access_challenge"]),
         quiet_ms=quiet_ms,
         sampled_title=sample["title"],

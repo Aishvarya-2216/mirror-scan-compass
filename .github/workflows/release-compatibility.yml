@@ -23,11 +23,29 @@ jobs:
     if: (github.event_name == 'workflow_dispatch' && inputs.owner_permission) || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/production-compatibility')
     runs-on: ubuntu-24.04
     timeout-minutes: 14
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        phase: [baseline, candidate]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.phase == 'baseline'
+        with:
+          ref: 2e9dd5b5bdc0a5513580c1ef5e984605b8496f07
+          path: baseline-engine
+          persist-credentials: false
+      - name: Select the scanner source for this phase
+        env:
+          PHASE: ${{ matrix.phase }}
+        run: |
+          engine="$GITHUB_WORKSPACE"
+          if [[ "$PHASE" == baseline ]]; then engine="$engine/baseline-engine"; fi
+          printf 'ENGINE_DIR=%s\n' "$engine" >> "$GITHUB_ENV"
       - name: Start the isolated Docker release
         run: |
           umask 077
@@ -37,11 +55,11 @@ jobs:
               printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
             done
           } > "$RUNNER_TEMP/validation.env"
-          docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml build web scanner
-          docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml up -d --wait --wait-timeout 150 --pull never --no-build
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" build web scanner
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" up -d --wait --wait-timeout 150 --pull never --no-build
       - name: Verify scope and run the authorized public checks
         run: |
-          stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml)
+          stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml")
           "${stack[@]}" exec -T scanner python - < deploy/check_dynamic.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/scan.py' < deploy/benchmark/scan.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/suite.py' < deploy/benchmark/suite.py
@@ -50,8 +68,8 @@ jobs:
           "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission > "$RUNNER_TEMP/live.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          name: authorized-live-validation
+          name: authorized-live-${{ matrix.phase }}
           path: ${{ runner.temp }}/live.json
           if-no-files-found: error
       - if: always()
-        run: docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml down -v
+        run: docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" down -v

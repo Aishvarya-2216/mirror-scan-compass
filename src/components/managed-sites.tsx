@@ -325,6 +325,10 @@ function DynamicRegistryPanel({
   const [continuation, setContinuation] = useState<DynamicInspectionInput | null>(null);
   const [paused, setPaused] = useState(false);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
+  const [lastPassive, setLastPassive] = useState<DynamicInspectionInput | null>(null);
+  const [resourceBudget, setResourceBudget] = useState<"adaptive" | "compact" | "extended">(
+    "adaptive",
+  );
   const [history, setHistory] = useState<ScanHistory>();
   const dependencyOrigins = dependencyText
     .split("\n")
@@ -418,12 +422,17 @@ function DynamicRegistryPanel({
     setDependenciesConfirmed(false);
     if (!data.resume_token) {
       setContinuation(null);
+      setLastPassive(null);
       onInspect(undefined);
     }
     const res = await mirrorApi.inspectDynamicSite({ data, signal });
     if (signal.aborted) return;
     if (res.ok) {
       onInspect(res.data);
+      if (!data.staging_confirmed) {
+        const { resume_token: _token, ...passive } = data;
+        setLastPassive(passive);
+      }
       setContinuation(
         res.data.resume_token ? { ...data, resume_token: res.data.resume_token } : null,
       );
@@ -450,6 +459,12 @@ function DynamicRegistryPanel({
         ...(checkAccessibility ? { check_accessibility: true } : {}),
         ...(maxPages !== 3 ? { max_pages: maxPages } : {}),
         ...(maxDepth !== 1 ? { max_depth: maxDepth } : {}),
+        ...(resourceBudget === "compact"
+          ? { request_limit: 40, response_byte_limit: 8 * 1024 * 1024 }
+          : {}),
+        ...(resourceBudget === "extended"
+          ? { request_limit: 120, response_byte_limit: 24 * 1024 * 1024 }
+          : {}),
         ...(!quick && staging && website.verification_status === "verified"
           ? { staging_confirmed: true }
           : {}),
@@ -503,6 +518,25 @@ function DynamicRegistryPanel({
           }[availability]
         }
       </p>
+      {enabled && (
+        <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
+          Resource budget
+          <select
+            className="min-h-11 max-w-full rounded-lg border border-border bg-background px-2"
+            value={resourceBudget}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "adaptive" || value === "compact" || value === "extended")
+                setResourceBudget(value);
+            }}
+            disabled={busy}
+          >
+            <option value="adaptive">Adaptive by page limit</option>
+            <option value="compact">40 requests and 8 MiB</option>
+            <option value="extended">120 requests and 24 MiB</option>
+          </select>
+        </label>
+      )}
       {enabled && (
         <label className="flex min-h-11 items-center gap-2 text-xs">
           <input
@@ -662,6 +696,28 @@ function DynamicRegistryPanel({
                   </li>
                 ))}
               </ul>
+              {lastPassive && dependencyOrigins.length > 0 && (
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy || invalidDependencies}
+                  onClick={() =>
+                    void run((signal) =>
+                      inspect(
+                        {
+                          ...lastPassive,
+                          staging_confirmed: false,
+                          dependency_origins: dependencyOrigins,
+                          dependencies_confirmed: true,
+                        },
+                        signal,
+                      ),
+                    )
+                  }
+                >
+                  Approve selected origins and rescan
+                </button>
+              )}
             </div>
           )}
           {invalidDependencies && (
@@ -1010,7 +1066,9 @@ function InspectionReport({ report }: { report: Inspection }) {
             ? "Load event not observed"
             : `Load event at ${report.rendering.load_event_ms} ms`
           : `Load event at ${page.load_duration_ms} ms`}{" "}
-        · {report.requests_used} requests · {report.response_bytes} bytes
+        · {report.requests_used} outbound requests · {report.response_bytes} bytes
+        {report.request_limit != null && ` · ${report.request_limit} outbound request budget`}
+        {report.asset_cache_hits ? ` · ${report.asset_cache_hits} reused public assets` : ""}
       </p>
       {!!report.timings?.length && (
         <details>
@@ -1067,6 +1125,15 @@ function InspectionReport({ report }: { report: Inspection }) {
               }[report.rendering.status]
             }
           </h4>
+          {report.rendering.disposition === "authentication_required" && (
+            <p>Authentication required</p>
+          )}
+          {report.rendering.disposition === "policy_restricted" && (
+            <p>Policy-restricted rendering</p>
+          )}
+          {report.rendering.content_visible === false && (
+            <p>Visible application content was not verified.</p>
+          )}
           <p>
             Observed for {report.rendering.waited_ms} ms
             {report.rendering.timed_out ? " · observation limit reached" : ""}
@@ -1170,6 +1237,7 @@ function InspectionReport({ report }: { report: Inspection }) {
       {filters.map((f) => (
         <p key={f.fingerprint}>
           <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
+          <span className="block font-mono [overflow-wrap:anywhere]">{f.url}</span>
           {reproduction.get(f.fingerprint) && (
             <span className="block text-muted-foreground">
               {reproduction.get(f.fingerprint)?.reason}
@@ -1192,6 +1260,11 @@ function InspectionReport({ report }: { report: Inspection }) {
           {route.rendering && (
             <p>
               Rendering {route.rendering.status} · {route.rendering.waited_ms} ms
+              {route.rendering.disposition === "authentication_required" &&
+                " · Authentication required"}
+              {route.rendering.disposition === "policy_restricted" && " · Policy restricted"}
+              {route.rendering.content_visible === false &&
+                " · Visible application content was not verified"}
               {route.rendering.reasons.length > 0 && ` · ${route.rendering.reasons.join(" ")}`}
             </p>
           )}
@@ -1203,7 +1276,8 @@ function InspectionReport({ report }: { report: Inspection }) {
             />
           )}
           <p>
-            Network observations
+            Passive route visit ·{" "}
+            {route.url.includes("#") ? "Client-side fragment" : "Direct document navigation"}
             {route.requests !== undefined && ` · ${route.requests} requests`}
             {route.response_bytes !== undefined && ` · ${route.response_bytes} bytes`}
             {" · "}

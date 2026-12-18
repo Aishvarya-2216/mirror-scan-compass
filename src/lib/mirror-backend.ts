@@ -685,6 +685,8 @@ const inspectionAccessibilitySchema = z.object({
     manual_review: z.array(z.string()), reason: z.string().nullable(),
   }).nullable().optional();
 
+const renderingDispositionSchema = z.enum(["rendered", "authentication_required", "policy_restricted", "incomplete"]).optional();
+
 const inspectionSchema = z.object({
   page: pageObservationSchema,
   graph: navigationGraphSchema,
@@ -717,6 +719,7 @@ const inspectionSchema = z.object({
     requests: z.number().optional(), response_bytes: z.number().optional(),
     rendering: z.object({
       status: z.enum(["settled", "partial", "incomplete"]), reasons: z.array(z.string()),
+      disposition: renderingDispositionSchema, content_visible: z.boolean().optional(),
       waited_ms: z.number(),
     }).nullable(),
   })).optional(),
@@ -735,6 +738,7 @@ const inspectionSchema = z.object({
   dependency_suggestions: z.array(z.object({ origin: z.string(), resource_types: z.array(z.string()) })).optional(),
   rendering: z.object({
     status: z.enum(["settled", "partial", "incomplete"]),
+    disposition: renderingDispositionSchema, content_visible: z.boolean().optional(),
     waited_ms: z.number().int().nonnegative(),
     timed_out: z.boolean().optional(),
     quiet_ms: z.number().int().nonnegative().nullable().optional(),
@@ -743,6 +747,10 @@ const inspectionSchema = z.object({
     load_event_ms: z.number().int().nonnegative().nullable(),
     reasons: z.array(z.string()),
   }).nullable().optional(),
+  request_limit: z.number().nullable().optional(),
+  response_byte_limit: z.number().nullable().optional(),
+  intercepted_requests: z.number().nullable().optional(),
+  asset_cache_hits: z.number().nullable().optional(),
   findings: z.array(bugFindingSchema),
 });
 export type Inspection = z.infer<typeof inspectionSchema>;
@@ -856,6 +864,8 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   render_wait_ms: z.number().int().min(1000).max(30000).optional(),
   max_pages: z.number().int().min(1).max(8).optional(),
   max_depth: z.number().int().min(0).max(3).optional(),
+  request_limit: z.number().int().min(40).max(120).optional(),
+  response_byte_limit: z.number().int().min(8 * 1024 * 1024).max(24 * 1024 * 1024).optional(),
   staging_confirmed: z.boolean().optional(),
   resume_token: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),

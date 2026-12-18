@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-router";
 
 import "./styles.css";
+import { publicPagePaths } from "./lib/public-page-paths";
 import { Route as IndexRoute } from "./routes/index";
 import { Route as DemoRoute } from "./routes/demo";
 import { Route as ResultsRoute } from "./routes/results";
@@ -28,25 +29,25 @@ const indexRoute = createRoute({
 
 const demoRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/demo",
+  path: publicPagePaths.demo,
   component: DemoRoute.options.component!,
 });
 
 const resultsRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/results",
+  path: publicPagePaths.results,
   component: ResultsRoute.options.component!,
 });
 
 const scanNewRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/scan/new",
+  path: publicPagePaths.scanNew,
   component: ScanNewRoute.options.component!,
 });
 
 const dashboardRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/dashboard",
+  path: publicPagePaths.dashboard,
   component: DashboardRoute.options.component!,
 });
 

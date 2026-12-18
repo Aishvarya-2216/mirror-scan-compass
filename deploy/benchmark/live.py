@@ -46,8 +46,9 @@ async def run(manifest):
             row = {"target": url, "registration_status": registered.status_code, "approved_dependencies": approved}
             if registered.is_success:
                 payload = {"id": registered.json()["id"], "permission_confirmed": True, "device": "desktop",
-                           "max_pages": 2, "max_depth": 1, "render_wait_ms": 12_000, "check_accessibility": True,
+                           "max_pages": 4, "max_depth": 1, "render_wait_ms": 12_000, "check_accessibility": True,
                            "generate_tests": False, "dependency_origins": approved, "dependencies_confirmed": bool(approved)}
+                row["scan_settings"] = {key: payload[key] for key in ("max_pages", "max_depth", "render_wait_ms", "device", "check_accessibility")}
                 samples = []
                 task = asyncio.create_task(sample_memory(samples))
                 began = monotonic()
