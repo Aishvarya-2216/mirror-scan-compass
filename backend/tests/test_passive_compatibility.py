@@ -70,6 +70,7 @@ async def test_media_only_delivers_a_valid_bounded_range():
      "const app = document.querySelector('#app'); app.removeAttribute('aria-busy');"
      "app.innerHTML = '<h1>Inventory ready</h1><p>Visible application content</p>'; }, 550);</script>",
      "rendered", True),
+    ("<main><h1>Inventory ready</h1><button id=missing type=button></button></main>", "rendered", True),
     ("<main><h1>Inventory ready</h1><button id=background></button>"
      "<dialog id=dialog><h2>Confirm display options</h2><button>Close</button></dialog>"
      "<script>document.querySelector('#dialog').showModal();</script></main>",
@@ -99,6 +100,10 @@ async def test_visible_application_content_and_modal_semantics(fixture, disposit
         assert (report.rendering.status == "settled") is settled
         if "id=background" in fixture:
             assert all(finding.category != "missing_accessible_name" for finding in report.findings)
+        if "id=missing" in fixture:
+            finding = next(finding for finding in report.findings if finding.category == "missing_accessible_name")
+            assert finding.verification == "confirmed"
+            assert any(evidence.data.get("revalidated") is True for evidence in finding.evidence)
     finally:
         await asyncio.to_thread(server.shutdown)
         server.server_close()

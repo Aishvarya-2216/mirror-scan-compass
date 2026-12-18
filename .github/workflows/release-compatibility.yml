@@ -2,6 +2,7 @@ name: Authorized release compatibility
 
 on:
   pull_request:
+    types: [opened]
     branches: [main]
   workflow_dispatch:
     inputs:

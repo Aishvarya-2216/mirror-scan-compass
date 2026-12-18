@@ -158,3 +158,67 @@ it("registers and passively inspects a consented public URL without ownership or
     signal: expect.any(AbortSignal),
   });
 });
+
+it("rescans only the prior passive registration with the individually selected origin", async () => {
+  const site = {
+    id: "d".repeat(32),
+    canonical_url: "https://reviewed.example/",
+    permitted_mode: "public_passive",
+    verification_status: "unverified",
+  };
+  api.listDynamicSites.mockResolvedValueOnce({ ok: true, data: [site] });
+  api.inspectDynamicSite
+    .mockResolvedValueOnce({
+      ok: true,
+      data: {
+        page: {
+          url: site.canonical_url,
+          title: "Fixture",
+          status_code: 200,
+          load_duration_ms: 10,
+          javascript_errors: [],
+          failed_requests: [],
+        },
+        graph: {
+          nodes: [{ url: site.canonical_url, depth: 0, status_code: 200, state: "scanned" }],
+          edges: [],
+        },
+        findings: [],
+        blocked: [],
+        limitations: [],
+        requests_used: 1,
+        response_bytes: 30,
+        dependency_suggestions: [
+          { origin: "https://selected.example", resource_types: ["script"] },
+          { origin: "https://unselected.example", resource_types: ["stylesheet"] },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({ ok: false, error: { message: "Review rescan finished" } });
+  render(<ManagedSites onDemo={vi.fn()} />);
+  const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
+  fireEvent.click(screen.getByLabelText(/I have permission/));
+  fireEvent.click(inspect);
+  await screen.findByText("Origins observed in the last inspection");
+  fireEvent.click(screen.getByText("Approved dependencies"));
+  const add = screen.getAllByRole("button", { name: "Add for review" });
+  const [selected] = add;
+  if (!selected) throw new Error("The proposed origin was not shown");
+  fireEvent.click(selected);
+  expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
+    data: expect.not.objectContaining({ dependency_origins: expect.anything() }),
+    signal: expect.any(AbortSignal),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Approve selected origins and rescan" }));
+  await screen.findByText("Review rescan finished");
+  expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
+    data: expect.objectContaining({
+      id: site.id,
+      permission_confirmed: true,
+      staging_confirmed: false,
+      dependencies_confirmed: true,
+      dependency_origins: ["https://selected.example"],
+    }),
+    signal: expect.any(AbortSignal),
+  });
+});

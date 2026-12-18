@@ -66,6 +66,7 @@ export function NavGraph({ graph, countsByUrl = {}, selectedUrl = null, onSelect
                 type="button"
                 className="flex min-h-11 w-full min-w-0 flex-col rounded-lg border border-border px-3 py-2 text-left text-xs [overflow-wrap:anywhere]"
                 aria-pressed={selectedUrl === node.url}
+                title={node.url}
                 onClick={() => onSelect?.(node.url)}
               >
                 <span className="max-w-full font-mono">{pathLabel(node.url)}</span>
