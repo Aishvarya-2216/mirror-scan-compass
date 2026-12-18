@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | Passive Scan | Confirm permission for this scan | Anonymous GET and HEAD. Cookies and browser authorization headers are stripped. |
 | Real Browser Scan | Confirm permission and first-party session consent for the registered HTTPS website | Chromium runs the page and fetches same-origin reads. An in-memory cookie jar accepts first-party server cookies and preserves them across pages in this inspection. |
-| Authenticated Scan | Confirm permission and session consent for an HTTPS registration with current ownership verification. The operator provisions an expiring test session for that registration. | The same private cookie jar starts with the test session. It forwards cookies only to the exact registered origin and only for matching cookie paths. |
+| Authenticated Scan | Confirm permission and session consent for an HTTPS registration with current ownership verification. The operator provisions an expiring test session and explicitly lists the reviewed read requests. | The same private cookie jar starts with the test session. It forwards cookies only to the exact registered origin, matching cookie paths, and exact approved request paths and query strings. |
 
 All three modes use the existing Chromium sandbox, intercepted egress, DNS pins and signed proxy. Public approved dependency assets remain credential-free. Cross-origin API calls, redirects to a different document origin, additional browser documents and WebSocket connections remain subject to the existing isolation policy. The browser modes accept GET and HEAD. Both browser session modes support first-party HTTP cookie sessions. Applications that require JavaScript-readable session storage, cross-origin login, or further session creation require a separate reviewed adapter. Browser-generated authorization headers remain outside the reviewed transport.
 
@@ -45,9 +45,12 @@ Use evidence-only test accounts with synthetic data. A private report may includ
 {
   "origin": "https://owned-staging.example",
   "expires_at": "replace-with-the-actual-UTC-expiry",
+  "reviewed_requests": ["/staging", "/api/test-inventory"],
   "cookies": [{"name": "replace-with-the-first-party-cookie-name", "value": "replace-locally", "path": "/"}]
 }
 ```
+
+Use exact canonical paths and query strings for the documents and first-party assets or data reads inspected with the test session. Include no logout, mutation or action URLs. Discovery still reports a route that the authenticated profile blocks.
 
 Install the profile into the scanner’s private state volume on the reviewed staging deployment. Run from the MIRROR checkout with the file and the registration ID set as shell variables.
 

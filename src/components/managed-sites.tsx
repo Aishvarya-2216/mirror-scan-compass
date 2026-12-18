@@ -321,7 +321,7 @@ function DynamicRegistryPanel({
   const [staging, setStaging] = useState(false);
   const [browserMode, setBrowserMode] = useState<NonNullable<DynamicInspectionInput["browser_mode"]>>("passive");
   const [browserSessionConfirmed, setBrowserSessionConfirmed] = useState(false);
-  const [continuationPages, setContinuationPages] = useState(2);
+  const [continuationPages, setContinuationPages] = useState(0);
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [checkAccessibility, setCheckAccessibility] = useState(false);
   const [runningSite, setRunningSite] = useState<string | null>(null);
@@ -758,6 +758,7 @@ function DynamicRegistryPanel({
               if (selected === "passive" || selected === "real_browser" || selected === "authenticated") {
                 setBrowserMode(selected);
                 setBrowserSessionConfirmed(false);
+                setContinuationPages(selected === "passive" ? 0 : 2);
                 setStaging(false);
               }
             }}>
@@ -1122,6 +1123,8 @@ function InspectionReport({ report }: { report: Inspection }) {
         />
       </div>
       <p>
+        {report.browser_mode === "real_browser" && "Real Browser Scan · "}
+        {report.browser_mode === "authenticated" && "Authenticated Scan · "}
         {page.url} · HTTP {page.status_code} ·{" "}
         {report.rendering
           ? report.rendering.load_event_ms === null

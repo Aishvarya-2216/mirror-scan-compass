@@ -226,3 +226,35 @@ it("rescans only the prior passive registration with the individually selected o
     signal: expect.any(AbortSignal),
   });
 });
+
+it("requires browser session consent and keeps authenticated scans off unverified sites", async () => {
+  const id = "e".repeat(32);
+  api.listSites.mockResolvedValue({ ok: true, data: [] });
+  api.listDynamicSites.mockResolvedValueOnce({
+    ok: true,
+    data: [{ id, canonical_url: "https://fixture.example/", permitted_mode: "public_passive", verification_status: "unverified" }],
+  });
+  api.inspectDynamicSite.mockResolvedValueOnce({ ok: false, error: { message: "Fixture ended" } });
+  render(<ManagedSites onDemo={vi.fn()} />);
+
+  const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
+  fireEvent.click(screen.getByLabelText(/I have permission/));
+  fireEvent.click(screen.getByText("Scan mode and crawl limits"));
+  const mode = screen.getByLabelText("Browser mode");
+  fireEvent.change(mode, { target: { value: "authenticated" } });
+  fireEvent.click(screen.getByLabelText(/operator-provisioned disposable test session/));
+  expect(inspect).toBeDisabled();
+
+  fireEvent.change(mode, { target: { value: "real_browser" } });
+  expect(inspect).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Authorize first-party session cookies/));
+  fireEvent.click(inspect);
+  await screen.findByText("Fixture ended");
+  expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
+    data: {
+      id, mobile: false, generate_tests: false, permission_confirmed: true,
+      browser_mode: "real_browser", browser_session_confirmed: true, continuation_pages: 2,
+    },
+    signal: expect.any(AbortSignal),
+  });
+});

@@ -1,6 +1,17 @@
 name: Authorized release compatibility
 
 on:
+  workflow_call:
+    inputs:
+      owner_permission:
+        type: boolean
+        required: true
+      candidate_only:
+        type: boolean
+        default: true
+      continuation_pages:
+        type: number
+        default: 0
   workflow_dispatch:
     inputs:
       owner_permission:
@@ -25,7 +36,7 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
-        phase: [baseline, candidate]
+        phase: ${{ fromJSON(inputs.candidate_only && '["candidate"]' || '["baseline","candidate"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -63,7 +74,9 @@ jobs:
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < deploy/benchmark/authorized-compatibility.json
           extra=()
-          if [[ "${{ matrix.phase }}" == candidate ]]; then extra+=(--continue-limited); fi
+          if [[ "${{ matrix.phase }}" == candidate ]]; then
+            extra+=(--continue-limited --continuation-pages "${{ inputs.continuation_pages || 0 }}")
+          fi
           "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
           "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
       - name: Preserve sanitized scan stage timings

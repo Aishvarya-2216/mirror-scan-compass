@@ -72,7 +72,8 @@ async def inspect(api, payload, evidence_directory):
     return row, resume_token
 
 
-async def run(manifest, repetitions=1, screenshots=None, existing_only=False, continue_limited=False):
+async def run(manifest, repetitions=1, screenshots=None, existing_only=False, continue_limited=False,
+              continuation_pages=0):
     token = os.environ["MIRROR_SERVICE_TOKEN"]
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8765", timeout=70, trust_env=False,
                                  headers={"Authorization": f"Bearer {token}"}) as api:
@@ -105,7 +106,11 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False, co
                 payload = {"id": site_id, "permission_confirmed": True, "device": "desktop",
                            "max_pages": 4, "max_depth": 1, "render_wait_ms": 12_000, "check_accessibility": True,
                            "generate_tests": False, "dependency_origins": approved, "dependencies_confirmed": bool(approved)}
+                if continuation_pages:
+                    payload["continuation_pages"] = continuation_pages
                 row["scan_settings"] = {key: payload[key] for key in ("max_pages", "max_depth", "render_wait_ms", "device", "check_accessibility")}
+                if continuation_pages:
+                    row["scan_settings"]["continuation_pages"] = continuation_pages
                 result, resume_token = await inspect(api, payload, evidence_directory)
                 row.update(result)
                 if continue_limited and resume_token and round_number == repetitions:
@@ -130,10 +135,11 @@ if __name__ == "__main__":
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--existing-only", action="store_true")
     parser.add_argument("--continue-limited", action="store_true", help="Resume page-limited scans once in the last round.")
+    parser.add_argument("--continuation-pages", type=int, choices=range(5), default=0)
     arguments = parser.parse_args()
     if arguments.screenshots:
         arguments.screenshots.mkdir(parents=True, exist_ok=True)
     print(json.dumps(asyncio.run(run(
         json.loads(arguments.manifest.read_text()), arguments.repetitions, arguments.screenshots,
-        arguments.existing_only, arguments.continue_limited,
+        arguments.existing_only, arguments.continue_limited, arguments.continuation_pages,
     )), indent=2))

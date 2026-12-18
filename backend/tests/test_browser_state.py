@@ -51,6 +51,7 @@ def test_operator_session_requires_private_file_exact_origin_and_short_expiry(tm
     payload = {
         "origin": "https://store.example",
         "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+        "reviewed_requests": ["/staging/", "/public"],
         "cookies": [{"name": "test_session", "value": "disposable", "path": "/staging"}],
     }
     name.write_text(json.dumps(payload))
@@ -59,6 +60,8 @@ def test_operator_session_requires_private_file_exact_origin_and_short_expiry(tm
     assert state.cookie_header(httpx.URL("https://store.example/staging/")) == "test_session=disposable"
     assert state.cookie_header(httpx.URL("https://assets.store.example/staging/")) is None
     assert state.cookie_header(httpx.URL("https://store.example/public")) is None
+    with pytest.raises(Blocked, match="operator-reviewed"):
+        state.cookie_header(httpx.URL("https://store.example/staging/?action=delete"))
     with pytest.raises(Blocked):
         load_test_session(tmp_path, site, "https://other.example")
     name.chmod(0o644)

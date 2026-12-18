@@ -2,11 +2,23 @@ name: Production scanner benchmark
 
 on:
   workflow_dispatch:
+    inputs:
+      owner_permission:
+        description: Also run the passive live benchmark on the exact authorized manifest
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  live:
+    if: inputs.owner_permission
+    uses: ./.github/workflows/release-compatibility.yml
+    with:
+      owner_permission: true
+      continuation_pages: 2
+
   browser:
     name: Controlled browser shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04

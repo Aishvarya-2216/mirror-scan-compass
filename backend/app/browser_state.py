@@ -5,10 +5,10 @@ from pathlib import Path
 import os
 import re
 import stat
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 from .policy import Blocked, origin
 
@@ -30,6 +30,7 @@ class TestSession(BaseModel):
     model_config = ConfigDict(extra="forbid")
     origin: str
     expires_at: datetime
+    reviewed_requests: list[Annotated[str, Field(pattern=r"^/[^\s#]*$", max_length=1024)]] = Field(min_length=1, max_length=120)
     cookies: list[TestCookie] = Field(min_length=1, max_length=MAX_SESSION_COOKIES)
 
 
@@ -38,6 +39,7 @@ class BrowserState:
         self.origin = target_origin
         self.cookies = httpx.Cookies()
         self.expires_at = configuration.expires_at if configuration else None
+        self.reviewed_requests = frozenset(configuration.reviewed_requests) if configuration else None
         if configuration:
             for cookie in configuration.cookies:
                 self.cookies.set(cookie.name, cookie.value, domain=httpx.URL(target_origin).host, path=cookie.path)
@@ -47,6 +49,8 @@ class BrowserState:
             return None
         if self.expires_at and datetime.now(timezone.utc) >= self.expires_at:
             raise Blocked("The approved test session expired.")
+        if self.reviewed_requests is not None and url.raw_path.decode("ascii") not in self.reviewed_requests:
+            raise Blocked("The request is outside the operator-reviewed test session paths.")
         request = httpx.Request("GET", url)
         self.cookies.set_cookie_header(request)
         header = request.headers.get("cookie")
@@ -90,6 +94,9 @@ def load_test_session(directory: Path, site_id: str, target_origin: str) -> Brow
         if (profile.origin != target_origin or profile.expires_at.tzinfo is None
                 or not 0 < (profile.expires_at - datetime.now(timezone.utc)).total_seconds() <= 3600):
             raise ValueError
-    except (OSError, ValueError, ValidationError):
+        for path in profile.reviewed_requests:
+            if path.startswith("//") or httpx.URL(target_origin + path).raw_path.decode("ascii") != path:
+                raise ValueError
+    except (OSError, ValueError, httpx.InvalidURL):
         raise Blocked(failure) from None
     return BrowserState(target_origin, profile)

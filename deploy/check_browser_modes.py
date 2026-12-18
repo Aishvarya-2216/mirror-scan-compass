@@ -68,6 +68,7 @@ async def check():
         try:
             session_file.write_text(json.dumps({
                 "origin": SITE, "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+                "reviewed_requests": ["/session/private"],
                 "cookies": [{"name": "fixture_account", "value": "disposable"}],
             }))
             signed_in = await inspect(private, browser_mode="authenticated", browser_session_confirmed=True)
