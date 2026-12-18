@@ -160,8 +160,10 @@ def markdown(phases):
     ):
         metric(label, [format_rate(summary[key]) for summary in summaries])
     for key in ("correctly_scanned", "rendering", "screenshots", "accessibility"):
-        metric(f"Expected pages with {key.replace('_', ' ')}",
-               [format_rate(summary["pages"][key]) for summary in summaries])
+        labels = {"correctly_scanned": "Expected routes scanned with correct HTTP status",
+                  "rendering": "Expected pages rendered", "screenshots": "Expected page screenshots captured",
+                  "accessibility": "Expected page axe audits completed"}
+        metric(labels[key], [format_rate(summary["pages"][key]) for summary in summaries])
     for key, label in (("api_status", "Scanner HTTP statuses"), ("page_http_status", "Document HTTP statuses"),
                        ("timed_out_stages", "Timeout events by stage")):
         metric(label, [", ".join(f"`{name}` × {count}" for name, count in sorted(summary[key].items())) or "None"
@@ -204,8 +206,10 @@ def markdown(phases):
                 if scans or mismatches:
                     causes = Counter(reason for row in scans for reason in (
                         [row["failure"]] if row.get("failure") else [
-                            key.replace("_", " ") for key in ("render_complete", "screenshots_complete",
-                                                             "coverage_complete", "accessibility_complete")
+                            label for key, label in (("render_complete", "incomplete rendering"),
+                                                    ("screenshots_complete", "missing screenshot"),
+                                                    ("coverage_complete", "incomplete route graph"),
+                                                    ("accessibility_complete", "incomplete axe audit"))
                             if not row.get(key)
                         ]
                     ))
