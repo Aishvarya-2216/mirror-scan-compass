@@ -1,0 +1,57 @@
+name: Authorized release compatibility
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      owner_permission:
+        description: Confirm explicit permission for the exact public sites in the compatibility manifest
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: authorized-release-compatibility
+  cancel-in-progress: false
+
+jobs:
+  live:
+    if: (github.event_name == 'workflow_dispatch' && inputs.owner_permission) || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/production-compatibility')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Start the isolated Docker release
+        run: |
+          umask 077
+          {
+            printf 'MIRROR_OWNER=validation\n'
+            for key in MIRROR_PASSWORD_HASH MIRROR_GATEWAY_KEY MIRROR_SERVICE_TOKEN; do
+              printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
+            done
+          } > "$RUNNER_TEMP/validation.env"
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml build web scanner
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml up -d --wait --wait-timeout 150 --pull never --no-build
+      - name: Verify scope and run the authorized public checks
+        run: |
+          stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml)
+          "${stack[@]}" exec -T scanner python - < deploy/check_dynamic.py
+          "${stack[@]}" cp deploy/benchmark/scan.py scanner:/tmp/scan.py
+          "${stack[@]}" cp deploy/benchmark/suite.py scanner:/tmp/suite.py
+          "${stack[@]}" cp deploy/benchmark/live.py scanner:/tmp/live.py
+          "${stack[@]}" cp deploy/benchmark/authorized-compatibility.json scanner:/tmp/authorized.json
+          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission > "$RUNNER_TEMP/live.json"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: authorized-live-validation
+          path: ${{ runner.temp }}/live.json
+          if-no-files-found: error
+      - if: always()
+        run: docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml down -v
