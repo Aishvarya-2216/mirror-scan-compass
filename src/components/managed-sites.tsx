@@ -432,6 +432,9 @@ function DynamicRegistryPanel({
       if (!data.staging_confirmed) {
         const { resume_token: _token, ...passive } = data;
         setLastPassive(passive);
+        // Show prior exact origins for review when a redirect or stylesheet
+        // discovers another dependency. Each new scan still needs approval.
+        setDependencyText(passive.dependency_origins?.join("\n") ?? "");
       }
       setContinuation(
         res.data.resume_token ? { ...data, resume_token: res.data.resume_token } : null,

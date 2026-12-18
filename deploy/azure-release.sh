@@ -44,6 +44,7 @@ for service in gateway web scanner egress-proxy; do
   container=$(bash deploy/stack.sh ps -q "$service")
   test -n "$container"
   test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
+  test "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container")" = healthy
   image=$(docker inspect --format '{{.Config.Image}}' "$container")
   test "${image##*:}" = "$expected"
 done

@@ -193,25 +193,30 @@ candidate_sha="${MIRROR_REVIEWED_SHA:?Set the full reviewed main SHA}"
 resource_group="${MIRROR_AZURE_RESOURCE_GROUP:?Set the existing resource group}"
 vm_name="${MIRROR_AZURE_VM_NAME:?Set the existing VM name}"
 
-az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
-  --command-id RunShellScript --scripts @deploy/azure-release.sh \
-  --parameters deploy "$candidate_sha"
+mirrorshell() (
+  operation=$1
+  sha=$2
+  case "$operation" in deploy|verify|rollback) ;; *) exit 2 ;; esac
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 2
+  payload=$(mktemp)
+  trap 'rm -f -- "$payload"' EXIT
+  {
+    printf '#!/usr/bin/env bash\nset -- %s %s\n' "$operation" "$sha"
+    cat deploy/azure-release.sh
+  } > "$payload"
+  az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
+    --command-id RunShellScript --scripts @"$payload"
+)
 
-az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
-  --command-id RunShellScript --scripts @deploy/azure-release.sh \
-  --parameters verify "$candidate_sha"
+mirrorshell deploy "$candidate_sha"
+mirrorshell verify "$candidate_sha"
 ```
 
 To roll back and verify the restored SHA, run the following commands with the same VM settings.
 
 ```bash
-az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
-  --command-id RunShellScript --scripts @deploy/azure-release.sh \
-  --parameters rollback "$rollback_sha"
-
-az vm run-command invoke --resource-group "$resource_group" --name "$vm_name" \
-  --command-id RunShellScript --scripts @deploy/azure-release.sh \
-  --parameters verify "$rollback_sha"
+mirrorshell rollback "$rollback_sha"
+mirrorshell verify "$rollback_sha"
 ```
 
 The wrapper uses the owner and supplementary Docker group declared in `mirror.service` for Git and Docker. It requires a clean checkout, checks that the selected SHA is in the history of `main`, and verifies all four running image tags, the private scanner safety checks, systemd and Tailscale Serve. It uses the existing Compose project and the release script's rollback path.

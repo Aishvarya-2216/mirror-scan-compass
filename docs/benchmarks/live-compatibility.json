@@ -1,0 +1,3343 @@
+{
+  "target": 0.96,
+  "live_gates": {
+    "eligible_complete_scans": false,
+    "eligible_content_verified_pages": false
+  },
+  "request_counter_semantics": {
+    "baseline": "Requests counted before policy admission, including locally denied attempts.",
+    "candidate": "Outbound request attempts counted after local policy admission."
+  },
+  "phases": {
+    "baseline": {
+      "metrics": {
+        "attempt_statuses": {
+          "policy_restricted": 5
+        },
+        "eligible_complete_scans": {
+          "count": 0,
+          "total": 5,
+          "rate": 0.0
+        },
+        "all_complete_scans": {
+          "count": 0,
+          "total": 5,
+          "rate": 0.0
+        },
+        "eligible_content_verified_pages": null,
+        "eligible_pages_reported_settled": {
+          "count": 1,
+          "total": 9,
+          "rate": 0.1111111111111111
+        },
+        "eligible_page_screenshots": {
+          "count": 9,
+          "total": 9,
+          "rate": 1.0
+        },
+        "eligible_page_accessibility": {
+          "count": 9,
+          "total": 9,
+          "rate": 1.0
+        },
+        "authentication_required_pages": 0,
+        "policy_restricted_pages": 6,
+        "unobserved_routes": 0,
+        "page_timeouts": 0,
+        "api_timeouts": 0,
+        "p95_duration_ms": 24281,
+        "p95_scanner_peak_bytes": 445333504,
+        "entries": [
+          {
+            "target": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 4,
+              "discovered_pages": 4,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 3,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://expense-ai-zy2n.vercel.app/",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://sen-tinal-malware-detection-app.vercel.app/",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://splitsetgo.vercel.app/",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 2,
+              "discovered_pages": 2,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://splitsetgo.vercel.app/dashboard",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          }
+        ]
+      },
+      "raw": [
+        {
+          "target": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 4,
+              "discovered_pages": 4,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 3,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                },
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 404
+                },
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 404
+                },
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 404
+                }
+              ],
+              "edges": [
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/results"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/results"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/results"
+                }
+              ]
+            },
+            "dependency_suggestions": [],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Scan request or byte limit reached. \u00b7 https://aishvarya-2216.github.io/mirror-scan-compass/fonts/geist.woff2"
+            ],
+            "limitations": [
+              "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new: 1 font request from https://aishvarya-2216.github.io \u00b7 Scan request or byte limit reached.",
+              "Stopped by the requests budget."
+            ],
+            "failed_checks": [],
+            "requests_used": 40,
+            "response_bytes": 5650318,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 242,
+                "remaining_ms": 31258,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31258,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 299,
+                "remaining_ms": 30958,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 173,
+                "remaining_ms": 30785,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 45,
+                "remaining_ms": 30694,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 61,
+                "remaining_ms": 30633,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 14,
+                "remaining_ms": 30618,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 9967,
+                "remaining_ms": 20651,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 232,
+                "remaining_ms": 20419,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 888,
+                "remaining_ms": 19530,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 282,
+                "remaining_ms": 19247,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 2591,
+                "remaining_ms": 16656,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 25,
+                "remaining_ms": 16630,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 37,
+                "remaining_ms": 16518,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 56,
+                "remaining_ms": 16462,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 13,
+                "remaining_ms": 16448,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2241,
+                "remaining_ms": 14207,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 14205,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 40,
+                "remaining_ms": 14165,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 11,
+                "remaining_ms": 14153,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 335,
+                "remaining_ms": 13818,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 5,
+                "remaining_ms": 13812,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 36,
+                "remaining_ms": 13732,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 55,
+                "remaining_ms": 13677,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 9,
+                "remaining_ms": 13668,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2821,
+                "remaining_ms": 10846,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 10844,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 28,
+                "remaining_ms": 10816,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 6,
+                "remaining_ms": 10810,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 202,
+                "remaining_ms": 10607,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 8,
+                "remaining_ms": 10599,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 37,
+                "remaining_ms": 10518,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 44,
+                "remaining_ms": 10474,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 10,
+                "remaining_ms": 10464,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2945,
+                "remaining_ms": 7519,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 7517,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 33,
+                "remaining_ms": 7483,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 8,
+                "remaining_ms": 7475,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 146,
+                "remaining_ms": 7329,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 6,
+                "remaining_ms": 7323,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 28,
+                "remaining_ms": 7295,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 43,
+                "remaining_ms": 7252,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                "http_status": 200,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "settled",
+                  "waited_ms": 9967,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 4291,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 203,
+                  "first_contentful_paint_ms": 416,
+                  "load_event_ms": 204,
+                  "reasons": []
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 512047,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                "http_status": 404,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "settled",
+                  "waited_ms": 2241,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 1845,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 123,
+                  "first_contentful_paint_ms": 316,
+                  "load_event_ms": 123,
+                  "reasons": []
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 63709,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": false,
+                    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                    "method": "GET",
+                    "status_code": 404,
+                    "error": "HTTP 404"
+                  }
+                ],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                "http_status": 404,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "settled",
+                  "waited_ms": 2821,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 2455,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 140,
+                  "first_contentful_paint_ms": 248,
+                  "load_event_ms": 142,
+                  "reasons": []
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 57319,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": false,
+                    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                    "method": "GET",
+                    "status_code": 404,
+                    "error": "HTTP 404"
+                  }
+                ],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                "http_status": 404,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 2945,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 2606,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 145,
+                  "first_contentful_paint_ms": 232,
+                  "load_event_ms": 146,
+                  "reasons": [
+                    "1 font request from https://aishvarya-2216.github.io \u00b7 Scan request or byte limit reached."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 51790,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": false,
+                    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                    "method": "GET",
+                    "status_code": 404,
+                    "error": "HTTP 404"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/fonts/geist.woff2",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 24281,
+          "scanner_peak_bytes": 445333504
+        },
+        {
+          "target": "https://expense-ai-zy2n.vercel.app/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://expense-ai-zy2n.vercel.app/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": []
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://comic-snipe-29.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [],
+            "failed_checks": [],
+            "requests_used": 11,
+            "response_bytes": 3343370,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 133,
+                "remaining_ms": 31367,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31367,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 299,
+                "remaining_ms": 31067,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 112,
+                "remaining_ms": 30956,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 49,
+                "remaining_ms": 30849,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 152,
+                "remaining_ms": 30697,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 15,
+                "remaining_ms": 30681,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 3399,
+                "remaining_ms": 27283,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 3,
+                "remaining_ms": 27280,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 103,
+                "remaining_ms": 27177,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 3,
+                "remaining_ms": 27174,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 138,
+                "remaining_ms": 27036,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 7,
+                "remaining_ms": 27029,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 15,
+                "remaining_ms": 27012,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 8,
+                "remaining_ms": 27004,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://expense-ai-zy2n.vercel.app/",
+                "http_status": 200,
+                "title": "ExpenseAI - Smart Financial Management",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 3398,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 554,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 324,
+                  "first_contentful_paint_ms": 360,
+                  "load_event_ms": 326,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "5 script requests from https://comic-snipe-29.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 1137309,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Inter%3Awght%40300%3B400%3B500%3B600%3B700%3B800&family=Poppins%3Awght%40300%3B400%3B500%3B600%3B700%3B800&family=JetBrains+Mono%3Awght%40400%3B500%3B600&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 4520,
+          "scanner_peak_bytes": 340860928
+        },
+        {
+          "target": "https://sen-tinal-malware-detection-app.vercel.app/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://sen-tinal-malware-detection-app.vercel.app/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": []
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://feasible-snipe-81.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [],
+            "failed_checks": [],
+            "requests_used": 13,
+            "response_bytes": 1155032,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 63,
+                "remaining_ms": 31437,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31437,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 305,
+                "remaining_ms": 31132,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 86,
+                "remaining_ms": 31046,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 51,
+                "remaining_ms": 30915,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 114,
+                "remaining_ms": 30800,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 15,
+                "remaining_ms": 30785,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 5892,
+                "remaining_ms": 24893,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 3,
+                "remaining_ms": 24890,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 222,
+                "remaining_ms": 24668,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 76,
+                "remaining_ms": 24591,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 612,
+                "remaining_ms": 23978,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 8,
+                "remaining_ms": 23970,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 73,
+                "remaining_ms": 23896,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 9,
+                "remaining_ms": 23888,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://sen-tinal-malware-detection-app.vercel.app/",
+                "http_status": 200,
+                "title": "SenTinal - Advanced Malware Detection System",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 5892,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 554,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 224,
+                  "first_contentful_paint_ms": 308,
+                  "load_event_ms": 224,
+                  "reasons": [
+                    "2 stylesheet requests from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "5 script requests from https://feasible-snipe-81.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 104678,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=JetBrains+Mono%3Awght%40400%3B500%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Orbitron%3Awght%40400%3B700%3B900&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 7620,
+          "scanner_peak_bytes": 415379456
+        },
+        {
+          "target": "https://splitsetgo.vercel.app/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 2,
+              "discovered_pages": 2,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://splitsetgo.vercel.app/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                },
+                {
+                  "url": "https://splitsetgo.vercel.app/dashboard",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": [
+                {
+                  "source": "https://splitsetgo.vercel.app/",
+                  "target": "https://splitsetgo.vercel.app/dashboard"
+                }
+              ]
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://neutral-caiman-24.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Response exceeds the byte limit. \u00b7 https://splitsetgo.vercel.app/hero.mp4",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [
+              "https://splitsetgo.vercel.app/dashboard: 1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+              "https://splitsetgo.vercel.app/dashboard: 4 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+            ],
+            "failed_checks": [],
+            "requests_used": 30,
+            "response_bytes": 1403709,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 149,
+                "remaining_ms": 31351,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31350,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 311,
+                "remaining_ms": 31039,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 69,
+                "remaining_ms": 30970,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 47,
+                "remaining_ms": 30848,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 142,
+                "remaining_ms": 30706,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 14,
+                "remaining_ms": 30692,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 3098,
+                "remaining_ms": 27594,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 27592,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 58,
+                "remaining_ms": 27533,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 10,
+                "remaining_ms": 27523,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 411,
+                "remaining_ms": 27112,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 9,
+                "remaining_ms": 27103,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 35,
+                "remaining_ms": 26980,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 66,
+                "remaining_ms": 26914,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 10,
+                "remaining_ms": 26904,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2935,
+                "remaining_ms": 23968,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 23966,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 23,
+                "remaining_ms": 23943,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 3,
+                "remaining_ms": 23940,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 108,
+                "remaining_ms": 23832,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 5,
+                "remaining_ms": 23827,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 22,
+                "remaining_ms": 23805,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 9,
+                "remaining_ms": 23796,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://splitsetgo.vercel.app/",
+                "http_status": 200,
+                "title": "SplitSetGo - Premium Expense Splitting",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 3098,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 542,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 269,
+                  "first_contentful_paint_ms": 384,
+                  "load_event_ms": 269,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "5 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "1 media request from https://splitsetgo.vercel.app \u00b7 Response exceeds the byte limit."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 379995,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Playfair+Display%3Awght%40400%3B600%3B700&family=Inter%3Awght%40300%3B400%3B500%3B600%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://splitsetgo.vercel.app/hero.mp4",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://splitsetgo.vercel.app/dashboard",
+                "http_status": 200,
+                "title": "SplitSetGo - Premium Expense Splitting",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 2935,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 1484,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 146,
+                  "first_contentful_paint_ms": null,
+                  "load_event_ms": 146,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "4 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 8452,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Playfair+Display%3Awght%40400%3B600%3B700&family=Inter%3Awght%40300%3B400%3B500%3B600%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 7726,
+          "scanner_peak_bytes": 332595200
+        },
+        {
+          "target": "https://splitsetgo.vercel.app/dashboard",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://splitsetgo.vercel.app/dashboard",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": []
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://neutral-caiman-24.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [],
+            "failed_checks": [],
+            "requests_used": 12,
+            "response_bytes": 699312,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 117,
+                "remaining_ms": 31383,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31383,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 305,
+                "remaining_ms": 31078,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 104,
+                "remaining_ms": 30974,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 51,
+                "remaining_ms": 30874,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 76,
+                "remaining_ms": 30799,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 15,
+                "remaining_ms": 30784,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2924,
+                "remaining_ms": 27859,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 27857,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 21,
+                "remaining_ms": 27836,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 3,
+                "remaining_ms": 27832,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 108,
+                "remaining_ms": 27724,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 6,
+                "remaining_ms": 27718,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 18,
+                "remaining_ms": 27700,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 7,
+                "remaining_ms": 27693,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://splitsetgo.vercel.app/dashboard",
+                "http_status": 200,
+                "title": "SplitSetGo - Premium Expense Splitting",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 2924,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "quiet_ms": 1556,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 146,
+                  "first_contentful_paint_ms": null,
+                  "load_event_ms": 146,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "4 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 22611,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Playfair+Display%3Awght%40400%3B600%3B700&family=Inter%3Awght%40300%3B400%3B500%3B600%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 3814,
+          "scanner_peak_bytes": 267505664
+        }
+      ]
+    },
+    "candidate": {
+      "metrics": {
+        "attempt_statuses": {
+          "incomplete": 1,
+          "policy_restricted": 4
+        },
+        "eligible_complete_scans": {
+          "count": 0,
+          "total": 5,
+          "rate": 0.0
+        },
+        "all_complete_scans": {
+          "count": 0,
+          "total": 5,
+          "rate": 0.0
+        },
+        "eligible_content_verified_pages": {
+          "count": 1,
+          "total": 9,
+          "rate": 0.1111111111111111
+        },
+        "eligible_pages_reported_settled": {
+          "count": 1,
+          "total": 9,
+          "rate": 0.1111111111111111
+        },
+        "eligible_page_screenshots": {
+          "count": 9,
+          "total": 9,
+          "rate": 1.0
+        },
+        "eligible_page_accessibility": {
+          "count": 9,
+          "total": 9,
+          "rate": 1.0
+        },
+        "authentication_required_pages": 0,
+        "policy_restricted_pages": 5,
+        "unobserved_routes": 0,
+        "page_timeouts": 0,
+        "api_timeouts": 0,
+        "p95_duration_ms": 24417,
+        "p95_scanner_peak_bytes": 442368000,
+        "entries": [
+          {
+            "target": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+            "status": "incomplete",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 4,
+              "discovered_pages": 4,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 4,
+              "complete": true
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://expense-ai-zy2n.vercel.app/",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://sen-tinal-malware-detection-app.vercel.app/",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://splitsetgo.vercel.app/",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 2,
+              "discovered_pages": 2,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          },
+          {
+            "target": "https://splitsetgo.vercel.app/dashboard",
+            "status": "policy_restricted",
+            "api_status": 200,
+            "reported_coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "unobserved_routes": 0
+          }
+        ]
+      },
+      "raw": [
+        {
+          "target": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 4,
+              "discovered_pages": 4,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 4,
+              "complete": true
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                },
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 404
+                },
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 404
+                },
+                {
+                  "url": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 404
+                }
+              ],
+              "edges": [
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/results"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/results"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard"
+                },
+                {
+                  "source": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                  "target": "https://aishvarya-2216.github.io/mirror-scan-compass/results"
+                }
+              ]
+            },
+            "dependency_suggestions": [],
+            "approved_dependency_origins": [],
+            "blocked": [],
+            "limitations": [],
+            "failed_checks": [],
+            "requests_used": 41,
+            "response_bytes": 5720082,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 147,
+                "remaining_ms": 31353,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31352,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 325,
+                "remaining_ms": 31027,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 201,
+                "remaining_ms": 30827,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 44,
+                "remaining_ms": 30736,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 63,
+                "remaining_ms": 30673,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 15,
+                "remaining_ms": 30658,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 5894,
+                "remaining_ms": 24764,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 382,
+                "remaining_ms": 24382,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 4824,
+                "remaining_ms": 19558,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 380,
+                "remaining_ms": 19177,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 2574,
+                "remaining_ms": 16602,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 31,
+                "remaining_ms": 16571,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 176,
+                "remaining_ms": 16178,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 55,
+                "remaining_ms": 16123,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 14,
+                "remaining_ms": 16109,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 1957,
+                "remaining_ms": 14152,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 14150,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 41,
+                "remaining_ms": 14109,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 14,
+                "remaining_ms": 14094,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 372,
+                "remaining_ms": 13722,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 8,
+                "remaining_ms": 13714,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 53,
+                "remaining_ms": 13610,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 63,
+                "remaining_ms": 13547,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 10,
+                "remaining_ms": 13537,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2828,
+                "remaining_ms": 10709,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 3,
+                "remaining_ms": 10706,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 41,
+                "remaining_ms": 10664,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 5,
+                "remaining_ms": 10659,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 209,
+                "remaining_ms": 10449,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 6,
+                "remaining_ms": 10443,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 39,
+                "remaining_ms": 10350,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 91,
+                "remaining_ms": 10259,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 9,
+                "remaining_ms": 10250,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2810,
+                "remaining_ms": 7440,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 7438,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 41,
+                "remaining_ms": 7396,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 6,
+                "remaining_ms": 7390,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 229,
+                "remaining_ms": 7161,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 5,
+                "remaining_ms": 7155,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 27,
+                "remaining_ms": 7128,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 12,
+                "remaining_ms": 7116,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/",
+                "http_status": 200,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "settled",
+                  "waited_ms": 5894,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "rendered",
+                  "content_visible": true,
+                  "quiet_ms": 4927,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 245,
+                  "first_contentful_paint_ms": 424,
+                  "load_event_ms": 246,
+                  "reasons": []
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 501321,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                "http_status": 404,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "settled",
+                  "waited_ms": 1957,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "rendered",
+                  "content_visible": true,
+                  "quiet_ms": 1540,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 154,
+                  "first_contentful_paint_ms": 344,
+                  "load_event_ms": 155,
+                  "reasons": []
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 63709,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": false,
+                    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/results",
+                    "method": "GET",
+                    "status_code": 404,
+                    "error": "HTTP 404"
+                  }
+                ],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                "http_status": 404,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "settled",
+                  "waited_ms": 2828,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "rendered",
+                  "content_visible": true,
+                  "quiet_ms": 2455,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 154,
+                  "first_contentful_paint_ms": 296,
+                  "load_event_ms": 155,
+                  "reasons": []
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 57319,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": false,
+                    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/dashboard",
+                    "method": "GET",
+                    "status_code": 404,
+                    "error": "HTTP 404"
+                  }
+                ],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                "http_status": 404,
+                "title": "MIRROR \u2014 Autonomous website testing",
+                "rendering": {
+                  "status": "settled",
+                  "waited_ms": 2810,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "rendered",
+                  "content_visible": true,
+                  "quiet_ms": 2301,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 258,
+                  "first_contentful_paint_ms": 376,
+                  "load_event_ms": 259,
+                  "reasons": []
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 53940,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": false,
+                    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/scan/new",
+                    "method": "GET",
+                    "status_code": 404,
+                    "error": "HTTP 404"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 24417,
+          "scanner_peak_bytes": 442368000
+        },
+        {
+          "target": "https://expense-ai-zy2n.vercel.app/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://expense-ai-zy2n.vercel.app/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": []
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://comic-snipe-29.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [],
+            "failed_checks": [],
+            "requests_used": 4,
+            "response_bytes": 3343370,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 119,
+                "remaining_ms": 31381,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31381,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 322,
+                "remaining_ms": 31059,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 96,
+                "remaining_ms": 30963,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 46,
+                "remaining_ms": 30845,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 141,
+                "remaining_ms": 30704,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 13,
+                "remaining_ms": 30690,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2927,
+                "remaining_ms": 27763,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 27762,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 111,
+                "remaining_ms": 27651,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 2,
+                "remaining_ms": 27648,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 148,
+                "remaining_ms": 27500,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 10,
+                "remaining_ms": 27490,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 23,
+                "remaining_ms": 27465,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 12,
+                "remaining_ms": 27453,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://expense-ai-zy2n.vercel.app/",
+                "http_status": 200,
+                "title": "ExpenseAI - Smart Financial Management",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 2927,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "policy_restricted",
+                  "content_visible": true,
+                  "quiet_ms": 1026,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 592,
+                  "first_contentful_paint_ms": 628,
+                  "load_event_ms": 594,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "4 script requests from https://comic-snipe-29.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 1139383,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Inter%3Awght%40300%3B400%3B500%3B600%3B700%3B800&family=Poppins%3Awght%40300%3B400%3B500%3B600%3B700%3B800&family=JetBrains+Mono%3Awght%40400%3B500%3B600&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://comic-snipe-29.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 4070,
+          "scanner_peak_bytes": 340422656
+        },
+        {
+          "target": "https://sen-tinal-malware-detection-app.vercel.app/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://sen-tinal-malware-detection-app.vercel.app/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": []
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://feasible-snipe-81.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [],
+            "failed_checks": [],
+            "requests_used": 3,
+            "response_bytes": 1155032,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 136,
+                "remaining_ms": 31364,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31363,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 325,
+                "remaining_ms": 31039,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 93,
+                "remaining_ms": 30946,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 52,
+                "remaining_ms": 30807,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 121,
+                "remaining_ms": 30686,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 14,
+                "remaining_ms": 30672,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 6161,
+                "remaining_ms": 24510,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 6,
+                "remaining_ms": 24504,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 223,
+                "remaining_ms": 24281,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 8,
+                "remaining_ms": 24273,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 683,
+                "remaining_ms": 23589,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 12,
+                "remaining_ms": 23578,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 81,
+                "remaining_ms": 23497,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 15,
+                "remaining_ms": 23482,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://sen-tinal-malware-detection-app.vercel.app/",
+                "http_status": 200,
+                "title": "SenTinal - Advanced Malware Detection System",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 6161,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "policy_restricted",
+                  "content_visible": true,
+                  "quiet_ms": 499,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 447,
+                  "first_contentful_paint_ms": 528,
+                  "load_event_ms": 447,
+                  "reasons": [
+                    "2 stylesheet requests from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "6 script requests from https://feasible-snipe-81.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 104552,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=JetBrains+Mono%3Awght%40400%3B500%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Orbitron%3Awght%40400%3B700%3B900&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://feasible-snipe-81.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 1
+              }
+            ]
+          },
+          "duration_ms": 8025,
+          "scanner_peak_bytes": 420278272
+        },
+        {
+          "target": "https://splitsetgo.vercel.app/",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 2,
+              "discovered_pages": 2,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://splitsetgo.vercel.app/",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                },
+                {
+                  "url": "https://splitsetgo.vercel.app/dashboard",
+                  "depth": 1,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": [
+                {
+                  "source": "https://splitsetgo.vercel.app/",
+                  "target": "https://splitsetgo.vercel.app/dashboard"
+                }
+              ]
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://neutral-caiman-24.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "The requested media source did not return audio or video. \u00b7 https://splitsetgo.vercel.app/hero-video.webm",
+              "The requested media source did not return audio or video. \u00b7 https://splitsetgo.vercel.app/hero-video.mp4",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "The page reached the bounded media sample limit. \u00b7 https://splitsetgo.vercel.app/hero.mp4",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [
+              "https://splitsetgo.vercel.app/dashboard: 1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+              "https://splitsetgo.vercel.app/dashboard: 4 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+            ],
+            "failed_checks": [],
+            "requests_used": 20,
+            "response_bytes": 2977957,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 139,
+                "remaining_ms": 31361,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31361,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 328,
+                "remaining_ms": 31033,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 115,
+                "remaining_ms": 30918,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 52,
+                "remaining_ms": 30810,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 117,
+                "remaining_ms": 30693,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 14,
+                "remaining_ms": 30679,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2903,
+                "remaining_ms": 27776,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 3,
+                "remaining_ms": 27773,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 56,
+                "remaining_ms": 27717,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 11,
+                "remaining_ms": 27705,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 502,
+                "remaining_ms": 27202,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 53,
+                "remaining_ms": 27149,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 51,
+                "remaining_ms": 27052,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 74,
+                "remaining_ms": 26978,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 11,
+                "remaining_ms": 26966,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2927,
+                "remaining_ms": 24039,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 24037,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 22,
+                "remaining_ms": 24015,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 3,
+                "remaining_ms": 24012,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 112,
+                "remaining_ms": 23900,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 9,
+                "remaining_ms": 23891,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 48,
+                "remaining_ms": 23840,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 13,
+                "remaining_ms": 23827,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://splitsetgo.vercel.app/",
+                "http_status": 200,
+                "title": "SplitSetGo - Premium Expense Splitting",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 2903,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "policy_restricted",
+                  "content_visible": true,
+                  "quiet_ms": 926,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 307,
+                  "first_contentful_paint_ms": 444,
+                  "load_event_ms": 307,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "4 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "2 media requests from https://splitsetgo.vercel.app \u00b7 The requested media source did not return audio or video.",
+                    "1 media request from https://splitsetgo.vercel.app \u00b7 The page reached the bounded media sample limit."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 379300,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Playfair+Display%3Awght%40400%3B600%3B700&family=Inter%3Awght%40300%3B400%3B500%3B600%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://splitsetgo.vercel.app/hero-video.webm",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://splitsetgo.vercel.app/hero-video.mp4",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://splitsetgo.vercel.app/hero.mp4",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              },
+              {
+                "url": "https://splitsetgo.vercel.app/dashboard",
+                "http_status": 200,
+                "title": "SplitSetGo - Premium Expense Splitting",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 2927,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "policy_restricted",
+                  "content_visible": true,
+                  "quiet_ms": 1334,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 349,
+                  "first_contentful_paint_ms": null,
+                  "load_event_ms": 349,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "4 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 8452,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Playfair+Display%3Awght%40400%3B600%3B700&family=Inter%3Awght%40300%3B400%3B500%3B600%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 7686,
+          "scanner_peak_bytes": 356007936
+        },
+        {
+          "target": "https://splitsetgo.vercel.app/dashboard",
+          "registration_status": 200,
+          "approved_dependencies": [],
+          "scan_settings": {
+            "max_pages": 4,
+            "max_depth": 1,
+            "render_wait_ms": 12000,
+            "device": "desktop",
+            "check_accessibility": true
+          },
+          "api_status": 200,
+          "observation": {
+            "coverage": {
+              "visited_pages": 1,
+              "discovered_pages": 1,
+              "page_limit": 4,
+              "depth_limit": 1,
+              "limits": [],
+              "settled_pages": 0,
+              "complete": false
+            },
+            "graph": {
+              "nodes": [
+                {
+                  "url": "https://splitsetgo.vercel.app/dashboard",
+                  "depth": 0,
+                  "state": "scanned",
+                  "status_code": 200
+                }
+              ],
+              "edges": []
+            },
+            "dependency_suggestions": [
+              {
+                "origin": "https://fonts.googleapis.com",
+                "resource_types": [
+                  "stylesheet"
+                ]
+              },
+              {
+                "origin": "https://neutral-caiman-24.clerk.accounts.dev",
+                "resource_types": [
+                  "script"
+                ]
+              }
+            ],
+            "approved_dependency_origins": [],
+            "blocked": [
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://fonts.googleapis.com/css2",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+              "Cross-origin request blocked. The origin was not approved for this inspection. \u00b7 https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+            ],
+            "limitations": [],
+            "failed_checks": [],
+            "requests_used": 6,
+            "response_bytes": 699312,
+            "timings": [
+              {
+                "stage": "target_dns",
+                "elapsed_ms": 150,
+                "remaining_ms": 31350,
+                "outcome": "ok"
+              },
+              {
+                "stage": "dependency_dns",
+                "elapsed_ms": 0,
+                "remaining_ms": 31350,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_start",
+                "elapsed_ms": 338,
+                "remaining_ms": 31011,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_launch",
+                "elapsed_ms": 101,
+                "remaining_ms": 30910,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_context",
+                "elapsed_ms": 51,
+                "remaining_ms": 30766,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_fetch",
+                "elapsed_ms": 75,
+                "remaining_ms": 30690,
+                "outcome": "ok"
+              },
+              {
+                "stage": "document_commit",
+                "elapsed_ms": 14,
+                "remaining_ms": 30676,
+                "outcome": "ok"
+              },
+              {
+                "stage": "render_readiness",
+                "elapsed_ms": 2927,
+                "remaining_ms": 27749,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_metadata",
+                "elapsed_ms": 2,
+                "remaining_ms": 27746,
+                "outcome": "ok"
+              },
+              {
+                "stage": "screenshot",
+                "elapsed_ms": 22,
+                "remaining_ms": 27724,
+                "outcome": "ok"
+              },
+              {
+                "stage": "detector_signals",
+                "elapsed_ms": 3,
+                "remaining_ms": 27721,
+                "outcome": "ok"
+              },
+              {
+                "stage": "accessibility",
+                "elapsed_ms": 117,
+                "remaining_ms": 27603,
+                "outcome": "ok"
+              },
+              {
+                "stage": "page_cleanup",
+                "elapsed_ms": 6,
+                "remaining_ms": 27597,
+                "outcome": "ok"
+              },
+              {
+                "stage": "browser_close",
+                "elapsed_ms": 22,
+                "remaining_ms": 27575,
+                "outcome": "ok"
+              },
+              {
+                "stage": "playwright_stop",
+                "elapsed_ms": 12,
+                "remaining_ms": 27563,
+                "outcome": "ok"
+              }
+            ],
+            "pages": [
+              {
+                "url": "https://splitsetgo.vercel.app/dashboard",
+                "http_status": 200,
+                "title": "SplitSetGo - Premium Expense Splitting",
+                "rendering": {
+                  "status": "partial",
+                  "waited_ms": 2927,
+                  "timed_out": false,
+                  "access_challenge": false,
+                  "disposition": "policy_restricted",
+                  "content_visible": true,
+                  "quiet_ms": 1174,
+                  "observed_busy_ms": null,
+                  "dom_content_loaded_ms": 161,
+                  "first_contentful_paint_ms": null,
+                  "load_event_ms": 161,
+                  "reasons": [
+                    "1 stylesheet request from https://fonts.googleapis.com \u00b7 Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "4 script requests from https://neutral-caiman-24.clerk.accounts.dev \u00b7 Cross-origin request blocked. The origin was not approved for this inspection."
+                  ]
+                },
+                "screenshot_captured": true,
+                "screenshot_bytes": 22611,
+                "accessibility": "complete",
+                "accessibility_reason": null,
+                "failed_requests": [
+                  {
+                    "policy_blocked": true,
+                    "url": "https://fonts.googleapis.com/css2?family=Playfair+Display%3Awght%40400%3B600%3B700&family=Inter%3Awght%40300%3B400%3B500%3B600%3B700&display=swap",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  },
+                  {
+                    "policy_blocked": true,
+                    "url": "https://neutral-caiman-24.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js",
+                    "method": "GET",
+                    "status_code": null,
+                    "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+                  }
+                ],
+                "javascript_error_count": 0
+              }
+            ]
+          },
+          "duration_ms": 3942,
+          "scanner_peak_bytes": 270901248
+        }
+      ]
+    }
+  }
+}

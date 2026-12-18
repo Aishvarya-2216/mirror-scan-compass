@@ -167,34 +167,36 @@ it("rescans only the prior passive registration with the individually selected o
     verification_status: "unverified",
   };
   api.listDynamicSites.mockResolvedValueOnce({ ok: true, data: [site] });
-  api.inspectDynamicSite
-    .mockResolvedValueOnce({
-      ok: true,
-      data: {
-        page: {
-          url: site.canonical_url,
-          title: "Fixture",
-          status_code: 200,
-          load_duration_ms: 10,
-          javascript_errors: [],
-          failed_requests: [],
-        },
-        graph: {
-          nodes: [{ url: site.canonical_url, depth: 0, status_code: 200, state: "scanned" }],
-          edges: [],
-        },
-        findings: [],
-        blocked: [],
-        limitations: [],
-        requests_used: 1,
-        response_bytes: 30,
-        dependency_suggestions: [
-          { origin: "https://selected.example", resource_types: ["script"] },
-          { origin: "https://unselected.example", resource_types: ["stylesheet"] },
-        ],
-      },
-    })
-    .mockResolvedValueOnce({ ok: false, error: { message: "Review rescan finished" } });
+  const report = {
+    page: {
+      url: site.canonical_url,
+      title: "Fixture",
+      status_code: 200,
+      load_duration_ms: 10,
+      javascript_errors: [],
+      failed_requests: [],
+    },
+    graph: {
+      nodes: [{ url: site.canonical_url, depth: 0, status_code: 200, state: "scanned" }],
+      edges: [],
+    },
+    findings: [],
+    blocked: [],
+    limitations: [],
+    requests_used: 1,
+    response_bytes: 30,
+    dependency_suggestions: [
+      { origin: "https://selected.example", resource_types: ["script"] },
+      { origin: "https://unselected.example", resource_types: ["stylesheet"] },
+    ],
+  };
+  api.inspectDynamicSite.mockResolvedValueOnce({ ok: true, data: report }).mockResolvedValueOnce({
+    ok: true,
+    data: {
+      ...report,
+      dependency_suggestions: [{ origin: "https://redirect.example", resource_types: ["script"] }],
+    },
+  });
   render(<ManagedSites onDemo={vi.fn()} />);
   const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
   fireEvent.click(screen.getByLabelText(/I have permission/));
@@ -210,7 +212,9 @@ it("rescans only the prior passive registration with the individually selected o
     signal: expect.any(AbortSignal),
   });
   fireEvent.click(screen.getByRole("button", { name: "Approve selected origins and rescan" }));
-  await screen.findByText("Review rescan finished");
+  await screen.findByText(/https:\/\/redirect.example/);
+  expect(screen.getByLabelText("Dependency origins")).toHaveValue("https://selected.example");
+  expect(screen.getByLabelText(/I approve these dependency origins/)).not.toBeChecked();
   expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
     data: expect.objectContaining({
       id: site.id,

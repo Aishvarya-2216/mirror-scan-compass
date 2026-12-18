@@ -118,3 +118,73 @@ async def test_visible_application_content_and_modal_semantics(fixture, disposit
     finally:
         await asyncio.to_thread(server.shutdown)
         server.server_close()
+
+
+@pytest.mark.anyio
+async def test_chromium_reaches_a_large_valid_source_after_an_html_media_fallback():
+    import re
+    import struct
+
+    from app.network import MEDIA_CHUNK_BYTES
+
+    byte_count = 16 * 1024 * 1024
+    wav_header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI", b"RIFF", byte_count + 36, b"WAVE", b"fmt ", 16, 1, 1,
+        8000, 16000, 2, 16, b"data", byte_count,
+    )
+    observed_ranges = []
+
+    class MediaSite(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/":
+                content = (
+                    b"<!doctype html><html lang=en><title>Passive audio fixture</title><main>"
+                    b"<h1>Playback catalogue</h1><audio controls preload=metadata>"
+                    b'<source src="/fallback.wav" type="audio/wav">'
+                    b'<source src="/large.wav" type="audio/wav"></audio></main>'
+                )
+                self.send_content(200, "text/html", content)
+                return
+            match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+            if match is None:
+                self.send_error(416)
+                return
+            start, end = map(int, match.groups())
+            if self.path == "/fallback.wav":
+                content = b"<html>Fallback route rather than a media file</html>"
+                self.send_content(206, "text/html", content, f"bytes 0-{len(content)-1}/{len(content)}")
+                return
+            total = len(wav_header) + byte_count
+            end = min(end, total - 1)
+            observed_ranges.append((start, end))
+            content = wav_header[start:end + 1]
+            content += bytes(end + 1 - start - len(content))
+            self.send_content(206, "audio/wav", content, f"bytes {start}-{end}/{total}")
+
+        def send_content(self, status, mime, payload, content_range=None):
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(payload)))
+            if content_range:
+                self.send_header("Content-Range", content_range)
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), MediaSite)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        target = Target(httpx.URL(f"http://127.0.0.1:{server.server_port}/"), IPv4Address("127.0.0.1"))
+        report = await inspect_root(
+            target, adaptive_rendering=True, follow_redirects=True,
+            budget=Budget(request_limit=40, byte_limit=8 * 1024**2), render_wait_ms=4500,
+        )
+        assert observed_ranges and all(end - start + 1 <= MEDIA_CHUNK_BYTES for start, end in observed_ranges)
+        assert report.response_bytes < byte_count
+        assert report.screenshot_base64 and report.page.title == "Passive audio fixture"
+        assert any("did not return audio or video" in reason for reason in report.rendering.reasons)
+    finally:
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()
