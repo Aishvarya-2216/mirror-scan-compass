@@ -20,7 +20,7 @@ Use this review record for a future isolated development instance. The fields de
 {
   "enabled": false,
   "registered_site_origin": "https://owned-staging.example",
-  "isolated_frontend_api_origin": "https://replace-with-the-exact-development-origin.example",
+  "isolated_frontend_api_origin": "https://replace-with-the-exact-development-origin.clerk.accounts.dev",
   "method": "POST",
   "path": "/v1/dev_browser",
   "request_body": "empty",
@@ -32,10 +32,12 @@ Use this review record for a future isolated development instance. The fields de
 }
 ```
 
+Replace the placeholders and validate the disabled record from the backend directory with `python -m app.clerk_bootstrap /path/to/clerk-bootstrap-review.json`. Validation checks the exact HTTPS origins, method, path, expiry and one-attempt limit. It makes no requests and accepts only a disabled record. The scanner identifies a refused bootstrap attempt on an individually approved Clerk development origin in Resource evidence. That origin's public asset approval conveys no session authorization.
+
 1. In the [Clerk Dashboard](https://dashboard.clerk.com/), create a separate application for a disposable staging site. Use its **Development** instance. Confirm that the publishable key is the development key, the Frontend API origin belongs to that instance, and the application has no production accounts or integrations.
 2. Configure the staging frontend with that instance’s publishable key and the application’s exact staging sign-in and callback URLs. Store any server-side Clerk secret in the staging application’s secret store. MIRROR needs neither that secret nor a Clerk account password.
 3. Create a disposable test identity containing synthetic data. Sign in using the normal staging UI in a throwaway browser profile. For Authenticated Scan, export only the exact first-party cookie names and paths needed by the staging application. Copy no provider-wide cookies or real-user sessions.
-4. Authorize the individual staging origin, the exact development Frontend API origin and the one bootstrap operation in writing. In the disposable instance, observe a fresh signed-out browser’s request and response, the created cookies and their expiry, and the provider audit trail. Verify separately which objects the provider created, whether it created a sign-in or account, whether the temporary browser identity can be revoked, and which follow-up URLs carry that identity. Render reports and stored diagnostics must redact identifiers and credentials.
+4. Authorize the individual staging origin, the exact development Frontend API origin and the one bootstrap operation in writing. In the disposable instance, observe a fresh signed-out browser’s request and response, the exact query fields, the created cookies and their expiry, and the provider audit trail. Verify separately which objects the provider created, whether it created a sign-in or account, whether the temporary browser identity can be revoked, and which follow-up URLs carry that identity. Render reports and stored diagnostics must redact identifiers and credentials.
 
 ## Provision a disposable test session
 
@@ -77,3 +79,5 @@ Create a protected GitHub Actions environment for the isolated staging run. Add 
 Place the expiring JSON in the staging vault with `az keyvault secret set --vault-name "$MIRROR_TEST_VAULT" --name mirror-disposable-session --file "$MIRROR_TEST_SESSION_FILE" --output none`. From the staging host, with an identity that can read that secret, create a private directory using `umask 077; session_dir=$(mktemp -d)`. Download with `az keyvault secret download --vault-name "$MIRROR_TEST_VAULT" --name mirror-disposable-session --file "$session_dir/session.json" --output none` and set `MIRROR_TEST_SESSION_FILE="$session_dir/session.json"` for the installation command. Remove the local file after installation. Remove the profile from the scanner volume after the test and revoke the session with the provider. The scanner treats expired and mismatched profiles as unavailable.
 
 [Azure release verification and rollback](deployment.md#azure-runshellscript-for-a-reviewed-dynamic-release)
+
+The Production scanner benchmark workflow runs the controlled suite by default. Its owner-permission option runs the bounded Passive Scan benchmark against the exact authorized manifest. [Isolated diagnostic results and live release gates](benchmarks/browser-session-live.md)

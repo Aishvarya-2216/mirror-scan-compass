@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from .asset_routes import ChromiumRoute, DependencyRedirect, RedirectHop, request_key
 from .browser_state import BrowserState
+from .clerk_bootstrap import blocked_bootstrap_reason
 from .models import MAX_URL_LENGTH
 from .policy import Blocked, Target, origin, parse_url
 from .redaction import SENSITIVE_QUERY_KEYS
@@ -327,7 +328,8 @@ class Network:
         else:
             self.budget.intercept()
         if method not in {"GET", "HEAD"}:
-            raise ResourceRefusal("Only GET and HEAD are allowed.", "non_passive_method")
+            reason = blocked_bootstrap_reason(raw_url, self.dependencies) if method == "POST" else None
+            raise ResourceRefusal(reason or "Only GET and HEAD are allowed.", "non_passive_method")
         try:
             url = parse_url(raw_url)
         except ValueError as exc:
