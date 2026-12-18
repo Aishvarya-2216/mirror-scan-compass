@@ -65,11 +65,15 @@ jobs:
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/suite.py' < deploy/benchmark/suite.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < deploy/benchmark/authorized-compatibility.json
-          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission > "$RUNNER_TEMP/live.json"
+          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence > "$RUNNER_TEMP/live.json"
+          "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: authorized-live-${{ matrix.phase }}
-          path: ${{ runner.temp }}/live.json
+          path: |
+            ${{ runner.temp }}/live.json
+            ${{ runner.temp }}/screenshots.tar.gz
+          retention-days: 7
           if-no-files-found: error
       - if: always()
         run: docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" down -v

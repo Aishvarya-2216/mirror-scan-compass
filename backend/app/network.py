@@ -12,6 +12,7 @@ from typing import Literal
 import httpx
 from anyio import CancelScope
 from playwright.async_api import Route, WebSocketRoute
+from pydantic import BaseModel
 
 from .asset_routes import ChromiumRoute, DependencyRedirect, RedirectHop, request_key
 from .models import MAX_URL_LENGTH
@@ -29,7 +30,8 @@ MAX_LIVE_REQUESTS = 120
 MAX_LIVE_BYTES = 24 * 1024 * 1024
 MAX_LIVE_INTERCEPTIONS = 480
 MEDIA_CHUNK_BYTES = 512 * 1024
-MAX_CACHE_BYTES = 512 * 1024
+MAX_CACHE_BYTES = 2 * 1024 * 1024
+MAX_ASSET_RETRIES = 2
 CACHE_TYPES = frozenset({'script', 'stylesheet', 'font'})
 MAX_MEDIA_CHUNKS = 4
 MAX_MEDIA_ATTEMPTS = 8
@@ -61,6 +63,27 @@ RESPONSE_HEADERS = {
 }
 
 
+ResourceIssueKind = Literal[
+    "approval_required", "policy_restricted", "scanner_limit", "target_defect",
+    "target_access_restricted", "transport_failure", "non_passive_method",
+]
+
+
+class ResourceEvidence(BaseModel):
+    resource_type: str
+    method: str
+    url: str
+    kind: ResourceIssueKind
+    reason: str
+    count: int
+
+
+class ResourceRefusal(Blocked):
+    def __init__(self, reason: str, kind: ResourceIssueKind):
+        super().__init__(reason)
+        self.kind = kind
+
+
 class BudgetExceeded(Blocked):
     """Stop exploration without labelling a skipped page as broken."""
 
@@ -81,6 +104,8 @@ class Budget:
     byte_limit: int | None = None
     intercepts: int = 0
     cache_hits: int = 0
+    asset_retries: int = 0
+    asset_recoveries: int = 0
     cache_bytes: int = 0
     asset_cache: dict[tuple[str, str, str, bool], tuple[float, FetchResult]] = field(default_factory=dict)
 
@@ -167,6 +192,7 @@ class Network:
         self.last_activity = monotonic()
         self.dependency_suggestions: dict[str, set[str]] = {}
         self.resource_issues: dict[tuple[str, str, str], int] = {}
+        self.resource_evidence: dict[tuple[str, str, str, ResourceIssueKind, str], int] = {}
         self.document_url = str(target.url)
         self.initial_response: FetchResult | None = None
         self.document_started = False
@@ -209,14 +235,21 @@ class Network:
                 resource = "invalid resource"
             self.blocked.append(f"{reason} · {resource}")
 
-    def record_resource_issue(self, resource_type: str, raw_url: str, reason: str) -> None:
+    def record_resource_issue(
+        self, resource_type: str, method: str, raw_url: str, reason: str, kind: ResourceIssueKind,
+    ) -> None:
         try:
-            authority = origin(parse_url(raw_url))
+            parsed = parse_url(raw_url)
+            authority = origin(parsed)
+            safe_url = (authority + parsed.path)[:MAX_URL_LENGTH]
         except ValueError:
-            authority = "invalid origin"
+            authority = safe_url = "invalid origin"
         key = (resource_type, authority, reason)
         if key in self.resource_issues or len(self.resource_issues) < MAX_REQUESTS:
             self.resource_issues[key] = self.resource_issues.get(key, 0) + 1
+        evidence_key = (resource_type, method, safe_url, kind, reason)
+        if evidence_key in self.resource_evidence or len(self.resource_evidence) < MAX_REQUESTS:
+            self.resource_evidence[evidence_key] = self.resource_evidence.get(evidence_key, 0) + 1
 
     def _suggest_dependency(self, url: httpx.URL, resource_type: str | None) -> None:
         if resource_type not in DEPENDENCY_TYPES or len(self.dependency_suggestions) >= MAX_REQUESTS:
@@ -246,7 +279,10 @@ class Network:
         # Reports include only the origin. Paths, query values and fragments can contain secrets.
         if destination.scheme != "https" or destination_origin not in self.dependencies:
             self._suggest_dependency(destination, resource_type)
-            raise Blocked(f"Dependency redirect destination is outside the approved HTTPS origins · {destination_origin}")
+            raise ResourceRefusal(
+                f"Dependency redirect destination is outside the approved HTTPS origins · {destination_origin}",
+                "approval_required",
+            )
         if any(key.lower() in CREDENTIAL_QUERY_KEYS for key in destination.params):
             raise Blocked(f"Dependency redirect destination contains a credential field · {destination_origin}")
         if visited is None or len(visited) >= MAX_DEPENDENCY_REDIRECTS:
@@ -288,7 +324,7 @@ class Network:
         else:
             self.budget.intercept()
         if method not in {"GET", "HEAD"}:
-            raise Blocked("Only GET and HEAD are allowed.")
+            raise ResourceRefusal("Only GET and HEAD are allowed.", "non_passive_method")
         try:
             url = parse_url(raw_url)
         except ValueError as exc:
@@ -298,7 +334,10 @@ class Network:
             dependency = self.dependencies.get(origin(url))
             if dependency is None:
                 self._suggest_dependency(url, resource_type)
-                raise Blocked("Cross-origin request blocked. The origin was not approved for this inspection.")
+                raise ResourceRefusal(
+                    "Cross-origin request blocked. The origin was not approved for this inspection.",
+                    "approval_required" if resource_type in DEPENDENCY_TYPES else "policy_restricted",
+                )
             if resource_type not in DEPENDENCY_TYPES or self.allowed_after_load is not None:
                 raise Blocked("Only public scripts, stylesheets, fonts, images and media can use dependency origins.")
             if authorization or any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params):
@@ -322,7 +361,7 @@ class Network:
         limited_media = self.budget.request_limit is not None and resource_type == "media"
         if limited_media:
             if self.media_attempts >= MAX_MEDIA_ATTEMPTS:
-                raise Blocked("The page reached the bounded media attempt limit.")
+                raise ResourceRefusal("The page reached the bounded media attempt limit.", "scanner_limit")
             self.media_attempts += 1
             if media_range is not None:
                 match = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", media_range)
@@ -405,7 +444,7 @@ class Network:
             if limited_media and response.status_code < 400:
                 mime = headers.get("content-type", "").split(";", 1)[0].strip().lower()
                 if mime not in MEDIA_TYPES:
-                    raise Blocked("The requested media source did not return audio or video.")
+                    raise ResourceRefusal("The requested media source did not return audio or video.", "target_defect")
             if requested_range is not None and response.status_code < 400:
                 start, end = requested_range
                 content_range = response.headers.get("content-range", "")
@@ -415,7 +454,7 @@ class Network:
                     or int(match[1]) != start or not start <= int(match[2]) <= end
                     or int(match[3]) <= int(match[2])
                 ):
-                    raise Blocked("The media server did not return a valid bounded range.")
+                    raise ResourceRefusal("The media server did not return a valid bounded range.", "target_defect")
                 body_limit = int(match[2]) - start + 1
                 headers["content-range"] = content_range
                 headers["accept-ranges"] = "bytes"
@@ -426,16 +465,16 @@ class Network:
                 if not length.isdecimal() or len(length) > 12:
                     raise Blocked("Invalid response length.")
                 if int(length) > body_limit:
-                    raise Blocked("Response exceeds the byte limit.")
+                    raise ResourceRefusal("Response exceeds the byte limit.", "scanner_limit")
                 self.budget.check_size(int(length))
             body = bytearray()
             async for chunk in response.aiter_raw():
                 self.budget.charge_bytes(len(chunk))
                 if len(body) + len(chunk) > body_limit:
-                    raise Blocked("Response exceeds the byte limit.")
+                    raise ResourceRefusal("Response exceeds the byte limit.", "scanner_limit")
                 body.extend(chunk)
             if "content-range" in headers and len(body) != body_limit:
-                raise Blocked("The media range body did not match its declared length.")
+                raise ResourceRefusal("The media range body did not match its declared length.", "target_defect")
             if limited_media and response.status_code < 400:
                 self.media_chunks += 1
             result = response.status_code, headers, bytes(body)
@@ -444,7 +483,8 @@ class Network:
                 age = next((part[8:] for part in controls if re.fullmatch(r"max-age=\d{1,9}", part)), "0")
                 varied = {part.strip().lower() for part in response.headers.get("vary", "").split(",")} - {""}
                 if (
-                    "public" in controls and not controls.intersection({"private", "no-store", "no-cache"})
+                    (dependency is None or "public" in controls)
+                    and not controls.intersection({"private", "no-store", "no-cache"})
                     and not any(part.startswith(("private=", "no-cache=")) for part in controls)
                     and varied <= {"accept-encoding"} and int(age) > 0
                 ):
@@ -453,11 +493,32 @@ class Network:
 
     def _outbound(self, client: httpx.AsyncClient, method: str, url: httpx.URL, *, limited_media: bool, **kwargs):
         if limited_media and self.media_chunks >= MAX_MEDIA_CHUNKS:
-            raise Blocked("The page reached the bounded media sample limit.")
+            raise ResourceRefusal("The page reached the bounded media sample limit.", "scanner_limit")
         if self.budget.request_limit is not None:
             self.budget.check_available()
             self.budget.requests += 1
         return client.stream(method, url, **kwargs)
+
+    async def fetch_browser_asset(self, method: str, url: str, *, resource_type: str, **kwargs) -> FetchResult:
+        try:
+            return await self.fetch(method, url, resource_type=resource_type, **kwargs)
+        except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError) as exc:
+            # Retry only static anonymous GETs on a transport interruption.
+            # The new attempt repeats policy validation and charges the same budget.
+            if (
+                self.budget.request_limit is None or method != "GET" or resource_type not in CACHE_TYPES
+                or kwargs.get("authorization") or self.budget.asset_retries >= MAX_ASSET_RETRIES
+            ):
+                raise
+            self.budget.asset_retries += 1
+            try:
+                async with asyncio.timeout(1.2):
+                    result = await self.fetch(method, url, resource_type=resource_type, **kwargs)
+            except TimeoutError:
+                raise exc from None
+            if 200 <= result[0] < 300:
+                self.budget.asset_recoveries += 1
+            return result
 
     async def prepare_document(self) -> None:
         """Follow only bounded same-origin HTTP redirects before Chromium navigates."""
@@ -507,7 +568,7 @@ class Network:
                 status, headers, body = self.initial_response
                 self.initial_response = None
             elif (self.dependencies or self.observe_dependencies) and not initial:
-                status, headers, body = await self.fetch(
+                status, headers, body = await self.fetch_browser_asset(
                     request.method, request.url,
                     resource_type=request.resource_type,
                     authorization="authorization" in request.headers,
@@ -520,7 +581,10 @@ class Network:
             else:
                 status, headers, body = await self.fetch(request.method, request.url)
             if not initial and status >= 400:
-                self.record_resource_issue(request.resource_type, request.url, f"HTTP {status}")
+                self.record_resource_issue(
+                    request.resource_type, request.method, request.url, f"HTTP {status}",
+                    "target_access_restricted" if status in {401, 403, 407, 429} else "target_defect",
+                )
             if initial:
                 self.document_digest = sha256(body).digest()
         except DependencyRedirect as redirect:
@@ -539,8 +603,11 @@ class Network:
                 self.navigation_error = exc
             else:
                 self.record_resource_issue(
-                    request.resource_type, request.url,
-                    str(exc) if isinstance(exc, Blocked) else "Network request failed",
+                    request.resource_type, request.method, request.url,
+                    str(exc) if isinstance(exc, Blocked) else f"Network request failed ({type(exc).__name__})",
+                    exc.kind if isinstance(exc, ResourceRefusal) else
+                    "scanner_limit" if isinstance(exc, BudgetExceeded) else
+                    "policy_restricted" if isinstance(exc, Blocked) else "transport_failure",
                 )
             await route.abort(
                 "blockedbyclient" if isinstance(exc, Blocked) else "failed"

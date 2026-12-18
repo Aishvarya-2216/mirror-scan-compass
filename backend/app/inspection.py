@@ -34,7 +34,7 @@ from .readiness import ENTRY_WINDOW_MS, REGRESSION_OBSERVATION_MS, Rendering, ob
 from .redaction import redact_text, redact_url
 from .scan_timing import EvidenceBudget, ScanTiming, TimingEntry
 from .regression.api import RegressionSuite, build_suite
-from .network import MAX_REQUESTS, Budget, BudgetExceeded
+from .network import MAX_REQUESTS, Budget, BudgetExceeded, ResourceEvidence
 from .policy import Blocked, Target, origin
 from .scanner import HASH_ROUTE, MAX_SETTLE_MS, Device, browser_session, capture_viewport, observe, open_page
 from .staging import StagingJourney, StagingPlan, run_reviewed_journey
@@ -135,6 +135,8 @@ class Inspection(BaseModel):
     response_byte_limit: int | None = None
     intercepted_requests: int | None = None
     asset_cache_hits: int | None = None
+    asset_retries: int | None = None
+    asset_recoveries: int | None = None
 
 
 @dataclass
@@ -462,6 +464,8 @@ async def inspect_root(
         response_byte_limit=budget.byte_limit,
         intercepted_requests=budget.intercepts if budget.request_limit is not None else None,
         asset_cache_hits=budget.cache_hits if budget.request_limit is not None else None,
+        asset_retries=budget.asset_retries if budget.request_limit is not None else None,
+        asset_recoveries=budget.asset_recoveries if budget.request_limit is not None else None,
         blocked=blocked[:MAX_REQUESTS],
         limitations=list(dict.fromkeys(limitations)),
         failed_checks=failed_checks,
@@ -664,6 +668,10 @@ async def _inspect_page(
         if rendering is None and not await page.evaluate("() => !!document.body?.innerText.trim()"):
             incomplete.append("No visible text at capture. Client rendering may be incomplete.")
         if rendering is not None:
+            rendering.resource_evidence = [
+                ResourceEvidence(resource_type=resource, method=method, url=url, kind=kind, reason=reason, count=count)
+                for (resource, method, url, kind, reason), count in network.resource_evidence.items()
+            ]
             issues = [
                 f"{count} {resource} request{'s' if count > 1 else ''} from {authority} · {reason}"
                 for (resource, authority, reason), count in network.resource_issues.items()
@@ -674,10 +682,15 @@ async def _inspect_page(
                 rendering.reasons.append("See the resource evidence for additional failures.")
             if network.blocked and not issues:
                 rendering.reasons.append("The browser attempted a resource blocked by the inspection policy.")
-            if observation.status_code in {401, 407}:
+            if observation.status_code == 401:
                 rendering.disposition = "authentication_required"
                 rendering.reasons.append("The document returned an authentication-required HTTP status.")
-            elif observation.status_code in {403, 429} or network.blocked:
+            elif observation.status_code in {403, 407, 429} or (
+                network.blocked and (not rendering.resource_evidence or any(
+                    item.kind in {"approval_required", "policy_restricted", "scanner_limit", "non_passive_method"}
+                    for item in rendering.resource_evidence
+                ))
+            ):
                 if rendering.disposition != "authentication_required":
                     rendering.disposition = "policy_restricted"
             elif rendering.reasons and rendering.disposition not in {"authentication_required", "policy_restricted"}:

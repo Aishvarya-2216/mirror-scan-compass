@@ -7,7 +7,7 @@ from typing import Literal, TypedDict
 from playwright.async_api import Page
 from pydantic import BaseModel, Field
 
-from .network import Network
+from .network import Network, ResourceEvidence
 
 POLL_SECONDS = 0.15
 QUIET_SECONDS = 0.45
@@ -30,14 +30,33 @@ READINESS_SCRIPT = r"""
     const text = body?.innerText.trim() ?? '';
     const startupText = /^(loading|please wait|initiali[sz]ing|starting|preparing|checking (?:your )?session)(?:\s+(?:(?:the|your)\s+)?(?:app(?:lication)?|dashboard|workspace|session))?[\s.…!]*$/i;
     const onlyLoading = startupText.test(text);
+    // Focus readiness on rendered application content. Navigation text can
+    // appear before the main surface hydrates.
+    const surface = document.querySelector('main, [role="main"]');
+    const contentRoot = surface || body;
+    const visibleCopy = [...(contentRoot?.querySelectorAll(
+        'h1, h2, h3, p, li, td, button, [role="heading"], [role="dialog"], article, section'
+    ) || [])].slice(0, 120).filter(element => visible(element) &&
+        !element.closest('[aria-hidden="true"], [aria-busy="true"], .spinner, [role="status"]'))
+        .map(element => (element.innerText || '').trim())
+        .filter(value => value && !startupText.test(value)).slice(0, 12).join(' ').slice(0, 512);
+    const directCopy = Array.from(contentRoot?.childNodes || [])
+        .filter(node => node.nodeType === Node.TEXT_NODE)
+        .map(node => node.textContent.trim()).join(' ').slice(0, 512);
+    const contentCopy = visibleCopy || (surface ? directCopy : text.slice(0, 512));
+    const hasText = Boolean(contentCopy && !startupText.test(contentCopy) && (!surface || visible(surface)));
     const loadingStatus = /^(loading\b|please wait\b|signing in\b|checking (?:your )?session\b)/i;
     const marker = [...document.querySelectorAll(
         '[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow]), .loading, ' +
-        '.loading-screen, .splash-screen, .spinner, [data-loading="true"], [data-skeleton], [role="status"]'
+        '.loading-screen, .splash-screen, .spinner, [data-loading="true"], [data-skeleton], ' +
+        '[data-state="loading"], [role="status"]'
     )].slice(0, 64).some(element => visible(element) &&
         (element.getAttribute('role') !== 'status' || loadingStatus.test(element.textContent.trim())));
-    const visibleMedia = [...document.querySelectorAll('img, video, canvas, svg')]
-        .slice(0, 64).filter(element => visible(element) &&
+    const visibleMedia = [...(contentRoot?.querySelectorAll('img, video, canvas, svg') || [])]
+        .slice(0, 64).filter(element => visible(element) && !element.closest('nav') &&
+            (!element.matches('svg') || (
+                element.getBoundingClientRect().width >= 32 && element.getBoundingClientRect().height >= 32
+            )) &&
             (!element.matches('img') || element.naturalWidth > 0) &&
             (!element.matches('video') || element.readyState >= 2) &&
             !element.closest('[aria-busy="true"], .spinner, [role="progressbar"], [role="status"]')).length;
@@ -60,10 +79,11 @@ READINESS_SCRIPT = r"""
         authentication_required: authPrompt,
         executable_scripts: Array.from(document.scripts).slice(0, 64).some(script =>
             !script.type || script.type === "module" || /^(?:text|application)\/(?:java|ecma)script$/i.test(script.type)),
-        content: (!onlyLoading && Boolean(text)) || visibleMedia > 0,
+        content: hasText || visibleMedia > 0,
+        content_kind: hasText ? "visible_text" : visibleMedia > 0 ? "visible_media" : "none",
         parsing: document.readyState === 'loading',
         fontsPending: document.fonts.status === 'loading',
-        signature: [text.length, text.slice(0, 256), text.slice(-256), visibleMedia],
+        signature: [contentCopy.length, contentCopy.slice(0, 256), contentCopy.slice(-256), visibleMedia],
         loadEvent: navigation?.loadEventEnd > 0 ? Math.round(navigation.loadEventEnd) : null,
         domContentLoaded: navigation?.domContentLoadedEventEnd > 0
             ? Math.round(navigation.domContentLoadedEventEnd) : null,
@@ -76,6 +96,7 @@ READINESS_SCRIPT = r"""
 class ReadinessSample(TypedDict):
     loading: bool
     content: bool
+    content_kind: Literal["visible_text", "visible_media", "none"]
     parsing: bool
     fontsPending: bool
     signature: list[int | str] | None
@@ -95,12 +116,14 @@ class Rendering(BaseModel):
     access_challenge: bool = False
     disposition: Literal["rendered", "authentication_required", "policy_restricted", "incomplete"] = "incomplete"
     content_visible: bool = False
+    content_kind: Literal["visible_text", "visible_media", "none"] = "none"
     quiet_ms: int | None = None
     observed_busy_ms: int | None = None
     sampled_title: str = Field(default="", exclude=True)
     dom_content_loaded_ms: int | None = None
     first_contentful_paint_ms: int | None = None
     load_event_ms: int | None
+    resource_evidence: list[ResourceEvidence] = Field(default_factory=list)
     reasons: list[str]
 
 
@@ -111,7 +134,7 @@ async def observe_rendering(
     deadline = started + window_ms / 1000
     stable_since: float | None = None
     sample: ReadinessSample = {
-        "loading": False, "content": False, "parsing": True, "fontsPending": False,
+        "loading": False, "content": False, "content_kind": "none", "parsing": True, "fontsPending": False,
         "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
         "access_challenge": False, "authentication_required": False, "title": "", "executable_scripts": False,
     }
@@ -182,6 +205,7 @@ async def observe_rendering(
             "rendered" if quiet_ms is not None and not reasons else "incomplete"
         ),
         content_visible=bool(sample["content"] and not sample["loading"]),
+        content_kind=sample.get("content_kind", "none") if not sample["loading"] else "none",
         access_challenge=bool(sample["access_challenge"]),
         quiet_ms=quiet_ms,
         sampled_title=sample["title"],

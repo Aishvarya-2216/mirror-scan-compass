@@ -1025,6 +1025,16 @@ function DynamicRegistryPanel({
   );
 }
 
+const resourceOutcome = {
+  approval_required: "Origin approval required",
+  policy_restricted: "Policy restriction",
+  scanner_limit: "Scanner resource limit",
+  target_defect: "Target resource defect",
+  target_access_restricted: "Target access restricted",
+  transport_failure: "Transport failure",
+  non_passive_method: "Non-passive method blocked",
+};
+
 function InspectionReport({ report }: { report: Inspection }) {
   const { page, blocked, findings, limitations } = report;
   const image = pngDataUrl(report.screenshot_base64);
@@ -1044,6 +1054,11 @@ function InspectionReport({ report }: { report: Inspection }) {
   const route = routes?.find((entry) => entry.url === node);
   const routeImage = route?.screenshot_jpeg;
   const accessibility = node === page.url ? report.accessibility : route?.accessibility;
+  const observedResourceEvidence =
+    (node === page.url ? report.rendering : route?.rendering)?.resource_evidence ?? [];
+  const documentErrors = [page, ...(routes ?? []).map((entry) => entry.page)].filter(
+    (entry) => entry.status_code >= 400 && ![401, 403, 407, 429].includes(entry.status_code),
+  );
   const selectedImage =
     routeImage && /^[a-z0-9+/]+=*$/i.test(routeImage)
       ? `data:image/jpeg;base64,${routeImage}`
@@ -1096,6 +1111,18 @@ function InspectionReport({ report }: { report: Inspection }) {
           {report.coverage.limits.length > 0 &&
             ` · stopped by ${report.coverage.limits.join(", ")}`}
         </p>
+      )}
+      {documentErrors.length > 0 && (
+        <details>
+          <summary>Target document errors ({documentErrors.length})</summary>
+          <ul>
+            {documentErrors.map((entry) => (
+              <li key={entry.url}>
+                HTTP {entry.status_code} · {entry.url}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {report.staging_journey && (
         <details>
@@ -1292,6 +1319,19 @@ function InspectionReport({ report }: { report: Inspection }) {
             </p>
           ))}
         </div>
+      )}
+      {observedResourceEvidence.length > 0 && (
+        <details>
+          <summary>Selected route resource evidence ({observedResourceEvidence.length})</summary>
+          <ul className="space-y-1">
+            {observedResourceEvidence.map((issue, index) => (
+              <li key={index}>
+                {resourceOutcome[issue.kind]} · {issue.method} {issue.url} · {issue.reason}
+                {issue.count > 1 && ` · ${issue.count} attempts`}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {report.suite && (
         <>

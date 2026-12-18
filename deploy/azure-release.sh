@@ -4,8 +4,8 @@ set -euo pipefail
 
 operation=${1:-}
 expected=${2:-}
-[[ $operation == deploy || $operation == verify || $operation == rollback ]] || {
-  echo "Usage: $0 deploy|verify|rollback FULL_REVIEWED_SHA" >&2
+[[ $operation == deploy || $operation == verify || $operation == smoke || $operation == rollback ]] || {
+  echo "Usage: $0 deploy|verify|smoke|rollback FULL_REVIEWED_SHA" >&2
   exit 2
 }
 [[ $expected =~ ^[0-9a-f]{40}$ ]] || { echo "Supply the full reviewed release SHA." >&2; exit 2; }
@@ -27,7 +27,7 @@ cd "$1"
 operation=$2
 expected=$3
 docker info --format 'Docker server {{.ServerVersion}}'
-if [[ $operation != verify ]]; then
+if [[ $operation == deploy || $operation == rollback ]]; then
   test -z "$(git status --porcelain --untracked-files=normal)"
   previous=$(cat .mirror-release)
   printf 'Previous release %s\n' "$previous"
@@ -50,6 +50,30 @@ for service in gateway web scanner egress-proxy; do
 done
 bash deploy/stack.sh exec -T scanner python - < deploy/check_dynamic.py
 printf 'Verified private dynamic release %s\n' "$expected"
+if [[ $operation == smoke ]]; then
+  umask 077
+  evidence=$(mktemp -d /tmp/mirror-live-smoke.XXXXXXXX)
+  driver=$(bash deploy/stack.sh exec -T scanner mktemp -d /tmp/mirror-live-driver.XXXXXXXX)
+  [[ $driver =~ ^/tmp/mirror-live-driver\.[A-Za-z0-9]+$ ]]
+  trap 'bash deploy/stack.sh exec -T scanner rm -rf -- "$driver"' EXIT
+  for file in scan.py suite.py live.py authorized-compatibility.json; do
+    bash deploy/stack.sh exec -T scanner sh -c 'cat > "$1"' sh "$driver/$file" < "deploy/benchmark/$file"
+  done
+  bash deploy/stack.sh exec -T scanner python "$driver/live.py" "$driver/authorized-compatibility.json" \
+    --owner-permission --existing-only > "$evidence/live.json"
+  printf 'Private live evidence saved to %s/live.json\n' "$evidence"
+  python3 - "$evidence/live.json" <<'SMOKE'
+import json
+import sys
+sys.path.insert(0, "deploy/benchmark")
+from score_live import release_gates, score
+metrics = score(json.load(open(sys.argv[1])))
+gates = release_gates(metrics)
+metrics.pop("entries")
+print(json.dumps({"gates": gates, "metrics": metrics}, indent=2))
+raise SystemExit(not all(gates.values()))
+SMOKE
+fi
 OPERATE
 
 systemctl is-active mirror.service

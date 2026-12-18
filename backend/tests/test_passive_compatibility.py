@@ -20,7 +20,7 @@ async def test_local_denials_do_not_starve_approved_rendering_and_cache_is_scope
 
     async def respond(request):
         calls.append(request.url.path)
-        return httpx.Response(200, headers={"Content-Type": "text/javascript", "Cache-Control": "public, max-age=90"},
+        return httpx.Response(200, headers={"Content-Type": "text/javascript", "Cache-Control": "max-age=90"},
                               stream=httpx.ByteStream(b"// fixture"))
 
     origin = "https://held-out.example"
@@ -188,3 +188,27 @@ async def test_chromium_reaches_a_large_valid_source_after_an_html_media_fallbac
     finally:
         await asyncio.to_thread(server.shutdown)
         server.server_close()
+
+
+@pytest.mark.anyio
+async def test_bounded_retry_recovers_static_transport_but_never_retries_post():
+    calls = []
+
+    async def respond(request):
+        calls.append(request.method)
+        if len(calls) == 1:
+            raise httpx.ReadError("Control fixture interruption", request=request)
+        return httpx.Response(200, stream=httpx.ByteStream(b"fixture script"))
+
+    target = Target(httpx.URL("https://held-out.example"), IPv4Address("192.0.0.10"))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        budget = Budget(request_limit=40)
+        network = Network(target, client, budget, observe_dependencies=True)
+        url = str(target.url.join("/app.js"))
+        assert (await network.fetch_browser_asset("GET", url, resource_type="script"))[0] == 200
+        assert calls == ["GET", "GET"] and budget.requests == 2
+        assert budget.asset_retries == budget.asset_recoveries == 1
+        with pytest.raises(Blocked, match="Only GET and HEAD") as blocked:
+            await network.fetch_browser_asset("POST", url, resource_type="xhr")
+        assert blocked.value.kind == "non_passive_method"
+        assert calls == ["GET", "GET"]

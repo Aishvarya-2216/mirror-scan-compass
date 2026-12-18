@@ -196,7 +196,7 @@ vm_name="${MIRROR_AZURE_VM_NAME:?Set the existing VM name}"
 mirrorshell() (
   operation=$1
   sha=$2
-  case "$operation" in deploy|verify|rollback) ;; *) exit 2 ;; esac
+  case "$operation" in deploy|verify|smoke|rollback) ;; *) exit 2 ;; esac
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 2
   payload=$(mktemp)
   trap 'rm -f -- "$payload"' EXIT
@@ -210,6 +210,7 @@ mirrorshell() (
 
 mirrorshell deploy "$candidate_sha"
 mirrorshell verify "$candidate_sha"
+mirrorshell smoke "$candidate_sha"
 ```
 
 To roll back and verify the restored SHA, run the following commands with the same VM settings.
@@ -220,3 +221,7 @@ mirrorshell verify "$rollback_sha"
 ```
 
 The wrapper uses the owner and supplementary Docker group declared in `mirror.service` for Git and Docker. It requires a clean checkout, checks that the selected SHA is in the history of `main`, and verifies all four running image tags, the private scanner safety checks, systemd and Tailscale Serve. It uses the existing Compose project and the release script's rollback path.
+
+The smoke command checks the same four authorized sites and five entry URLs using the active Azure scanner and the exact origin approvals in the reviewed manifest. It reuses matching active registrations and reports missing registrations as failures, preserving existing registry entries. It saves raw evidence in a private temporary directory owned by the deployment user and reports the live gates in RunShellScript output. It records ordinary scan history and applies the existing scan rate limit.
+
+The compatibility PR has a measured live release hold. Use the full reviewed **merged** SHA only after that hold is cleared. The PR head is an evidence reference until it is reviewed and merged.

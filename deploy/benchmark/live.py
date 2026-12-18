@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import base64
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import httpx
 from scan import image_ok, memory, sample_memory
 
 
-def observe(report):
+def observe(report, evidence_directory=None):
     root = {"page": report["page"], "rendering": report.get("rendering"), "accessibility": report.get("accessibility")}
     pages = []
     for index, item in enumerate([root, *(report.get("routes") or [])]):
@@ -22,30 +23,61 @@ def observe(report):
         audit = item.get("accessibility") or {}
         image = item.get("screenshot_jpeg") if index else report.get("screenshot_base64")
         signature = b"\xff\xd8\xff" if index else b"\x89PNG\r\n\x1a\n"
-        # Keep the live artifacts evidence-focused. Screenshots stay in the private API report.
-        pages.append({"url": page["url"], "http_status": page["status_code"], "title": page["title"],
-                      "rendering": render, "screenshot_captured": image_ok(image, signature),
-                      "screenshot_bytes": len(base64.b64decode(image)) if image_ok(image, signature) else 0,
+        screenshot = base64.b64decode(image) if image_ok(image, signature) else None
+        filename = None
+        if screenshot and evidence_directory:
+            evidence_directory.mkdir(parents=True, exist_ok=True)
+            filename = f"{index}.{'jpg' if index else 'png'}"
+            (evidence_directory / filename).write_bytes(screenshot)
+        pages.append({"url": page["url"], "route_url": item.get("url", page["url"]),
+                      "http_status": page["status_code"], "title": page["title"],
+                      "rendering": render, "screenshot_captured": bool(screenshot),
+                      "screenshot_file": f"{evidence_directory.name}/{filename}" if filename else None,
+                      "screenshot_bytes": len(screenshot) if screenshot else 0,
+                      "screenshot_sha256": sha256(screenshot).hexdigest() if screenshot else None,
                       "accessibility": audit.get("status"), "accessibility_reason": audit.get("reason"),
                       "failed_requests": page["failed_requests"], "javascript_error_count": len(page["javascript_errors"])})
     return {key: report.get(key) for key in (
         "coverage", "graph", "dependency_suggestions", "approved_dependency_origins", "blocked", "limitations",
         "failed_checks", "requests_used", "response_bytes", "timings",
-    )} | {"pages": pages}
+        "request_limit", "response_byte_limit", "intercepted_requests", "asset_cache_hits", "asset_retries", "asset_recoveries",
+    )} | {"pages": pages, "findings": [
+        {key: finding[key] for key in ("url", "category", "title", "verification", "fingerprint")}
+        for finding in report.get("findings", [])
+    ]}
 
 
-async def run(manifest):
+async def run(manifest, repetitions=1, screenshots=None, existing_only=False):
     token = os.environ["MIRROR_SERVICE_TOKEN"]
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8765", timeout=70, trust_env=False,
                                  headers={"Authorization": f"Bearer {token}"}) as api:
+        existing = {}
+        if existing_only:
+            registry = await api.get("/api/v1/registry/websites")
+            registry.raise_for_status()
+            existing = {entry["canonical_url"]: entry["id"] for entry in registry.json()
+                        if entry["verification_status"] not in {"revoked", "expired"}}
         output = []
-        for entry in manifest:
+        targets = [(round_number, entry) for round_number in range(1, repetitions + 1) for entry in manifest]
+        for index, (round_number, entry) in enumerate(targets):
             url = entry["url"]
-            registered = await api.post("/api/v1/registry/register", json={"url": url})
+            registration_status = None
+            if existing_only:
+                site_id = existing.get(url)
+            else:
+                registered = await api.post("/api/v1/registry/register", json={"url": url})
+                registration_status = registered.status_code
+                site_id = registered.json()["id"] if registered.is_success else None
             approved = entry.get("approved_dependencies", [])
-            row = {"target": url, "registration_status": registered.status_code, "approved_dependencies": approved}
-            if registered.is_success:
-                payload = {"id": registered.json()["id"], "permission_confirmed": True, "device": "desktop",
+            row = {
+                "target": url, "repetition": round_number, "registration_status": registration_status,
+                "approved_dependencies": approved,
+            }
+            evidence_directory = screenshots / f"scan-{index + 1:02d}" if screenshots else None
+            if existing_only and site_id is None:
+                row["error"] = "No active matching registration. The production registry was not modified."
+            if site_id is not None:
+                payload = {"id": site_id, "permission_confirmed": True, "device": "desktop",
                            "max_pages": 4, "max_depth": 1, "render_wait_ms": 12_000, "check_accessibility": True,
                            "generate_tests": False, "dependency_origins": approved, "dependencies_confirmed": bool(approved)}
                 row["scan_settings"] = {key: payload[key] for key in ("max_pages", "max_depth", "render_wait_ms", "device", "check_accessibility")}
@@ -55,8 +87,8 @@ async def run(manifest):
                 try:
                     result = await api.post("/api/v1/registry/inspect", json=payload)
                     row["api_status"] = result.status_code
-                    row["observation"] = observe(result.json()) if result.is_success else result.json()
-                except httpx.HTTPError as exc:
+                    row["observation"] = observe(result.json(), evidence_directory) if result.is_success else result.json()
+                except (httpx.HTTPError, ValueError) as exc:
                     row["error"] = type(exc).__name__
                 finally:
                     task.cancel()
@@ -65,7 +97,8 @@ async def run(manifest):
                 row["scanner_peak_bytes"] = max(samples, default=memory())
             output.append(row)
             # A single request runs at a time. Space out site inspections and stay below the scanner quota.
-            await asyncio.sleep(15)
+            if index + 1 < len(targets):
+                await asyncio.sleep(15)
         return output
 
 
@@ -73,5 +106,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--owner-permission", action="store_true", required=True)
+    parser.add_argument("--repetitions", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--existing-only", action="store_true")
     arguments = parser.parse_args()
-    print(json.dumps(asyncio.run(run(json.loads(arguments.manifest.read_text()))), indent=2))
+    if arguments.screenshots:
+        arguments.screenshots.mkdir(parents=True, exist_ok=True)
+    print(json.dumps(asyncio.run(run(
+        json.loads(arguments.manifest.read_text()), arguments.repetitions, arguments.screenshots,
+        arguments.existing_only,
+    )), indent=2))

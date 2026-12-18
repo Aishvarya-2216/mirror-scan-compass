@@ -687,6 +687,11 @@ const inspectionAccessibilitySchema = z.object({
 
 const renderingDispositionSchema = z.enum(["rendered", "authentication_required", "policy_restricted", "incomplete"]).optional();
 
+const resourceEvidenceSchema = z.object({
+  resource_type: z.string(), method: z.string(), url: z.string(), reason: z.string(), count: z.number(),
+  kind: z.enum(["approval_required", "policy_restricted", "scanner_limit", "target_defect",
+    "target_access_restricted", "transport_failure", "non_passive_method"]),
+});
 const inspectionSchema = z.object({
   page: pageObservationSchema,
   graph: navigationGraphSchema,
@@ -719,7 +724,7 @@ const inspectionSchema = z.object({
     requests: z.number().optional(), response_bytes: z.number().optional(),
     rendering: z.object({
       status: z.enum(["settled", "partial", "incomplete"]), reasons: z.array(z.string()),
-      disposition: renderingDispositionSchema, content_visible: z.boolean().optional(),
+      disposition: renderingDispositionSchema, content_visible: z.boolean().optional(), resource_evidence: z.array(resourceEvidenceSchema).optional(),
       waited_ms: z.number(),
     }).nullable(),
   })).optional(),
@@ -738,7 +743,7 @@ const inspectionSchema = z.object({
   dependency_suggestions: z.array(z.object({ origin: z.string(), resource_types: z.array(z.string()) })).optional(),
   rendering: z.object({
     status: z.enum(["settled", "partial", "incomplete"]),
-    disposition: renderingDispositionSchema, content_visible: z.boolean().optional(),
+    disposition: renderingDispositionSchema, content_visible: z.boolean().optional(), resource_evidence: z.array(resourceEvidenceSchema).optional(),
     waited_ms: z.number().int().nonnegative(),
     timed_out: z.boolean().optional(),
     quiet_ms: z.number().int().nonnegative().nullable().optional(),
