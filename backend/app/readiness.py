@@ -24,8 +24,7 @@ READINESS_SCRIPT = r"""
         return rect.width > 0 && rect.height > 0 &&
             rect.bottom > 0 && rect.right > 0 &&
             rect.top < window.innerHeight && rect.left < window.innerWidth &&
-            getComputedStyle(element).visibility === 'visible' &&
-            getComputedStyle(element).opacity !== '0';
+            element.checkVisibility({opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true});
     };
     const surface = document.querySelector('main, [role="main"]');
     const text = (surface || body)?.innerText.trim() ?? '';
@@ -40,16 +39,20 @@ READINESS_SCRIPT = r"""
     // Focus readiness on rendered application content. Navigation text can
     // appear before the main surface hydrates.
     const contentRoot = surface || body;
+    const pageChrome = 'nav, [role="navigation"], [role="banner"], [role="contentinfo"]' +
+        (surface ? '' : ', header, footer');
+    const decoration = pageChrome + ', [aria-hidden="true"], [aria-busy="true"], .spinner, [role="status"]';
     const visibleCopy = [...(contentRoot?.querySelectorAll(
-        'h1, h2, h3, p, li, td, button, [role="heading"]'
+        'h1, h2, h3, p, li, td, button, label, figcaption, [role="heading"]'
     ) || [])].slice(0, 40).filter(element => visible(element) &&
-        !element.closest('[aria-hidden="true"], [aria-busy="true"], .spinner, [role="status"]'))
+        !element.closest(decoration))
         .map(element => (element.innerText || '').trim())
         .filter(value => value && !startupText.test(value)).slice(0, 12).join(' ').slice(0, 512);
     const directCopy = Array.from(contentRoot?.childNodes || [])
         .filter(node => node.nodeType === Node.TEXT_NODE)
         .map(node => node.textContent.trim()).join(' ').slice(0, 512);
-    const contentCopy = visibleCopy || (surface ? directCopy : text.slice(0, 512));
+    const chromeIsPresent = !surface && Boolean(body?.querySelector(pageChrome));
+    const contentCopy = visibleCopy || directCopy || (!surface && !chromeIsPresent ? text.slice(0, 512) : '');
     const hasText = Boolean(contentCopy && !startupText.test(contentCopy) && (!surface || visible(surface)));
     const loadingStatus = /^(loading\b|please wait\b|signing in\b|checking (?:your )?session\b)/i;
     const marker = [...document.querySelectorAll(
@@ -59,8 +62,9 @@ READINESS_SCRIPT = r"""
     )].slice(0, 64).some(element => visible(element) &&
         (element.getAttribute('role') !== 'status' || loadingStatus.test(element.textContent.trim())));
     const visibleMedia = [...(contentRoot?.querySelectorAll('img, video, canvas, svg') || [])]
-        .slice(0, 64).filter(element => visible(element) && !element.closest('nav') &&
-            (!element.matches('svg') || (
+        .slice(0, 64).filter(element => visible(element) && !element.closest(decoration) &&
+            (!element.matches('svg, canvas') || (
+                (element.getAttribute('aria-label') || element.getAttribute('aria-labelledby') || element.querySelector('title')) &&
                 element.getBoundingClientRect().width >= 32 && element.getBoundingClientRect().height >= 32
             )) &&
             (!element.matches('img') || element.naturalWidth > 0) &&

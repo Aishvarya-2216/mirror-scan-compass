@@ -49,7 +49,30 @@ def observe(report, evidence_directory=None):
     ]}
 
 
-async def run(manifest, repetitions=1, screenshots=None, existing_only=False):
+async def inspect(api, payload, evidence_directory):
+    row = {}
+    resume_token = None
+    samples = []
+    task = asyncio.create_task(sample_memory(samples))
+    began = monotonic()
+    try:
+        result = await api.post("/api/v1/registry/inspect", json=payload)
+        row["api_status"] = result.status_code
+        report = result.json()
+        row["observation"] = observe(report, evidence_directory) if result.is_success else report
+        if result.is_success and "pages" in (report.get("coverage") or {}).get("limits", []):
+            resume_token = report.get("resume_token")
+    except (httpx.HTTPError, ValueError) as exc:
+        row["error"] = type(exc).__name__
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    row["duration_ms"] = round((monotonic() - began) * 1000)
+    row["scanner_peak_bytes"] = max(samples, default=memory())
+    return row, resume_token
+
+
+async def run(manifest, repetitions=1, screenshots=None, existing_only=False, continue_limited=False):
     token = os.environ["MIRROR_SERVICE_TOKEN"]
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8765", timeout=70, trust_env=False,
                                  headers={"Authorization": f"Bearer {token}"}) as api:
@@ -83,20 +106,15 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False):
                            "max_pages": 4, "max_depth": 1, "render_wait_ms": 12_000, "check_accessibility": True,
                            "generate_tests": False, "dependency_origins": approved, "dependencies_confirmed": bool(approved)}
                 row["scan_settings"] = {key: payload[key] for key in ("max_pages", "max_depth", "render_wait_ms", "device", "check_accessibility")}
-                samples = []
-                task = asyncio.create_task(sample_memory(samples))
-                began = monotonic()
-                try:
-                    result = await api.post("/api/v1/registry/inspect", json=payload)
-                    row["api_status"] = result.status_code
-                    row["observation"] = observe(result.json(), evidence_directory) if result.is_success else result.json()
-                except (httpx.HTTPError, ValueError) as exc:
-                    row["error"] = type(exc).__name__
-                finally:
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
-                row["duration_ms"] = round((monotonic() - began) * 1000)
-                row["scanner_peak_bytes"] = max(samples, default=memory())
+                result, resume_token = await inspect(api, payload, evidence_directory)
+                row.update(result)
+                if continue_limited and resume_token and round_number == repetitions:
+                    # Retain the primary profile's metrics. A single optional
+                    # continuation inspects its authorized frontier separately.
+                    await asyncio.sleep(15)
+                    continuation_dir = screenshots / f"scan-{index + 1:02d}-continuation" if screenshots else None
+                    continuation, _ = await inspect(api, payload | {"resume_token": resume_token}, continuation_dir)
+                    row["continuation"] = continuation
             output.append(row)
             # A single request runs at a time. Space out site inspections and stay below the scanner quota.
             if index + 1 < len(targets):
@@ -111,10 +129,11 @@ if __name__ == "__main__":
     parser.add_argument("--repetitions", type=int, choices=(1, 2), default=1)
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--existing-only", action="store_true")
+    parser.add_argument("--continue-limited", action="store_true", help="Resume page-limited scans once in the last round.")
     arguments = parser.parse_args()
     if arguments.screenshots:
         arguments.screenshots.mkdir(parents=True, exist_ok=True)
     print(json.dumps(asyncio.run(run(
         json.loads(arguments.manifest.read_text()), arguments.repetitions, arguments.screenshots,
-        arguments.existing_only,
+        arguments.existing_only, arguments.continue_limited,
     )), indent=2))

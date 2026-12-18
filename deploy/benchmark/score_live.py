@@ -82,6 +82,10 @@ def score(attempts):
             unobserved = sum(node["url"] not in observed for node in graph)
         else:
             unobserved = max(0, len(graph) - len(pages))
+        if not pages and not graph:
+            # The requested entry itself is known even if registration,
+            # navigation or the API failed before producing discovery evidence.
+            unobserved = 1
         totals["eligible_pages"] += unobserved
         totals["unobserved_routes"] += unobserved
 
@@ -165,17 +169,24 @@ def audit_labelled_urls(attempts, labels):
             url = label["url"]
             if label["kind"] == "document_status":
                 predicted = any(page["url"] == url and page["http_status"] == 404 for page in pages)
+                observed = any(page["url"] == url for page in pages)
             else:
                 predicted = any(
                     issue["url"] == url and issue["kind"] == "target_defect"
                     for page in pages for issue in page["rendering"].get("resource_evidence", [])
                 ) or f"The requested media source did not return audio or video. · {url}" in (report.get("blocked") or [])
+                observed = any(page["url"] == label["target"] for page in pages)
             positive = label["independent_defect"]
-            result = "tp" if positive and predicted else "fn" if positive else "fp" if predicted else "tn"
+            if positive:
+                result = "tp" if predicted else "fn"
+            elif predicted:
+                result = "fp"
+            else:
+                result = "tn" if observed else "unobserved_negative"
             decisions.append({"url": url, "repetition": row.get("repetition", 1), "result": result})
     totals = Counter(decision["result"] for decision in decisions)
     tp, fp, fn = (totals[key] for key in ("tp", "fp", "fn"))
-    return {"tp": tp, "fp": fp, "fn": fn, "tn": totals["tn"],
+    return {"tp": tp, "fp": fp, "fn": fn, "tn": totals["tn"], "unobserved_negatives": totals["unobserved_negative"],
             "precision": ratio(tp, tp + fp)["rate"], "recall": ratio(tp, tp + fn)["rate"],
             "f1": ratio(2 * tp, 2 * tp + fp + fn)["rate"], "decisions": decisions}
 
@@ -201,7 +212,7 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--independent-labels", type=Path)
-    parser.add_argument("--enforce", action="store_true", help="Fail the candidate if either live release target is missed.")
+    parser.add_argument("--enforce", action="store_true", help="Fail the candidate if any configured live gate is missed.")
     options = parser.parse_args()
     phases = {key: json.loads(getattr(options, key).read_text()) for key in ("baseline", "candidate")}
     for phase, rows in phases.items():

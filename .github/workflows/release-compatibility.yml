@@ -65,14 +65,24 @@ jobs:
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/suite.py' < deploy/benchmark/suite.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < deploy/benchmark/authorized-compatibility.json
-          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence > "$RUNNER_TEMP/live.json"
+          extra=()
+          if [[ "${{ matrix.phase }}" == candidate ]]; then extra+=(--continue-limited); fi
+          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
           "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
+      - name: Preserve sanitized scan stage timings
+        if: always()
+        run: |
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" \
+            logs --no-color --no-log-prefix scanner 2>/dev/null | \
+            sed -n '/^dynamic_scan_timing {/p' > "$RUNNER_TEMP/scan-timings.log"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: always()
         with:
           name: authorized-live-${{ matrix.phase }}
           path: |
             ${{ runner.temp }}/live.json
             ${{ runner.temp }}/screenshots.tar.gz
+            ${{ runner.temp }}/scan-timings.log
           retention-days: 7
           if-no-files-found: error
       - name: Evaluate live release gates

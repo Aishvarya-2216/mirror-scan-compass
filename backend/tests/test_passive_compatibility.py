@@ -75,6 +75,10 @@ async def test_media_only_delivers_a_valid_bounded_range():
     ("<main class=splash-screen style='height:100vh'>Preparing your application</main>", "incomplete", False),
     ("<main><svg width=64 height=64></svg>Loading InventoryHub...</main>", "incomplete", False),
     ("<main><h1>InventoryHub</h1><p>100%</p><p>Finalizing setup...</p></main>", "incomplete", False),
+    ("<header><h1>InventoryHub</h1><nav><button>Dashboard</button></nav></header>"
+     "<main><canvas width=900 height=500></canvas></main>", "incomplete", False),
+    ("<header><nav><button>Dashboard</button></nav></header>"
+     "<main><div style='opacity:0'><h1>Inventory ready</h1></div></main>", "incomplete", False),
     ("<main id=app aria-busy=true>Loading</main><script>setTimeout(() => {"
      "const app = document.querySelector('#app'); app.removeAttribute('aria-busy');"
      "app.innerHTML = '<h1>Inventory ready</h1><p>Visible application content</p>'; }, 550);</script>",
