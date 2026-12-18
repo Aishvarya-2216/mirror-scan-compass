@@ -1,7 +1,37 @@
 [
-  {"url": "https://aishvarya-2216.github.io/mirror-scan-compass/"},
-  {"url": "https://expense-ai-zy2n.vercel.app/"},
-  {"url": "https://sen-tinal-malware-detection-app.vercel.app/"},
-  {"url": "https://splitsetgo.vercel.app/"},
-  {"url": "https://splitsetgo.vercel.app/dashboard"}
+  {
+    "url": "https://aishvarya-2216.github.io/mirror-scan-compass/"
+  },
+  {
+    "url": "https://expense-ai-zy2n.vercel.app/",
+    "approved_dependencies": [
+      "https://comic-snipe-29.clerk.accounts.dev",
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
+    ]
+  },
+  {
+    "url": "https://sen-tinal-malware-detection-app.vercel.app/",
+    "approved_dependencies": [
+      "https://feasible-snipe-81.clerk.accounts.dev",
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
+    ]
+  },
+  {
+    "url": "https://splitsetgo.vercel.app/",
+    "approved_dependencies": [
+      "https://neutral-caiman-24.clerk.accounts.dev",
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
+    ]
+  },
+  {
+    "url": "https://splitsetgo.vercel.app/dashboard",
+    "approved_dependencies": [
+      "https://neutral-caiman-24.clerk.accounts.dev",
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
+    ]
+  }
 ]
