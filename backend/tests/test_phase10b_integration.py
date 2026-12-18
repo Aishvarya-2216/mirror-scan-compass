@@ -434,13 +434,24 @@ class _FixtureHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self) -> None:
-        if self.path == "/redirect":
+        redirects = {"/redirect": "/details.html", "/catalog": "/catalog/home?tab=main"}
+        if self.path in redirects:
             self.send_response(302)
-            self.send_header("Location", "/details.html")
+            self.send_header("Location", redirects[self.path])
             self.end_headers()
             return
-        body = INDEX_HTML if self.path == "/" else DETAILS_HTML if self.path == "/details.html" else b"nf"
-        self.send_response(200 if self.path in {"/", "/details.html"} else 404)
+        documents = {
+            "/": INDEX_HTML,
+            "/details.html": DETAILS_HTML,
+            "/catalog/home?tab=main": b'<title>Catalog</title><a href="/catalog/section">Section</a>',
+            "/catalog/section": (
+                b'<title>Section</title><a href="/catalog/home?tab=main">Overview</a>'
+                b'<a href="/catalog/home?tab=featured">Featured</a>'
+            ),
+            "/catalog/home?tab=featured": b"<title>Featured</title><p>Featured items</p>",
+        }
+        body = documents.get(self.path, b"nf")
+        self.send_response(200 if self.path in documents else 404)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -709,6 +720,34 @@ def test_following_a_same_origin_document_redirect_renders_the_final_page() -> N
         assert report.requests_used == 2
         assert report.suite is None
         assert report.unsupported_checks == ["To export a test, inspect the final entry URL directly."]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_redirected_entry_backlink_uses_same_route_across_crawl_batches() -> None:
+    from app.inspection import CrawlCheckpoint, inspect_root
+
+    server, fixture_origin = _start_fixture()
+    target = Target(parse_url(fixture_origin + "/catalog"), ipaddress.IPv4Address("127.0.0.1"))
+    async def run() -> None:
+        checkpoint = CrawlCheckpoint()
+        settings = dict(
+            follow_redirects=True, follow_links=True, adaptive_rendering=True,
+            max_depth=2, checkpoint=checkpoint,
+        )
+        first = await inspect_root(target, max_pages=1, **settings)
+        assert first.coverage.visited_pages == 1 and checkpoint.has_pending
+        final = await inspect_root(target, max_pages=2, **settings)
+        assert final.coverage.complete and not checkpoint.has_pending
+        assert [(node.url.removeprefix(fixture_origin), node.depth) for node in final.graph.nodes] == [
+            ("/catalog/home?tab=main", 0),
+            ("/catalog/section", 1),
+            ("/catalog/home?tab=featured", 2),
+        ]
+
+    try:
+        asyncio.run(run())
     finally:
         server.shutdown()
         server.server_close()

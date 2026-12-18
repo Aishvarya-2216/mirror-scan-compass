@@ -130,6 +130,7 @@ class CrawlCheckpoint:
     report: Inspection | None = None
     nodes: dict[str, Node] = field(default_factory=dict)
     paths: dict[str, list[str]] = field(default_factory=dict)
+    entry_document: str | None = None
     truncated_graph: bool = False
 
     @property
@@ -206,7 +207,7 @@ async def inspect_root(
 
     def record_links(source: str, links: list[str]) -> None:
         for link in links:
-            if link == start:
+            if link == start or link == checkpoint.entry_document:
                 continue
             if link not in nodes:
                 if len(nodes) >= MAX_DISCOVERED_ROUTES:
@@ -225,7 +226,7 @@ async def inspect_root(
             journey, accessibility = previous.staging_journey, previous.accessibility
             root_image = previous.screenshot_base64
         else:
-            observation, screenshot, root_findings, rendering, journey, accessibility = await _inspect_page(
+            observation, screenshot, root_findings, rendering, journey, accessibility, entry_document = await _inspect_page(
                 browser, target, budget, mobile, [], limitations, unsupported_checks, blocked,
                 follow_redirects, adaptive_rendering, dependencies, render_wait_ms, suggestions,
                 staging_plan=staging_plan, resumed=resumed,
@@ -241,6 +242,9 @@ async def inspect_root(
                 limitations.append("The entry screenshot was unavailable within the evidence budget.")
             findings.update((finding.fingerprint, finding) for finding in root_findings)
             candidates.append((start, observation, root_findings))
+            # The validated document address is the entry route too. Keep its exact
+            # identity for later batches; report labels can contain redacted queries.
+            checkpoint.entry_document = entry_document
             root_restricted = observation.status_code in ACCESS_RESTRICTED_STATUS or bool(rendering and rendering.access_challenge)
             nodes[start] = Node(
                 url=observation.url, depth=0, status_code=observation.status_code,
@@ -289,7 +293,7 @@ async def inspect_root(
                     if available < 1:
                         raise TimeoutError
                     child = Target(target.check_request(link), target.address)
-                    details, image, child_findings, child_rendering, _, child_audit = await _inspect_page(
+                    details, image, child_findings, child_rendering, _, child_audit, _ = await _inspect_page(
                         browser, child, budget, mobile, [nodes[item].url for item in paths[link][:-1]],
                         limitations, unsupported_checks, blocked, follow_redirects, adaptive_rendering,
                         dependencies, min(render_wait_ms, max(500, int(available * 1000))),
@@ -478,7 +482,7 @@ async def verify_passive(
             raise TimeoutError
         async with asyncio.timeout(min(8.0, remaining)):
             await resumed.wait()
-            page, _, findings, rendering, _, _ = await _inspect_page(
+            page, _, findings, rendering, _, _, _ = await _inspect_page(
                 browser, target, budget, mobile, [], [], [], [], follow_redirects, True,
                 dependencies, render_wait_ms, {}, device=device, capture_screenshot=False, regression_observation=True,
                 timing=timing,
@@ -523,7 +527,7 @@ async def _inspect_page(
     timing: ScanTiming | None = None, evidence_deadline: float | None = None,
 ) -> tuple[
     PageObservation, bytes | None, list[BugFinding], Rendering | None,
-    StagingJourney | None, AccessibilityAudit | None,
+    StagingJourney | None, AccessibilityAudit | None, str | None,
 ]:
     async with open_page(
         browser, target, budget, mobile=mobile, dependencies=dependencies,
@@ -583,7 +587,7 @@ async def _inspect_page(
                 status="incomplete", waited_ms=0, timed_out=True, load_event_ms=None, reasons=[reason],
             )
             blocked.extend(network.blocked)
-            return observation, None, [], rendering, None, None
+            return observation, None, [], rendering, None, None, None
         screenshot = None
         if capture_screenshot:
             try:
@@ -713,4 +717,4 @@ async def _inspect_page(
                 accessibility = AccessibilityAudit(
                     status="inconclusive", reason="Accessibility evidence exceeded the browser evidence budget.",
                 )
-        return observation, screenshot, findings, rendering, journey, accessibility
+        return observation, screenshot, findings, rendering, journey, accessibility, document
