@@ -32,6 +32,7 @@ MEDIA_CHUNK_BYTES = 512 * 1024
 MAX_CACHE_BYTES = 512 * 1024
 CACHE_TYPES = frozenset({'script', 'stylesheet', 'font'})
 MAX_MEDIA_CHUNKS = 4
+MAX_MEDIA_ATTEMPTS = 8
 MEDIA_TYPES = frozenset({"video/mp4", "video/webm", "video/ogg", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/webm"})
 DEPENDENCY_TYPES = {
     "script": frozenset({
@@ -160,6 +161,7 @@ class Network:
         self.connections = asyncio.Semaphore(MAX_CONNECTIONS)
         self.media_connection = asyncio.Semaphore(1)
         self.media_chunks = 0
+        self.media_attempts = 0
         self.active_routes: set[asyncio.Task[None]] = set()
         self.closed = False
         self.last_activity = monotonic()
@@ -317,10 +319,11 @@ class Network:
         address = dependency.target.address if dependency else self.target.address
         request_headers = {"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"}
         requested_range: tuple[int, int] | None = None
-        if self.budget.request_limit is not None and resource_type == "media":
-            if self.media_chunks >= MAX_MEDIA_CHUNKS:
-                raise Blocked("The page reached the bounded media sample limit.")
-            self.media_chunks += 1
+        limited_media = self.budget.request_limit is not None and resource_type == "media"
+        if limited_media:
+            if self.media_attempts >= MAX_MEDIA_ATTEMPTS:
+                raise Blocked("The page reached the bounded media attempt limit.")
+            self.media_attempts += 1
             if media_range is not None:
                 match = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", media_range)
                 if match is None or method != "GET":
@@ -356,6 +359,7 @@ class Network:
             client,
             method,
             request_url,
+            limited_media=limited_media,
             headers=request_headers,
             extensions=extensions,
             follow_redirects=False,
@@ -398,6 +402,10 @@ class Network:
                 headers.update(self._dependency_headers(response, cors_origin, cors_required))
                 headers["x-content-type-options"] = "nosniff"
             body_limit = MAX_RESOURCE_BYTES
+            if limited_media and response.status_code < 400:
+                mime = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                if mime not in MEDIA_TYPES:
+                    raise Blocked("The requested media source did not return audio or video.")
             if requested_range is not None and response.status_code < 400:
                 start, end = requested_range
                 content_range = response.headers.get("content-range", "")
@@ -406,7 +414,6 @@ class Network:
                     response.status_code != 206 or match is None
                     or int(match[1]) != start or not start <= int(match[2]) <= end
                     or int(match[3]) <= int(match[2])
-                    or headers.get("content-type", "").split(";", 1)[0].strip().lower() not in MEDIA_TYPES
                 ):
                     raise Blocked("The media server did not return a valid bounded range.")
                 body_limit = int(match[2]) - start + 1
@@ -429,6 +436,8 @@ class Network:
                 body.extend(chunk)
             if "content-range" in headers and len(body) != body_limit:
                 raise Blocked("The media range body did not match its declared length.")
+            if limited_media and response.status_code < 400:
+                self.media_chunks += 1
             result = response.status_code, headers, bytes(body)
             if cache_key and response.status_code == 200 and "set-cookie" not in response.headers:
                 controls = {part.strip().lower() for part in response.headers.get("cache-control", "").split(",")}
@@ -442,7 +451,9 @@ class Network:
                     self.budget.remember_asset(cache_key, result, min(int(age), 60))
             return result
 
-    def _outbound(self, client: httpx.AsyncClient, method: str, url: httpx.URL, **kwargs):
+    def _outbound(self, client: httpx.AsyncClient, method: str, url: httpx.URL, *, limited_media: bool, **kwargs):
+        if limited_media and self.media_chunks >= MAX_MEDIA_CHUNKS:
+            raise Blocked("The page reached the bounded media sample limit.")
         if self.budget.request_limit is not None:
             self.budget.check_available()
             self.budget.requests += 1

@@ -2,7 +2,7 @@ name: Authorized release compatibility
 
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -28,7 +28,7 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
-        phase: [baseline, candidate]
+        phase: ${{ fromJSON(github.event_name == 'pull_request' && github.event.action == 'synchronize' && '["candidate"]' || '["baseline", "candidate"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

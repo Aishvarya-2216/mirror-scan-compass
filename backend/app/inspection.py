@@ -710,18 +710,23 @@ async def _inspect_page(
         }
         repeated: set[str] = set()
         if adaptive_rendering and rendering and rendering.status == "settled" and not access_blocked and control_candidates:
-            try:
-                async with evidence.stage("control_revalidation") if evidence else asyncio.timeout(0.8):
-                    await asyncio.sleep(0.2)
-                    repeat = await capture_signals(page, observation, device=device)
-                    if repeat.loading and not repeat.loading.pending:
-                        repeated = {
-                            finding.fingerprint for finding in
-                            engine.run(DetectionInput(page=repeat, persona="crawler", path=path)).findings
-                            if finding.verification == VerificationStatus.confirmed
-                        }
-            except TimeoutError:
-                pass
+            allowance = min(0.8, evidence.available() * 0.2) if evidence else 0.8
+            if allowance >= 0.35:
+                # Spend only a small share of the remaining budget so the
+                # independent accessibility audit still has time to run.
+                try:
+                    async with asyncio.timeout(allowance):
+                        async with timing.stage("control_revalidation") if timing else nullcontext():
+                            await asyncio.sleep(0.2)
+                            repeat = await capture_signals(page, observation, device=device)
+                            if repeat.loading and not repeat.loading.pending:
+                                repeated = {
+                                    finding.fingerprint for finding in
+                                    engine.run(DetectionInput(page=repeat, persona="crawler", path=path)).findings
+                                    if finding.verification == VerificationStatus.confirmed
+                                }
+                except TimeoutError:
+                    pass
             for finding in findings:
                 if finding.fingerprint not in control_candidates:
                     continue
