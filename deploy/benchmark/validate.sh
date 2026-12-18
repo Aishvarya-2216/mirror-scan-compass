@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT
 unset MIRROR_OWNER MIRROR_PASSWORD_HASH MIRROR_GATEWAY_KEY MIRROR_SERVICE_TOKEN MIRROR_ORIGIN MIRROR_RELEASE
-unset BENCHMARK_SRC BENCHMARK_TLS BENCHMARK_BUNDLES
+unset BENCHMARK_SRC BENCHMARK_TLS
 # Stage a read-only copy so benchmark files and mounted assets do not need changes on the host.
 mkdir -p "$scratch/tls" "$scratch/frameworks" "$(dirname -- "$output")"
 chmod 0711 "$scratch"
@@ -46,12 +46,13 @@ mkdir "$scratch/driver"
 cp "$src"/{suite,site,scan}.py "$scratch/driver/"
 chmod 0755 "$scratch/driver"
 chmod 0444 "$scratch/driver/"*.py
+mv "$scratch/frameworks/dist" "$scratch/driver/bundles"
+mv "$scratch/tls" "$scratch/driver/tls"
 (
   umask 077
   {
     printf 'MIRROR_OWNER=benchmark\nMIRROR_ORIGIN=http://127.0.0.1:3400\nMIRROR_RELEASE=%s\n' "$project"
-    printf 'BENCHMARK_SRC=%s\nBENCHMARK_TLS=%s\nBENCHMARK_BUNDLES=%s\n' \
-      "$scratch/driver" "$scratch/tls" "$scratch/frameworks/dist"
+    printf 'BENCHMARK_SRC=%s\nBENCHMARK_TLS=%s\n' "$scratch/driver" "$scratch/driver/tls"
     for key in MIRROR_PASSWORD_HASH MIRROR_GATEWAY_KEY MIRROR_SERVICE_TOKEN; do
       printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
     done

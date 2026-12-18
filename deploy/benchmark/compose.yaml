@@ -21,8 +21,6 @@ services:
     security_opt: [no-new-privileges:true]
     volumes:
       - ${BENCHMARK_SRC:?benchmark directory}:/benchmark:ro
-      - ${BENCHMARK_TLS:?fixture TLS directory}:/benchmark/tls:ro
-      - ${BENCHMARK_BUNDLES:?fixture bundles}:/benchmark/bundles:ro
     networks:
       fixture-outbound:
         ipv4_address: 192.0.0.10
