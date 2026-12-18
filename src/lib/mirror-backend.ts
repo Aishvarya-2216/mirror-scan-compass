@@ -207,9 +207,10 @@ const DYNAMIC_RENDER_DEFAULT_MS = 4500;
 // The scanner reserves cleanup within its deadline. Keep an additional 5s on
 // the web hop for transmitting and parsing the evidence, including partial reports.
 function dynamicInspectionTimeout({ render_wait_ms = DYNAMIC_RENDER_DEFAULT_MS, max_pages = 3,
-  max_depth = 1, check_accessibility = false }: DynamicInspectionInput) {
+  max_depth = 1, check_accessibility = false, continuation_pages = 0, staging_confirmed = false }: DynamicInspectionInput) {
   const renderExtra = Math.max(0, render_wait_ms - DYNAMIC_RENDER_DEFAULT_MS);
-  const routeExtra = max_depth > 0 ? 2500 * (max_pages - 1) : 0;
+  const totalPages = Math.min(8, max_pages + (staging_confirmed ? 0 : continuation_pages));
+  const routeExtra = max_depth > 0 ? 2500 * (totalPages - 1) : 0;
   return LIVE_TIMEOUT_MS + renderExtra + routeExtra + (check_accessibility ? 4000 : 0);
 }
 const DEMO_TIMEOUT_MS = 100_000; // backend allows a demonstration 180s
@@ -692,6 +693,7 @@ const resourceEvidenceSchema = z.object({
   kind: z.enum(["approval_required", "policy_restricted", "scanner_limit", "target_defect",
     "target_access_restricted", "transport_failure", "non_passive_method"]),
 });
+const browserModeSchema = z.enum(["passive", "real_browser", "authenticated"]);
 const inspectionSchema = z.object({
   page: pageObservationSchema,
   graph: navigationGraphSchema,
@@ -709,6 +711,7 @@ const inspectionSchema = z.object({
   unsupported_checks: z.array(z.string()).optional(),
   approved_dependency_origins: z.array(z.string()).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  browser_mode: browserModeSchema.optional(),
   reproduction: z.array(z.object({
     finding_id: z.string(), status: z.enum(["reproduced", "not_reproduced", "inconclusive"]),
     reason: z.string(),
@@ -873,6 +876,9 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   request_limit: z.number().int().min(40).max(120).optional(),
   response_byte_limit: z.number().int().min(8 * 1024 * 1024).max(24 * 1024 * 1024).optional(),
   staging_confirmed: z.boolean().optional(),
+  browser_mode: browserModeSchema.optional(),
+  browser_session_confirmed: z.boolean().optional(),
+  continuation_pages: z.number().int().min(0).max(4).optional(),
   resume_token: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
   check_accessibility: z.boolean().optional(),

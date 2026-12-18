@@ -23,6 +23,7 @@ from playwright.async_api import (
 from playwright.async_api import Error as BrowserError
 
 from .asset_routes import intercept_chromium
+from .browser_state import BrowserState
 from .egress_proxy import PROXY_LIFETIME_SECONDS, scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
 from .network import MAX_CONNECTIONS, Budget, DependencyClient, Network
@@ -237,7 +238,8 @@ async def browser_session(target: Target, *, timing: ScanTiming | None = None) -
 
 async def strip_cookie(request: httpx.Request) -> None:
     # httpx maintains its own cookie jar even when Chromium gets no Set-Cookie.
-    request.headers.pop("cookie", None)
+    if request.extensions.get("mirror_session_cookie") is not True:
+        request.headers.pop("cookie", None)
 
 
 def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
@@ -275,6 +277,7 @@ async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
     dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
     device: Device | None = None, timing: ScanTiming | None = None,
+    browser_state: BrowserState | None = None,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
     device = device or ("mobile" if mobile else "desktop")
@@ -299,6 +302,7 @@ async def open_page(
             network = Network(
                 target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
                 observe_dependencies=observe_dependencies, primary_scope=primary,
+                browser_state=browser_state,
             )
             stack.push_async_callback(network.close)
             context.set_default_timeout(10_000)

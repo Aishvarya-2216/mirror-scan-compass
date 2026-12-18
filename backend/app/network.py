@@ -15,6 +15,7 @@ from playwright.async_api import Route, WebSocketRoute
 from pydantic import BaseModel
 
 from .asset_routes import ChromiumRoute, DependencyRedirect, RedirectHop, request_key
+from .browser_state import BrowserState
 from .models import MAX_URL_LENGTH
 from .policy import Blocked, Target, origin, parse_url
 from .redaction import SENSITIVE_QUERY_KEYS
@@ -174,6 +175,7 @@ class Network:
         observe_dependencies: bool = False,
         dependencies: dict[str, DependencyClient] | None = None,
         primary_scope: DependencyClient | None = None,
+        browser_state: BrowserState | None = None,
     ):
         self.target = target
         self.client = client
@@ -183,6 +185,7 @@ class Network:
         self.primary_scope = primary_scope
         self.dependencies = dependencies or {}
         self.observe_dependencies = observe_dependencies
+        self.browser_state = browser_state
         self.connections = asyncio.Semaphore(MAX_CONNECTIONS)
         self.media_connection = asyncio.Semaphore(1)
         self.media_chunks = 0
@@ -357,6 +360,9 @@ class Network:
         client_scope = scope.connection_client(fresh=fresh_transport) if scope else nullcontext(self.client)
         address = dependency.target.address if dependency else self.target.address
         request_headers = {"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"}
+        session_cookie = self.browser_state.cookie_header(url) if self.browser_state and not dependency else None
+        if session_cookie:
+            request_headers["Cookie"] = session_cookie
         requested_range: tuple[int, int] | None = None
         limited_media = self.budget.request_limit is not None and resource_type == "media"
         if limited_media:
@@ -381,6 +387,7 @@ class Network:
         if (
             self.budget.request_limit is not None and method == "GET" and resource_type in CACHE_TYPES
             and not authorization and self.allowed_after_load is None
+            and (self.browser_state is None or dependency is not None)
             and not any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params)
         ):
             assert resource_type is not None
@@ -393,6 +400,8 @@ class Network:
         else:
             request_url = url.copy_with(host=str(address))
             extensions = {"sni_hostname": url.raw_host.decode("ascii")}
+        if session_cookie:
+            extensions = {**(extensions or {}), "mirror_session_cookie": True}
         media_slot = self.media_connection if resource_type == "media" else nullcontext()
         async with media_slot, self.connections, client_scope as client, self._outbound(
             client,
@@ -403,6 +412,8 @@ class Network:
             extensions=extensions,
             follow_redirects=False,
         ) as response:
+            if self.browser_state is not None and not dependency:
+                self.browser_state.receive(url, response)
             if 300 <= response.status_code < 400:
                 if dependency:
                     assert resource_type is not None
@@ -507,6 +518,7 @@ class Network:
             # The new attempt repeats policy validation and charges the same budget.
             if (
                 self.budget.request_limit is None or method != "GET" or resource_type not in CACHE_TYPES
+                or (self.browser_state is not None and origin(httpx.URL(url)) == self.browser_state.origin)
                 or kwargs.get("authorization") or self.budget.asset_retries >= MAX_ASSET_RETRIES
             ):
                 raise

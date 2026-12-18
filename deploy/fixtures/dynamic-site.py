@@ -4,6 +4,7 @@ import json
 import ssl
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 FIXTURE_HOST = "catalog.mirror-test.example"
@@ -11,6 +12,15 @@ FIXTURE_ADDRESS = "192.0.0.10"
 
 
 class Handler(BaseHTTPRequestHandler):
+    bootstrap_posts = 0
+
+    def do_POST(self):
+        if self.headers.get("Host") == FIXTURE_HOST and self.path == "/v1/dev_browser":
+            type(self).bootstrap_posts += 1
+            self.send_payload("application/json", '{"id":"disposable-fixture-device"}')
+        else:
+            self.send_error(405)
+
     def do_GET(self):
         parsed = urlsplit(self.path)
         if parsed.path == "/resolve":
@@ -30,7 +40,24 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/.well-known/mirror-verification.txt":
-            self.send_payload("text/plain", "mirror-verify=controlled-fixture\n")
+            challenge = Path("/dynamic-test/tls/verify.txt")
+            expected = challenge.read_text().strip() if challenge.exists() else ""
+            self.send_payload("text/plain", (expected or "mirror-verify=controlled-fixture") + "\n")
+            return
+        if parsed.path == "/session/data":
+            if "fixture_visitor=anonymous" not in self.headers.get("Cookie", ""):
+                self.send_error(401)
+                return
+            self.send_payload("text/plain", "Anonymous session ready")
+            return
+        if parsed.path == "/session/status":
+            self.send_payload("application/json", json.dumps({"bootstrap_posts": self.bootstrap_posts}))
+            return
+        if parsed.path == "/session/private":
+            if "fixture_account=disposable" not in self.headers.get("Cookie", ""):
+                self.send_error(401)
+                return
+            self.send_payload("text/html", "<title>Disposable account</title><main><h1>Test inventory</h1></main>")
             return
         if parsed.path == "/late.js":
             self.send_payload("text/javascript", """
@@ -51,6 +78,23 @@ class Handler(BaseHTTPRequestHandler):
               }, 1700);</script>""",
             "/details": "<title>Details</title><h1>Details</h1>",
             "/more": "<title>More</title><h1>More</h1>",
+            "/session": """<title>Initializing</title><main aria-busy="true">Loading</main>
+                <script>fetch('/session/data').then(response => {
+                    if (!response.ok) return;
+                    const main = document.querySelector('main');
+                    main.removeAttribute('aria-busy');
+                    main.innerHTML = '<h1>Anonymous session ready</h1><a href="/session/linked">Inventory</a>';
+                    document.title = 'Anonymous session ready';
+                });</script>""",
+            "/session/linked": "<title>Shared browser state</title><main><h1>Inventory</h1></main>",
+            "/session/blocked": """<title>Blocked development bootstrap</title>
+                <main><h1>Development bootstrap diagnostic</h1></main>
+                <script>
+                  fetch('/v1/dev_browser', {method: 'POST'}).catch(() => {}).then(async () => {
+                    const state = await (await fetch('/session/status')).json();
+                    document.title = 'Bootstrap requests: ' + state.bootstrap_posts;
+                  });
+                </script>""",
             "/slow": """<title>Slow resource</title><h1>Slow resource</h1><progress></progress>
                 <script>setTimeout(() => {
                     const script = document.createElement('script');
@@ -66,13 +110,19 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path not in pages:
             self.send_error(404)
             return
-        self.send_payload("text/html", "<!doctype html>" + pages[parsed.path])
+        if parsed.path == "/session/linked" and "fixture_visitor=anonymous" not in self.headers.get("Cookie", ""):
+            self.send_error(401)
+            return
+        cookie = "fixture_visitor=anonymous; Secure; HttpOnly; Path=/" if parsed.path == "/session" else None
+        self.send_payload("text/html", "<!doctype html>" + pages[parsed.path], cookie=cookie)
 
-    def send_payload(self, mime, payload):
+    def send_payload(self, mime, payload, cookie=None):
         data = payload.encode()
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         try:
             self.wfile.write(data)

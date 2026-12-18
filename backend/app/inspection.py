@@ -13,6 +13,7 @@ from playwright.async_api import Browser, Error as BrowserError, TimeoutError as
 from pydantic import BaseModel, Field
 
 from .accessibility import AccessibilityAudit, audit_accessibility
+from .browser_state import BrowserMode, BrowserState
 from .crawler import document_url
 from .detection.engine import default_engine
 from .detection.models import (
@@ -128,6 +129,7 @@ class Inspection(BaseModel):
     staging_journey: StagingJourney | None = None
     accessibility: AccessibilityAudit | None = None
     device: Device = "desktop"
+    browser_mode: BrowserMode = "passive"
     reproduction: list[Reproduction] = Field(default_factory=list)
     routes: list[RouteEvidence] = Field(default_factory=list)
     resume_token: str | None = None
@@ -192,6 +194,7 @@ async def inspect_root(
     checkpoint: CrawlCheckpoint | None = None,
     timing: ScanTiming | None = None,
     budget: Budget | None = None,
+    browser_state: BrowserState | None = None,
 ) -> Inspection:
     device = device or ("mobile" if mobile else "desktop")
     if timing is not None:
@@ -250,7 +253,7 @@ async def inspect_root(
                 follow_redirects, adaptive_rendering, dependencies, render_wait_ms, suggestions,
                 staging_plan=staging_plan, resumed=resumed,
                 device=device, check_accessibility=check_accessibility, regression_observation=generate_tests,
-                timing=timing,
+                timing=timing, browser_state=browser_state,
                 evidence_deadline=(
                     timing.work_deadline - min((page_limit - 1) * 2.5, timing.available() * 0.3)
                     if timing and depth_limit > 0 else deadline
@@ -319,7 +322,7 @@ async def inspect_root(
                         dependencies, min(render_wait_ms, max(500, int(available * 1000))),
                         suggestions, device=device, check_accessibility=check_accessibility,
                         capture_screenshot=image_bytes < MAX_CRAWL_IMAGE_BYTES,
-                        regression_observation=generate_tests, timing=timing,
+                        regression_observation=generate_tests, timing=timing, browser_state=browser_state,
                         evidence_deadline=route_deadline - 0.35,
                     )
             except BudgetExceeded:
@@ -553,13 +556,14 @@ async def _inspect_page(
     device: Device = "desktop", check_accessibility: bool = False,
     capture_screenshot: bool = True, regression_observation: bool = False,
     timing: ScanTiming | None = None, evidence_deadline: float | None = None,
+    browser_state: BrowserState | None = None,
 ) -> tuple[
     PageObservation, bytes | None, list[BugFinding], Rendering | None,
     StagingJourney | None, AccessibilityAudit | None, str | None,
 ]:
     async with open_page(
         browser, target, budget, mobile=mobile, dependencies=dependencies,
-        observe_dependencies=adaptive_rendering, device=device, timing=timing,
+        observe_dependencies=adaptive_rendering, device=device, timing=timing, browser_state=browser_state,
     ) as (page, network):
         rendering: Rendering | None = None
         evidence_limits: list[str] | None = [] if timing else None

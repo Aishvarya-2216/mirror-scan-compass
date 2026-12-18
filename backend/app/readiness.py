@@ -70,7 +70,8 @@ READINESS_SCRIPT = r"""
                 element.getBoundingClientRect().width >= 32 && element.getBoundingClientRect().height >= 32
             )) &&
             (!element.matches('img') || element.naturalWidth > 0) &&
-            (!element.matches('video') || element.readyState >= 2) &&
+            (!element.matches('video') || (element.readyState >= 2 &&
+                Boolean(element.getAttribute('aria-label') || element.getAttribute('aria-labelledby') || element.controls))) &&
             !element.closest('[aria-busy="true"], .spinner, [role="progressbar"], [role="status"]')).length;
     const largeAnimatedSurface = [...document.querySelectorAll('canvas, video')].slice(0, 24)
         .some(element => {

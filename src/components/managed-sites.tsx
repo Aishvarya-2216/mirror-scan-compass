@@ -319,6 +319,9 @@ function DynamicRegistryPanel({
   const [maxPages, setMaxPages] = useState(3);
   const [maxDepth, setMaxDepth] = useState(1);
   const [staging, setStaging] = useState(false);
+  const [browserMode, setBrowserMode] = useState<NonNullable<DynamicInspectionInput["browser_mode"]>>("passive");
+  const [browserSessionConfirmed, setBrowserSessionConfirmed] = useState(false);
+  const [continuationPages, setContinuationPages] = useState(2);
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [checkAccessibility, setCheckAccessibility] = useState(false);
   const [runningSite, setRunningSite] = useState<string | null>(null);
@@ -417,6 +420,7 @@ function DynamicRegistryPanel({
     setRunningSite(data.id);
     setPaused(false);
     setStaging(false);
+    setBrowserSessionConfirmed(false);
     setPermission(false);
     setDependencyText("");
     setDependenciesConfirmed(false);
@@ -429,7 +433,7 @@ function DynamicRegistryPanel({
     if (signal.aborted) return;
     if (res.ok) {
       onInspect(res.data);
-      if (!data.staging_confirmed) {
+      if (!data.staging_confirmed && (!data.browser_mode || data.browser_mode === "passive")) {
         const { resume_token: _token, ...passive } = data;
         setLastPassive(passive);
         // Show prior exact origins for review when a redirect or stylesheet
@@ -451,12 +455,15 @@ function DynamicRegistryPanel({
   }
 
   function inspectWebsite(website: DynamicWebsite, signal: AbortSignal, quick = false) {
+    const selectedMode = quick ? "passive" : browserMode;
     return inspect(
       {
         id: website.id,
         mobile: viewport === "mobile",
-        generate_tests: generate,
+        generate_tests: selectedMode === "passive" && generate,
         permission_confirmed: permission,
+        ...(selectedMode !== "passive" ? { browser_mode: selectedMode, browser_session_confirmed: browserSessionConfirmed } : {}),
+        ...(!quick && continuationPages ? { continuation_pages: continuationPages } : {}),
         ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
         ...(viewport === "tablet" ? { device: "tablet" as const } : {}),
         ...(checkAccessibility ? { check_accessibility: true } : {}),
@@ -468,7 +475,7 @@ function DynamicRegistryPanel({
         ...(resourceBudget === "extended"
           ? { request_limit: 120, response_byte_limit: 24 * 1024 * 1024 }
           : {}),
-        ...(!quick && staging && website.verification_status === "verified"
+        ...(!quick && selectedMode === "passive" && staging && website.verification_status === "verified"
           ? { staging_confirmed: true }
           : {}),
         ...(!quick && dependencyOrigins.length > 0
@@ -743,7 +750,31 @@ function DynamicRegistryPanel({
       )}
       {enabled && (
         <details className="space-y-2">
-          <summary className="cursor-pointer text-xs font-medium">Crawl limits</summary>
+          <summary className="cursor-pointer text-xs font-medium">Scan mode and crawl limits</summary>
+          <label className="block text-xs">
+            Browser mode{" "}
+            <select value={browserMode} disabled={busy} onChange={(event) => {
+              const selected = event.target.value;
+              if (selected === "passive" || selected === "real_browser" || selected === "authenticated") {
+                setBrowserMode(selected);
+                setBrowserSessionConfirmed(false);
+                setStaging(false);
+              }
+            }}>
+              <option value="passive">Passive Scan</option>
+              <option value="real_browser">Real Browser Scan</option>
+              <option value="authenticated">Authenticated Scan</option>
+            </select>
+          </label>
+          {browserMode !== "passive" && (
+            <label className="flex min-h-11 items-center gap-2 text-xs">
+              <input type="checkbox" checked={browserSessionConfirmed} disabled={busy}
+                onChange={(event) => setBrowserSessionConfirmed(event.target.checked)} />
+              {browserMode === "authenticated"
+                ? "Authorize the operator-provisioned disposable test session on this verified site"
+                : "Authorize first-party session cookies for this scan"}
+            </label>
+          )}
           <div className="flex flex-wrap gap-3">
             <label className="text-xs">
               Page limit
@@ -755,6 +786,13 @@ function DynamicRegistryPanel({
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((limit) => (
                   <option key={limit}>{limit}</option>
                 ))}
+              </select>
+            </label>
+            <label className="text-xs">
+              Automatic continuation pages{" "}
+              <select value={continuationPages} disabled={busy || staging || maxDepth === 0}
+                onChange={(event) => setContinuationPages(Number(event.target.value))}>
+                {[0, 1, 2, 3, 4].map((limit) => <option key={limit}>{limit}</option>)}
               </select>
             </label>
             <label className="text-xs">
@@ -770,7 +808,7 @@ function DynamicRegistryPanel({
               </select>
             </label>
           </div>
-          {websites.some((website) => website.verification_status === "verified") && (
+          {browserMode === "passive" && websites.some((website) => website.verification_status === "verified") && (
             <label className="flex min-h-11 items-center gap-2 text-xs">
               <input
                 type="checkbox"
@@ -985,7 +1023,8 @@ function DynamicRegistryPanel({
                         (dependencyOrigins.length > 0 && !dependenciesConfirmed) ||
                         w.verification_status === "expired" ||
                         !permission ||
-                        (w.verification_status !== "verified" && staging)
+                        (w.verification_status !== "verified" && (staging || browserMode === "authenticated")) ||
+                        (browserMode !== "passive" && !browserSessionConfirmed)
                       }
                       onClick={() => void run((signal) => inspectWebsite(w, signal))}
                     >
