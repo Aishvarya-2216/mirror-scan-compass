@@ -1,5 +1,7 @@
 # MIRROR live compatibility and release gate
 
+This comparison predates the exact dependency approvals. [Approved-origin live reruns and release gates](approved-live-followup.md)
+
 **The 96% live release gate remains unmet.** The candidate completed 0 of 5 eligible live scans. One of 9 eligible pages returned HTTP 2xx, showed visible application content, and settled. All nine screenshots and axe audits completed. Authentication-required pages would be grouped explicitly. None were verified in this run, so none were removed from the eligible denominator.
 
 ## Authorized live before and after

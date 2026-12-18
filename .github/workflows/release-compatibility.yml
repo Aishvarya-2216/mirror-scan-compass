@@ -1,8 +1,6 @@
 name: Authorized release compatibility
 
 on:
-  pull_request:
-    types: [synchronize]
   workflow_dispatch:
     inputs:
       owner_permission:
@@ -20,18 +18,17 @@ concurrency:
 
 jobs:
   live:
-    if: inputs.owner_permission || (github.event.pull_request.number == 21 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/production-compatibility')
+    if: inputs.owner_permission
     runs-on: ubuntu-24.04
     timeout-minutes: 14
     strategy:
       max-parallel: 1
       fail-fast: false
       matrix:
-        phase: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate"]' || '["baseline", "candidate"]') }}
+        phase: [baseline, candidate]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: matrix.phase == 'baseline'

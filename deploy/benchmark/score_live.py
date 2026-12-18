@@ -159,6 +159,8 @@ def score(attempts):
 
 def audit_labelled_urls(attempts, labels):
     """Score only the independently checked document and resource URLs."""
+    if not any("findings" in (row.get("observation") or {}) for row in attempts):
+        return None
     decisions = []
     for row in attempts:
         report = row.get("observation") or {}
@@ -168,8 +170,12 @@ def audit_labelled_urls(attempts, labels):
                 continue
             url = label["url"]
             if label["kind"] == "document_status":
-                predicted = any(page["url"] == url and page["http_status"] == 404 for page in pages)
                 observed = any(page["url"] == url for page in pages)
+                predicted = any(
+                    finding["url"] == url and finding["verification"] == "confirmed"
+                    and finding["category"] in {"broken_link", "http_error"}
+                    for finding in report.get("findings", [])
+                )
             else:
                 predicted = any(
                     issue["url"] == url and issue["kind"] == "target_defect"
