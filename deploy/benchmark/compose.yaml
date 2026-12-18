@@ -1,0 +1,40 @@
+# Controlled benchmark only. The scanner, proxy and gateway use the release images.
+services:
+  gateway:
+    ports: !reset []
+  scanner:
+    volumes:
+      - ${BENCHMARK_TLS:?fixture TLS directory}/cert.pem:/usr/local/lib/python3.12/site-packages/certifi/cacert.pem:ro
+      - ${BENCHMARK_SRC:?benchmark directory}:/benchmark:ro
+  egress-proxy:
+    extra_hosts: [dns.google:192.0.0.10]
+    networks:
+      fixture-outbound: {}
+    depends_on:
+      benchmark-fixture:
+        condition: service_healthy
+  benchmark-fixture:
+    image: mirror-scanner:${MIRROR_RELEASE:?release image tag}
+    command: ["python", "/benchmark/site.py"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ${BENCHMARK_SRC:?benchmark directory}:/benchmark:ro
+      - ${BENCHMARK_TLS:?fixture TLS directory}:/benchmark/tls:ro
+      - ${BENCHMARK_BUNDLES:?fixture bundles}:/benchmark/bundles:ro
+    networks:
+      fixture-outbound:
+        ipv4_address: 192.0.0.10
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 443), 2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 12
+
+networks:
+  fixture-outbound:
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.0.0.8/29
