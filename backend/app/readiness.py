@@ -30,7 +30,13 @@ READINESS_SCRIPT = r"""
     const surface = document.querySelector('main, [role="main"]');
     const text = (surface || body)?.innerText.trim() ?? '';
     const startupText = /^(loading|please wait|initiali[sz]ing|starting|preparing|checking (?:your )?session)(?:\s+(?:(?:the|your)\s+)?(?:app(?:lication)?|dashboard|workspace|session))?[\s.…!]*$/i;
-    const onlyLoading = startupText.test(text);
+    const startupMessage = /^(?:(?:loading|initiali[sz]ing|starting|preparing)(?:\s+[\p{L}\p{N}_-]+){0,4}|finali[sz]ing setup)[\s.:]*(?:\.{2,}|…)$/iu;
+    const lines = text.length <= 180 ? text.split(/\n+/).map(value => value.trim()).filter(Boolean) : [];
+    const onlyLoading = startupText.test(text) || (
+        lines.length > 0 && lines.length <= 5 && lines.some(value => startupMessage.test(value)) &&
+        ![...((surface || body)?.querySelectorAll('a[href], button, input, select, textarea') || [])]
+            .slice(0, 24).some(visible)
+    );
     // Focus readiness on rendered application content. Navigation text can
     // appear before the main surface hydrates.
     const contentRoot = surface || body;

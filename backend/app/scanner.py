@@ -13,6 +13,7 @@ import httpx
 from anyio import CancelScope
 from playwright.async_api import (
     Browser,
+    CDPSession,
     Page,
     Request,
     Response,
@@ -311,6 +312,34 @@ async def open_page(
         yield page, network
 
 
+async def capture_compositor_frame(session: CDPSession, viewport: ViewportSize) -> str | None:
+    """Read one live frame from a busy compositor without forcing a repaint."""
+    frame: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+    def accept(event: dict[str, Any]) -> None:
+        if not frame.done() and (data := event.get("data")) and isinstance(data, str):
+            frame.set_result(data)
+
+    session.on("Page.screencastFrame", accept)
+    try:
+        async with asyncio.timeout(1.25):
+            await session.send("Page.startScreencast", {
+                "format": "jpeg", "quality": 72, "everyNthFrame": 1,
+                "maxWidth": round(viewport["width"] * 0.625),
+                "maxHeight": round(viewport["height"] * 0.625),
+            })
+            return await frame
+    except (TimeoutError, BrowserError):
+        return None
+    finally:
+        session.remove_listener("Page.screencastFrame", accept)
+        try:
+            async with asyncio.timeout(0.25):
+                await session.send("Page.stopScreencast")
+        except (TimeoutError, BrowserError):
+            pass
+
+
 async def capture_viewport(page: Page, *, jpeg: bool, max_bytes: int, compact: bool = False) -> bytes | None:
     """Capture the Chromium compositor viewport without waiting on document fonts."""
     session = await page.context.new_cdp_session(page)
@@ -321,11 +350,12 @@ async def capture_viewport(page: Page, *, jpeg: bool, max_bytes: int, compact: b
         }
         if jpeg or compact:
             options["quality"] = 72 if compact else 58
+        encoded = None
         if compact and (viewport := page.viewport_size):
-            # Keep the whole viewport. A lower capture resolution reduces
-            # readback and encoding work on software-composited animations.
+            encoded = await capture_compositor_frame(session, viewport)
             options["clip"] = {"x": 0, "y": 0, **viewport, "scale": 0.625}
-        encoded = (await session.send("Page.captureScreenshot", options))["data"]
+        if encoded is None:
+            encoded = (await session.send("Page.captureScreenshot", options))["data"]
         if len(encoded) > ((max_bytes + 2) // 3) * 4:
             return None
         data = base64.b64decode(encoded, validate=True)
