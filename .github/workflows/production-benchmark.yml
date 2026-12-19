@@ -2,12 +2,41 @@ name: Production scanner benchmark
 
 on:
   workflow_dispatch:
+    inputs:
+      owner_permission:
+        description: Also run the passive live benchmark on the exact authorized manifest
+        type: boolean
+        default: false
+      public_benchmark:
+        description: Run desktop and mobile on the operator-authorized public practice cohort
+        type: boolean
+        default: false
+      public_target:
+        description: Optional exact public-practice URL for a focused check
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
+  live:
+    if: inputs.owner_permission
+    uses: ./.github/workflows/release-compatibility.yml
+    with:
+      owner_permission: true
+      continuation_pages: 2
+
+  public-practice:
+    if: inputs.public_benchmark
+    uses: ./.github/workflows/release-compatibility.yml
+    with:
+      owner_permission: true
+      expanded_public: true
+      public_target: ${{ inputs.public_target }}
+
   browser:
+    if: inputs.public_target == ''
     name: Controlled browser shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22

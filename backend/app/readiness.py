@@ -7,7 +7,7 @@ from typing import Literal, TypedDict
 from playwright.async_api import Page
 from pydantic import BaseModel, Field
 
-from .network import Network
+from .network import Network, ResourceEvidence
 
 POLL_SECONDS = 0.15
 QUIET_SECONDS = 0.45
@@ -22,35 +22,88 @@ READINESS_SCRIPT = r"""
     const visible = element => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 &&
-            getComputedStyle(element).visibility === 'visible' &&
-            getComputedStyle(element).opacity !== '0';
+            rect.bottom > 0 && rect.right > 0 &&
+            rect.top < window.innerHeight && rect.left < window.innerWidth &&
+            element.checkVisibility({opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true});
     };
-    const text = body?.innerText.trim() ?? '';
-    const onlyLoading = /^(loading|please wait|initiali[sz]ing|starting)(?:\s+(?:your\s+)?(?:app|dashboard|workspace|session))?[\s.…!]*$/i.test(text);
+    const surface = document.querySelector('main, [role="main"]');
+    const text = (surface || body)?.innerText.trim() ?? '';
+    const startupText = /^(loading|please wait|initiali[sz]ing|starting|preparing|checking (?:your )?session)(?:\s+(?:(?:the|your)\s+)?(?:app(?:lication)?|dashboard|workspace|session))?[\s.…!]*$/i;
+    const startupMessage = /^(?:(?:loading|initiali[sz]ing|starting|preparing)(?:\s+[\p{L}\p{N}_-]+){0,4}|finali[sz]ing setup)[\s.:]*(?:\.{2,}|…)$/iu;
+    const lines = text.length <= 180 ? text.split(/\n+/).map(value => value.trim()).filter(Boolean) : [];
+    const loadingProgress = lines.some(value => /^(?:100|\d{1,2})\s*%$/.test(value)) &&
+        lines.some(value => !startupText.test(value) && /[\p{L}][\s\p{L}\p{N}-]*(?:\.{2,}|…)$/u.test(value));
+    const onlyLoading = startupText.test(text) || (
+        lines.length > 0 && lines.length <= 5 && (loadingProgress || lines.some(value => startupMessage.test(value))) &&
+        ![...((surface || body)?.querySelectorAll('a[href], button, input, select, textarea') || [])]
+            .slice(0, 24).some(visible)
+    );
+    // Focus readiness on rendered application content. Navigation text can
+    // appear before the main surface hydrates.
+    const contentRoot = surface || body;
+    const pageChrome = 'nav, [role="navigation"], [role="banner"], [role="contentinfo"]' +
+        (surface ? '' : ', header, footer');
+    const decoration = pageChrome + ', [aria-hidden="true"], [aria-busy="true"], .spinner, [role="status"]';
+    const visibleCopy = [...(contentRoot?.querySelectorAll(
+        'h1, h2, h3, p, li, td, button, label, figcaption, [role="heading"]'
+    ) || [])].slice(0, 40).filter(element => visible(element) &&
+        !element.closest(decoration))
+        .map(element => (element.innerText || '').trim())
+        .filter(value => value && !startupText.test(value)).slice(0, 12).join(' ').slice(0, 512);
+    const directCopy = Array.from(contentRoot?.childNodes || [])
+        .filter(node => node.nodeType === Node.TEXT_NODE)
+        .map(node => node.textContent.trim()).join(' ').slice(0, 512);
+    const chromeIsPresent = !surface && Boolean(body?.querySelector(pageChrome));
+    const contentCopy = visibleCopy || directCopy || (!surface && !chromeIsPresent ? text.slice(0, 512) : '');
+    const hasText = Boolean(contentCopy && !startupText.test(contentCopy) && (!surface || visible(surface)));
     const loadingStatus = /^(loading\b|please wait\b|signing in\b|checking (?:your )?session\b)/i;
     const marker = [...document.querySelectorAll(
         '[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow]), .loading, ' +
-        '.loading-screen, .spinner, [data-loading="true"], [role="status"]'
+        '.loading-screen, .splash-screen, .spinner, [data-loading="true"], [data-skeleton], ' +
+        '[data-state="loading"], [role="status"]'
     )].slice(0, 64).some(element => visible(element) &&
         (element.getAttribute('role') !== 'status' || loadingStatus.test(element.textContent.trim())));
-    const visibleMedia = [...document.querySelectorAll('img, video, canvas, svg')]
-        .slice(0, 64).filter(element => visible(element) &&
-            (!element.matches('img') || element.naturalWidth > 0)).length;
+    const visibleMedia = [...(contentRoot?.querySelectorAll('img, video, canvas, svg') || [])]
+        .slice(0, 64).filter(element => visible(element) && !element.closest(decoration) &&
+            (!element.matches('svg, canvas') || (
+                (element.getAttribute('aria-label') || element.getAttribute('aria-labelledby') || element.querySelector('title')) &&
+                element.getBoundingClientRect().width >= 32 && element.getBoundingClientRect().height >= 32
+            )) &&
+            (!element.matches('img') || element.naturalWidth > 0) &&
+            (!element.matches('video') || (element.readyState >= 2 &&
+                Boolean(element.getAttribute('aria-label') || element.getAttribute('aria-labelledby') || element.controls))) &&
+            !element.closest('[aria-busy="true"], .spinner, [role="progressbar"], [role="status"]')).length;
+    const largeAnimatedSurface = [...document.querySelectorAll('canvas, video')].slice(0, 24)
+        .some(element => {
+            if (!visible(element)) return false;
+            const rect = element.getBoundingClientRect();
+            return rect.width * rect.height >= innerWidth * innerHeight * .12;
+        });
     const challenge = /^[\s]*(verify (that )?you are human|checking your browser|human verification)\b/i
         .test(document.title) || [...document.querySelectorAll('[role="dialog"], main h1, main h2, body > h1')]
             .slice(0, 32).some(element => visible(element) &&
                 /verify (that )?you are human|complete (the )?captcha/i.test(element.textContent));
+    const signInHeading = [...document.querySelectorAll('h1, h2, [role="heading"]')].slice(0, 32)
+        .some(element => visible(element) && /^(sign[ -]?in|log[ -]?in|authentication required)(?:\s|$)/i
+            .test(element.textContent.trim()));
+    const authPrompt = !marker && signInHeading && (
+        [...document.querySelectorAll('input[type="password"]')].slice(0, 16).some(visible) ||
+        /(?:sign[ -]?in|log[ -]?in) to (?:continue|access)|authentication required/i.test(text)
+    );
     const navigation = performance.getEntriesByType('navigation')[0];
     return {
         loading: onlyLoading || marker,
         title: document.title.slice(0, 512),
         access_challenge: challenge,
+        authentication_required: authPrompt,
         executable_scripts: Array.from(document.scripts).slice(0, 64).some(script =>
             !script.type || script.type === "module" || /^(?:text|application)\/(?:java|ecma)script$/i.test(script.type)),
-        content: (!onlyLoading && Boolean(text)) || visibleMedia > 0,
+        content: hasText || visibleMedia > 0,
+        content_kind: hasText ? "visible_text" : visibleMedia > 0 ? "visible_media" : "none",
+        large_animated_surface: largeAnimatedSurface,
         parsing: document.readyState === 'loading',
         fontsPending: document.fonts.status === 'loading',
-        signature: [text.length, text.slice(0, 256), text.slice(-256), visibleMedia],
+        signature: [contentCopy.length, contentCopy.slice(0, 256), contentCopy.slice(-256), visibleMedia],
         loadEvent: navigation?.loadEventEnd > 0 ? Math.round(navigation.loadEventEnd) : null,
         domContentLoaded: navigation?.domContentLoadedEventEnd > 0
             ? Math.round(navigation.domContentLoadedEventEnd) : null,
@@ -63,6 +116,8 @@ READINESS_SCRIPT = r"""
 class ReadinessSample(TypedDict):
     loading: bool
     content: bool
+    content_kind: Literal["visible_text", "visible_media", "none"]
+    large_animated_surface: bool
     parsing: bool
     fontsPending: bool
     signature: list[int | str] | None
@@ -70,6 +125,7 @@ class ReadinessSample(TypedDict):
     domContentLoaded: int | None
     firstContentfulPaint: int | None
     access_challenge: bool
+    authentication_required: bool
     title: str
     executable_scripts: bool
 
@@ -79,12 +135,17 @@ class Rendering(BaseModel):
     waited_ms: int
     timed_out: bool = False
     access_challenge: bool = False
+    disposition: Literal["rendered", "authentication_required", "policy_restricted", "incomplete"] = "incomplete"
+    content_visible: bool = False
+    content_kind: Literal["visible_text", "visible_media", "none"] = "none"
+    large_animated_surface: bool = False
     quiet_ms: int | None = None
     observed_busy_ms: int | None = None
     sampled_title: str = Field(default="", exclude=True)
     dom_content_loaded_ms: int | None = None
     first_contentful_paint_ms: int | None = None
     load_event_ms: int | None
+    resource_evidence: list[ResourceEvidence] = Field(default_factory=list)
     reasons: list[str]
 
 
@@ -95,9 +156,9 @@ async def observe_rendering(
     deadline = started + window_ms / 1000
     stable_since: float | None = None
     sample: ReadinessSample = {
-        "loading": False, "content": False, "parsing": True, "fontsPending": False,
+        "loading": False, "content": False, "content_kind": "none", "large_animated_surface": False, "parsing": True, "fontsPending": False,
         "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
-        "access_challenge": False, "title": "", "executable_scripts": False,
+        "access_challenge": False, "authentication_required": False, "title": "", "executable_scripts": False,
     }
     quiet_ms = None
     busy_since: float | None = None
@@ -118,7 +179,7 @@ async def observe_rendering(
                     last_busy = now
                 else:
                     busy_since = last_busy = None
-                if sample["access_challenge"]:
+                if sample["access_challenge"] or sample.get("authentication_required"):
                     break
                 if (
                     sample["content"] and not sample["loading"] and not sample["parsing"]
@@ -141,6 +202,8 @@ async def observe_rendering(
     reasons = []
     if sample["access_challenge"]:
         reasons.append("The page displayed a human-verification or browser-check challenge.")
+    if sample.get("authentication_required"):
+        reasons.append("The public page displayed an authentication gate. No credentials were submitted.")
     if sample["loading"]:
         reasons.append("A loading indicator was still visible when the observation window ended.")
     if not sample["content"]:
@@ -157,7 +220,15 @@ async def observe_rendering(
         reasons.append("The browser load event had not completed by the readiness check.")
     return Rendering(
         status="incomplete" if quiet_ms is None else "partial" if reasons else "settled",
-        timed_out=quiet_ms is None and not sample["access_challenge"],
+        timed_out=quiet_ms is None and not sample["access_challenge"] and not sample.get("authentication_required"),
+        disposition=(
+            "authentication_required" if sample.get("authentication_required") else
+            "policy_restricted" if sample["access_challenge"] else
+            "rendered" if quiet_ms is not None and not reasons else "incomplete"
+        ),
+        content_visible=bool(sample["content"] and not sample["loading"]),
+        content_kind=sample.get("content_kind", "none") if not sample["loading"] else "none",
+        large_animated_surface=sample.get("large_animated_surface", False),
         access_challenge=bool(sample["access_challenge"]),
         quiet_ms=quiet_ms,
         sampled_title=sample["title"],

@@ -91,6 +91,10 @@ with sync_playwright() as pw:
             "document.querySelector('details img')?.naturalWidth > 0"
         )
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        page.set_viewport_size({"width": 320, "height": 700})
+        expect(page.get_by_role("list", name="Routes by depth")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        page.set_viewport_size({"width": 390, "height": 844})
         page.context.grant_permissions(
             ["clipboard-read", "clipboard-write"], origin=origin
         )

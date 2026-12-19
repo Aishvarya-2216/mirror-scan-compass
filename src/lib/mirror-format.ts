@@ -101,7 +101,12 @@ export function confidenceLabel(confidence: Confidence): string {
  * rather than flattening it.
  */
 export function verificationLabel(verification: Verification): string {
-  return verification === "confirmed" ? "Confirmed" : "Suspected";
+  return {
+    confirmed: "Confirmed",
+    suspected: "Suspected",
+    inconclusive: "Inconclusive",
+    policy_blocked: "Policy blocked",
+  }[verification];
 }
 
 const NODE_STATE_LABEL: Record<NodeState, string> = {

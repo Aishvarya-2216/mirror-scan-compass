@@ -13,6 +13,7 @@ from playwright.async_api import Browser, Error as BrowserError, TimeoutError as
 from pydantic import BaseModel, Field
 
 from .accessibility import AccessibilityAudit, audit_accessibility
+from .browser_state import BrowserMode, BrowserState
 from .crawler import document_url
 from .detection.engine import default_engine
 from .detection.models import (
@@ -34,7 +35,7 @@ from .readiness import ENTRY_WINDOW_MS, REGRESSION_OBSERVATION_MS, Rendering, ob
 from .redaction import redact_text, redact_url
 from .scan_timing import EvidenceBudget, ScanTiming, TimingEntry
 from .regression.api import RegressionSuite, build_suite
-from .network import MAX_REQUESTS, Budget, BudgetExceeded
+from .network import MAX_REQUESTS, Budget, BudgetExceeded, ResourceEvidence
 from .policy import Blocked, Target, origin
 from .scanner import HASH_ROUTE, MAX_SETTLE_MS, Device, browser_session, capture_viewport, observe, open_page
 from .staging import StagingJourney, StagingPlan, run_reviewed_journey
@@ -52,7 +53,17 @@ MAX_ROUTE_IMAGE_BYTES = 384 * 1024
 MAX_ENTRY_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_CRAWL_IMAGE_BYTES = 3 * 1024 * 1024
 ACCESS_RESTRICTED_STATUS = frozenset({401, 403, 407, 429})
+REVALIDATE_CONTROLS = frozenset({
+    BugCategory.obstructed_control, BugCategory.keyboard_navigation, BugCategory.missing_accessible_name,
+})
 TARGET_RATE_LIMIT = "target rate limit"
+
+
+
+def access_restricted(status: int, rendering: Rendering | None) -> bool:
+    return status in ACCESS_RESTRICTED_STATUS or bool(
+        rendering and (rendering.access_challenge or rendering.disposition == "authentication_required")
+    )
 
 
 def scoped_route(url: httpx.URL) -> str:
@@ -103,6 +114,7 @@ class Inspection(BaseModel):
     combined_portable_spec: str | None = None
     mobile: bool
     screenshot_base64: str
+    screenshot_media_type: Literal["image/png", "image/jpeg"] = "image/png"
     requests_used: int
     response_bytes: int
     blocked: list[str] = Field(default_factory=list)
@@ -117,10 +129,19 @@ class Inspection(BaseModel):
     staging_journey: StagingJourney | None = None
     accessibility: AccessibilityAudit | None = None
     device: Device = "desktop"
+    browser_mode: BrowserMode = "passive"
     reproduction: list[Reproduction] = Field(default_factory=list)
     routes: list[RouteEvidence] = Field(default_factory=list)
     resume_token: str | None = None
     timings: list[TimingEntry] = Field(default_factory=list)
+    request_limit: int | None = None
+    response_byte_limit: int | None = None
+    intercepted_requests: int | None = None
+    asset_cache_hits: int | None = None
+    asset_retries: int | None = None
+    asset_recoveries: int | None = None
+    document_retries: int | None = None
+    document_recoveries: int | None = None
 
 
 @dataclass
@@ -174,11 +195,13 @@ async def inspect_root(
     device: Device | None = None, check_accessibility: bool = False,
     checkpoint: CrawlCheckpoint | None = None,
     timing: ScanTiming | None = None,
+    budget: Budget | None = None,
+    browser_state: BrowserState | None = None,
 ) -> Inspection:
     device = device or ("mobile" if mobile else "desktop")
     if timing is not None:
         deadline = timing.work_deadline
-    budget = Budget()
+    budget = budget if budget is not None else Budget()
     checkpoint = checkpoint if checkpoint is not None else CrawlCheckpoint()
     previous = checkpoint.report
     limitations = list(previous.limitations) if previous else []
@@ -225,19 +248,21 @@ async def inspect_root(
             observation, rendering = previous.page, previous.rendering
             journey, accessibility = previous.staging_journey, previous.accessibility
             root_image = previous.screenshot_base64
+            root_media_type = previous.screenshot_media_type
         else:
             observation, screenshot, root_findings, rendering, journey, accessibility, entry_document = await _inspect_page(
                 browser, target, budget, mobile, [], limitations, unsupported_checks, blocked,
                 follow_redirects, adaptive_rendering, dependencies, render_wait_ms, suggestions,
                 staging_plan=staging_plan, resumed=resumed,
                 device=device, check_accessibility=check_accessibility, regression_observation=generate_tests,
-                timing=timing,
+                timing=timing, browser_state=browser_state,
                 evidence_deadline=(
                     timing.work_deadline - min((page_limit - 1) * 2.5, timing.available() * 0.3)
                     if timing and depth_limit > 0 else deadline
                 ),
             )
             root_image = base64.b64encode(screenshot).decode("ascii") if screenshot else ""
+            root_media_type = "image/jpeg" if screenshot and screenshot.startswith(b"\xff\xd8\xff") else "image/png"
             if not root_image:
                 limitations.append("The entry screenshot was unavailable within the evidence budget.")
             findings.update((finding.fingerprint, finding) for finding in root_findings)
@@ -245,7 +270,7 @@ async def inspect_root(
             # The validated document address is the entry route too. Keep its exact
             # identity for later batches; report labels can contain redacted queries.
             checkpoint.entry_document = entry_document
-            root_restricted = observation.status_code in ACCESS_RESTRICTED_STATUS or bool(rendering and rendering.access_challenge)
+            root_restricted = access_restricted(observation.status_code, rendering)
             nodes[start] = Node(
                 url=observation.url, depth=0, status_code=observation.status_code,
                 state="blocked" if root_restricted else "scanned",
@@ -299,7 +324,7 @@ async def inspect_root(
                         dependencies, min(render_wait_ms, max(500, int(available * 1000))),
                         suggestions, device=device, check_accessibility=check_accessibility,
                         capture_screenshot=image_bytes < MAX_CRAWL_IMAGE_BYTES,
-                        regression_observation=generate_tests, timing=timing,
+                        regression_observation=generate_tests, timing=timing, browser_state=browser_state,
                         evidence_deadline=route_deadline - 0.35,
                     )
             except BudgetExceeded:
@@ -316,7 +341,7 @@ async def inspect_root(
                 reason = str(exc) if isinstance(exc, Blocked) else "The browser could not load the page."
                 failed_checks.append(f"{node.url}: {reason}")
             else:
-                route_restricted = details.status_code in ACCESS_RESTRICTED_STATUS or bool(child_rendering and child_rendering.access_challenge)
+                route_restricted = access_restricted(details.status_code, child_rendering)
                 node.state = "blocked" if route_restricted else "scanned"
                 node.status_code = details.status_code
                 rendered_image = base64.b64encode(image).decode("ascii") if image else None
@@ -397,6 +422,7 @@ async def inspect_root(
     if timing is not None and timing.last_timeout:
         limits.add("time")
     if budget.stopped_by:
+        limits.add("resources")
         limitations.append(f"Stopped by the {budget.stopped_by} budget.")
     observation = observation.model_copy(update={"internal_links": list(dict.fromkeys(map(route_label, observation.internal_links)))})
     portable_inputs: list[PortableTestSpec] = []
@@ -424,10 +450,10 @@ async def inspect_root(
     )
     visited_pages = sum(node.state == "scanned" for node in nodes.values())
     settled_pages = int(
-        rendering is not None and rendering.status == "settled" and observation.status_code not in ACCESS_RESTRICTED_STATUS
+        rendering is not None and rendering.status == "settled" and not access_restricted(observation.status_code, rendering)
     ) + sum(
         item.rendering is not None and item.rendering.status == "settled"
-        and item.page.status_code not in ACCESS_RESTRICTED_STATUS for item in route_evidence
+        and not access_restricted(item.page.status_code, item.rendering) for item in route_evidence
     )
     report = Inspection(
         page=observation,
@@ -440,8 +466,17 @@ async def inspect_root(
         ],
         combined_portable_spec=render_combined_portable_spec(portable_inputs),
         screenshot_base64=root_image,
+        screenshot_media_type=root_media_type,
         requests_used=budget.requests + (previous.requests_used if previous else 0),
         response_bytes=budget.bytes_read + (previous.response_bytes if previous else 0),
+        request_limit=budget.request_limit,
+        response_byte_limit=budget.byte_limit,
+        intercepted_requests=budget.intercepts if budget.request_limit is not None else None,
+        asset_cache_hits=budget.cache_hits if budget.request_limit is not None else None,
+        asset_retries=budget.asset_retries if budget.request_limit is not None else None,
+        asset_recoveries=budget.asset_recoveries if budget.request_limit is not None else None,
+        document_retries=budget.document_retries if budget.request_limit is not None else None,
+        document_recoveries=budget.document_recoveries if budget.request_limit is not None else None,
         blocked=blocked[:MAX_REQUESTS],
         limitations=list(dict.fromkeys(limitations)),
         failed_checks=failed_checks,
@@ -525,13 +560,14 @@ async def _inspect_page(
     device: Device = "desktop", check_accessibility: bool = False,
     capture_screenshot: bool = True, regression_observation: bool = False,
     timing: ScanTiming | None = None, evidence_deadline: float | None = None,
+    browser_state: BrowserState | None = None,
 ) -> tuple[
     PageObservation, bytes | None, list[BugFinding], Rendering | None,
     StagingJourney | None, AccessibilityAudit | None, str | None,
 ]:
     async with open_page(
         browser, target, budget, mobile=mobile, dependencies=dependencies,
-        observe_dependencies=adaptive_rendering, device=device, timing=timing,
+        observe_dependencies=adaptive_rendering, device=device, timing=timing, browser_state=browser_state,
     ) as (page, network):
         rendering: Rendering | None = None
         evidence_limits: list[str] | None = [] if timing else None
@@ -596,6 +632,7 @@ async def _inspect_page(
                         screenshot = await capture_viewport(
                             page, jpeg=bool(parent_path),
                             max_bytes=MAX_ROUTE_IMAGE_BYTES if parent_path else MAX_ENTRY_IMAGE_BYTES,
+                            compact=bool(rendering and rendering.large_animated_surface),
                         )
                 elif parent_path:
                     screenshot = await page.screenshot(type="jpeg", quality=55, timeout=2_500)
@@ -644,6 +681,10 @@ async def _inspect_page(
         if rendering is None and not await page.evaluate("() => !!document.body?.innerText.trim()"):
             incomplete.append("No visible text at capture. Client rendering may be incomplete.")
         if rendering is not None:
+            rendering.resource_evidence = [
+                ResourceEvidence(resource_type=resource, method=method, url=url, kind=kind, reason=reason, count=count)
+                for (resource, method, url, kind, reason), count in network.resource_evidence.items()
+            ]
             issues = [
                 f"{count} {resource} request{'s' if count > 1 else ''} from {authority} · {reason}"
                 for (resource, authority, reason), count in network.resource_issues.items()
@@ -654,7 +695,20 @@ async def _inspect_page(
                 rendering.reasons.append("See the resource evidence for additional failures.")
             if network.blocked and not issues:
                 rendering.reasons.append("The browser attempted a resource blocked by the inspection policy.")
-            if rendering.status == "settled" and rendering.reasons:
+            if observation.status_code == 401:
+                rendering.disposition = "authentication_required"
+                rendering.reasons.append("The document returned an authentication-required HTTP status.")
+            elif observation.status_code in {403, 407, 429} or (
+                network.blocked and (not rendering.resource_evidence or any(
+                    item.kind in {"approval_required", "policy_restricted", "scanner_limit", "non_passive_method"}
+                    for item in rendering.resource_evidence
+                ))
+            ):
+                if rendering.disposition != "authentication_required":
+                    rendering.disposition = "policy_restricted"
+            elif rendering.reasons and rendering.disposition not in {"authentication_required", "policy_restricted"}:
+                rendering.disposition = "incomplete"
+            if rendering.status == "settled" and (rendering.reasons or rendering.disposition != "rendered"):
                 rendering.status = "partial"
             incomplete.extend(rendering.reasons)
         elif network.blocked:
@@ -672,10 +726,46 @@ async def _inspect_page(
         for site, kinds in network.dependency_suggestions.items():
             if site in suggestions or len(suggestions) < MAX_REQUESTS:
                 suggestions.setdefault(site, set()).update(kinds)
-        access_blocked = observation.status_code in ACCESS_RESTRICTED_STATUS or bool(rendering and rendering.access_challenge)
-        findings = default_engine().run(
-            DetectionInput(page=signals, persona="crawler", path=[*parent_path, observation.url])
-        ).findings
+        access_blocked = access_restricted(observation.status_code, rendering)
+        engine = default_engine()
+        path = [*parent_path, observation.url]
+        findings = engine.run(DetectionInput(page=signals, persona="crawler", path=path)).findings
+        control_candidates = {
+            finding.fingerprint for finding in findings
+            if finding.category in REVALIDATE_CONTROLS and finding.verification == VerificationStatus.confirmed
+        }
+        repeated: set[str] = set()
+        if adaptive_rendering and rendering and rendering.status == "settled" and not access_blocked and control_candidates:
+            allowance = min(0.8, evidence.available() * 0.2) if evidence else 0.8
+            if allowance >= 0.35:
+                # Spend only a small share of the remaining budget so the
+                # independent accessibility audit still has time to run.
+                try:
+                    async with asyncio.timeout(allowance):
+                        async with timing.stage("control_revalidation") if timing else nullcontext():
+                            await asyncio.sleep(0.2)
+                            repeat = await capture_signals(page, observation, device=device)
+                            if repeat.loading and not repeat.loading.pending:
+                                repeated = {
+                                    finding.fingerprint for finding in
+                                    engine.run(DetectionInput(page=repeat, persona="crawler", path=path)).findings
+                                    if finding.verification == VerificationStatus.confirmed
+                                }
+                except TimeoutError:
+                    pass
+            for finding in findings:
+                if finding.fingerprint not in control_candidates:
+                    continue
+                durable = finding.fingerprint in repeated
+                finding.evidence.append(Evidence(
+                    kind="dom", summary=(
+                        "The same control signal persisted in a second passive observation."
+                        if durable else "A second passive observation did not confirm the control signal."
+                    ), data={"revalidated": durable},
+                ))
+                if not durable:
+                    finding.verification = VerificationStatus.inconclusive
+                    finding.confidence = Confidence.low
         for finding in findings:
             if screenshot is not None:
                 finding.evidence.append(Evidence(
@@ -689,7 +779,11 @@ async def _inspect_page(
                 incomplete and not observed_timing
                 and finding.category not in (BugCategory.http_error, BugCategory.broken_link)
             ):
-                finding.verification = VerificationStatus.suspected
+                finding.verification = (
+                    VerificationStatus.policy_blocked
+                    if adaptive_rendering and (access_blocked or (rendering and rendering.disposition == "policy_restricted"))
+                    else VerificationStatus.suspected
+                )
                 finding.confidence = Confidence.low
         observation.internal_links = [] if access_blocked else links
         journey = None

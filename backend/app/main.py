@@ -25,6 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.base import RequestResponseEndpoint
 
 from .crawler import crawl
+from .browser_state import BrowserMode, BrowserState, load_test_session
+from .network import Budget, MAX_LIVE_BYTES, MAX_LIVE_REQUESTS
 from .demo import (
     DemoFixtureList,
     DemoRegressionResult,
@@ -150,10 +152,15 @@ class DynamicInspectionRequest(InspectionRequest):
     render_wait_ms: int = Field(default=ENTRY_WINDOW_MS, ge=1_000, le=MAX_RENDER_WINDOW_MS)
     max_pages: int = Field(default=3, ge=1, le=8)
     max_depth: int = Field(default=1, ge=0, le=MAX_PUBLIC_DEPTH)
+    request_limit: int | None = Field(default=None, ge=40, le=MAX_LIVE_REQUESTS)
+    response_byte_limit: int | None = Field(default=None, ge=8 * 1024 * 1024, le=MAX_LIVE_BYTES)
     staging_confirmed: bool = False
     device: Device | None = None
     check_accessibility: bool = False
     resume_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    browser_mode: BrowserMode = "passive"
+    browser_session_confirmed: bool = False
+    continuation_pages: int = Field(default=0, ge=0, le=4)
 
 
 @dataclass(frozen=True)
@@ -162,7 +169,7 @@ class PendingCrawl:
     token: str
     expires: float
     batches: int
-    profile: tuple[Device, bool, bool, tuple[str, ...]]
+    profile: tuple[Device, bool, bool, tuple[str, ...], int | None, int | None]
     checkpoint: CrawlCheckpoint
 
 
@@ -542,6 +549,14 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "Continuation supports passive inspection only.")
         if body.staging_confirmed and record.verification_status != "verified":
             raise HTTPException(403, "Staging journeys require current ownership verification.")
+        stateful = body.browser_mode != "passive"
+        if stateful:
+            if not body.browser_session_confirmed or url.scheme != "https":
+                raise HTTPException(403, "Confirm browser session permission for an HTTPS site.")
+            if body.staging_confirmed or body.resume_token or body.generate_tests:
+                raise HTTPException(422, "Browser session scans use one bounded inspection and cannot export regression tests.")
+            if body.browser_mode == "authenticated" and record.verification_status != "verified":
+                raise HTTPException(403, "Authenticated scans require current ownership verification.")
         if body.dependency_origins and not body.dependencies_confirmed:
             raise HTTPException(403, "Explicitly approve dependency origins for this inspection.")
         try:
@@ -549,12 +564,16 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         render_extra = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
-        route_extra = 2.5 * (body.max_pages - 1) if body.max_depth else 0
+        total_pages = min(8, body.max_pages + (0 if body.staging_confirmed else body.continuation_pages))
+        route_extra = 2.5 * (total_pages - 1) if body.max_depth else 0
         audit_extra = 4.0 if body.check_accessibility else 0
         async with scan_slot(render_extra + route_extra + audit_extra) as deadline:
             timing = ScanTiming(deadline)
             device = body.device or ("mobile" if body.mobile else "desktop")
-            profile = (device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))))
+            profile = (
+                device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))),
+                body.request_limit, body.response_byte_limit,
+            )
             checkpoint = CrawlCheckpoint()
             batches = 1
             if pending_crawl and pending_crawl.expires <= monotonic():
@@ -566,7 +585,7 @@ def create_app() -> FastAPI:
                 ):
                     raise HTTPException(409, "This continuation is unavailable. Start a fresh inspection.")
                 if pending_crawl.profile != profile:
-                    raise HTTPException(409, "Keep the original viewport, dependency approvals and check settings to continue.")
+                    raise HTTPException(409, "Keep the original viewport, dependency approvals, budgets and check settings to continue.")
                 if not any(
                     item.state == "discovered" and item.depth <= body.max_depth
                     for item in pending_crawl.checkpoint.nodes.values()
@@ -591,6 +610,15 @@ def create_app() -> FastAPI:
                 refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if refreshed.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
+                browser_state = None
+                if body.browser_mode == "real_browser":
+                    browser_state = BrowserState(record.origin)
+                elif body.browser_mode == "authenticated":
+                    if refreshed.verification_status != "verified":
+                        raise Blocked("Authenticated scans require current ownership verification.")
+                    browser_state = load_test_session(
+                        Path(os.getenv("MIRROR_TEST_SESSION_DIR", "/state/test-sessions")), body.id, record.origin,
+                    )
                 plan = None
                 if body.staging_confirmed:
                     if refreshed.verification_status != "verified" or refreshed.verification_expires_at is None:
@@ -599,18 +627,27 @@ def create_app() -> FastAPI:
                         Path(os.getenv("MIRROR_STAGING_PLANS", "/approval/staging.json")), target
                     )
                     plan.expires_at = min(plan.expires_at, refreshed.verification_expires_at)
+                passive_pages = body.max_pages if body.max_depth else 1
+                budget = None if body.staging_confirmed else Budget(
+                    request_limit=body.request_limit or min(MAX_LIVE_REQUESTS, 56 + 16 * (passive_pages - 1)),
+                    byte_limit=body.response_byte_limit or min(MAX_LIVE_BYTES, (12 + 2 * (passive_pages - 1)) * 1024 * 1024),
+                )
                 result = await inspect_root(
                     target, mobile=body.mobile, generate_tests=body.generate_tests,
                     follow_links=True,
                     follow_redirects=True, adaptive_rendering=True, dependencies=dependencies,
                     render_wait_ms=body.render_wait_ms,
-                    max_pages=body.max_pages, max_depth=body.max_depth,
+                    max_pages=total_pages, max_depth=body.max_depth,
                     deadline=deadline, resumed=resumed, staging_plan=plan,
                     device=device, check_accessibility=body.check_accessibility, checkpoint=checkpoint, timing=timing,
+                    budget=budget, browser_state=browser_state,
                 )
+                result.browser_mode = body.browser_mode
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if final.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
+                if body.browser_mode == "authenticated" and final.verification_status != "verified":
+                    raise Blocked("The authenticated scan authorization expired.")
                 return result
 
             outcome = "error"
@@ -630,7 +667,7 @@ def create_app() -> FastAPI:
                     report.limitations.append("The scan completed, but its summary could not be saved to history.")
                 pending_crawl = None
                 if (
-                    checkpoint.has_pending and batches < MAX_SCAN_BATCHES and not body.staging_confirmed
+                    checkpoint.has_pending and batches < MAX_SCAN_BATCHES and not body.staging_confirmed and not stateful
                     and report.coverage is not None and TARGET_RATE_LIMIT not in report.coverage.limits
                 ):
                     token = secrets.token_hex(16)

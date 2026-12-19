@@ -124,7 +124,7 @@ export const bugCategorySchema = z.enum([
 
 export const severitySchema = z.enum(["critical", "high", "medium", "low", "info"]);
 export const confidenceSchema = z.enum(["high", "medium", "low"]);
-export const verificationSchema = z.enum(["confirmed", "suspected"]);
+export const verificationSchema = z.enum(["confirmed", "suspected", "inconclusive", "policy_blocked"]);
 
 export const evidenceSchema = z.object({
   kind: z.string(),

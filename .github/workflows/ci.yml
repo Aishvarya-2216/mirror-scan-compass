@@ -241,10 +241,19 @@ jobs:
             -keyout "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" \
             -out "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
           chmod 0444 "$MIRROR_DYNAMIC_FIXTURE_TLS/"*.pem
+          touch "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
+          chmod 0666 "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
           stack=(docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml)
           trap 'status=$?; if [ "$status" -ne 0 ]; then "${stack[@]}" logs --tail=50 scanner egress-proxy; fi; "${stack[@]}" rm -sf dynamic-fixture' EXIT
           "${stack[@]}" up -d --wait --wait-timeout 120 --pull never --no-build
           "${stack[@]}" exec -T scanner python - < deploy/check_dynamic_timeout.py
+      - name: Verify isolated browser session modes and automatic continuation
+        run: |
+          export MIRROR_DYNAMIC_FIXTURE_TLS="$RUNNER_TEMP/mirror-dynamic-tls"
+          stack=(docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml)
+          trap '"${stack[@]}" rm -sf dynamic-fixture' EXIT
+          "${stack[@]}" up -d --force-recreate --wait --wait-timeout 120 --pull never --no-build
+          "${stack[@]}" exec -T scanner python - < deploy/check_browser_modes.py
       - name: Report peak memory
         if: always()
         run: docker compose exec -T scanner sh -c 'echo "Scanner memory peak bytes $(cat /sys/fs/cgroup/memory.peak)"'

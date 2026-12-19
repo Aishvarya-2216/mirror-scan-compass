@@ -54,11 +54,16 @@ ACCESSIBLE_NAME = r"""
 CAPTURE_SCRIPT = """
 ({selector, maxElements, probeFocus}) => {
     const elements = [];
-    const nodes = [...document.querySelectorAll(selector)];
+    const nodes = document.querySelectorAll(selector);
+    // An open modal deliberately reserves interaction for its own controls.
+    const modal = document.querySelector('dialog:modal') ||
+        [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].slice(0, 16)
+            .find(dialog => dialog.getClientRects().length && getComputedStyle(dialog).visibility === 'visible');
     const nameOf = """ + ACCESSIBLE_NAME + """;
 
     for (let i = 0; i < nodes.length && elements.length < maxElements; i++) {
         const el = nodes[i];
+        if (modal && !modal.contains(el)) continue;
         const r = el.getBoundingClientRect();
         const style = getComputedStyle(el);
         const visible = !!(r.width && r.height) &&

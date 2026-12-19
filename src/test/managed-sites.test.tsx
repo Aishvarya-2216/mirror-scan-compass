@@ -158,3 +158,103 @@ it("registers and passively inspects a consented public URL without ownership or
     signal: expect.any(AbortSignal),
   });
 });
+
+it("rescans only the prior passive registration with the individually selected origin", async () => {
+  const site = {
+    id: "d".repeat(32),
+    canonical_url: "https://reviewed.example/",
+    permitted_mode: "public_passive",
+    verification_status: "unverified",
+  };
+  api.listDynamicSites.mockResolvedValueOnce({ ok: true, data: [site] });
+  const report = {
+    page: {
+      url: site.canonical_url,
+      title: "Fixture",
+      status_code: 200,
+      load_duration_ms: 10,
+      javascript_errors: [],
+      failed_requests: [],
+    },
+    graph: {
+      nodes: [{ url: site.canonical_url, depth: 0, status_code: 200, state: "scanned" }],
+      edges: [],
+    },
+    findings: [],
+    blocked: [],
+    limitations: [],
+    requests_used: 1,
+    response_bytes: 30,
+    dependency_suggestions: [
+      { origin: "https://selected.example", resource_types: ["script"] },
+      { origin: "https://unselected.example", resource_types: ["stylesheet"] },
+    ],
+  };
+  api.inspectDynamicSite.mockResolvedValueOnce({ ok: true, data: report }).mockResolvedValueOnce({
+    ok: true,
+    data: {
+      ...report,
+      dependency_suggestions: [{ origin: "https://redirect.example", resource_types: ["script"] }],
+    },
+  });
+  render(<ManagedSites onDemo={vi.fn()} />);
+  const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
+  fireEvent.click(screen.getByLabelText(/I have permission/));
+  fireEvent.click(inspect);
+  await screen.findByText("Origins observed in the last inspection");
+  fireEvent.click(screen.getByText("Approved dependencies"));
+  const add = screen.getAllByRole("button", { name: "Add for review" });
+  const [selected] = add;
+  if (!selected) throw new Error("The proposed origin was not shown");
+  fireEvent.click(selected);
+  expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
+    data: expect.not.objectContaining({ dependency_origins: expect.anything() }),
+    signal: expect.any(AbortSignal),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Approve selected origins and rescan" }));
+  await screen.findByText(/https:\/\/redirect.example/);
+  expect(screen.getByLabelText("Dependency origins")).toHaveValue("https://selected.example");
+  expect(screen.getByLabelText(/I approve these dependency origins/)).not.toBeChecked();
+  expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
+    data: expect.objectContaining({
+      id: site.id,
+      permission_confirmed: true,
+      staging_confirmed: false,
+      dependencies_confirmed: true,
+      dependency_origins: ["https://selected.example"],
+    }),
+    signal: expect.any(AbortSignal),
+  });
+});
+
+it("requires browser session consent and keeps authenticated scans off unverified sites", async () => {
+  const id = "e".repeat(32);
+  api.listSites.mockResolvedValue({ ok: true, data: [] });
+  api.listDynamicSites.mockResolvedValueOnce({
+    ok: true,
+    data: [{ id, canonical_url: "https://fixture.example/", permitted_mode: "public_passive", verification_status: "unverified" }],
+  });
+  api.inspectDynamicSite.mockResolvedValueOnce({ ok: false, error: { message: "Fixture ended" } });
+  render(<ManagedSites onDemo={vi.fn()} />);
+
+  const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
+  fireEvent.click(screen.getByLabelText(/I have permission/));
+  fireEvent.click(screen.getByText("Scan mode and crawl limits"));
+  const mode = screen.getByLabelText("Browser mode");
+  fireEvent.change(mode, { target: { value: "authenticated" } });
+  fireEvent.click(screen.getByLabelText(/operator-provisioned disposable test session/));
+  expect(inspect).toBeDisabled();
+
+  fireEvent.change(mode, { target: { value: "real_browser" } });
+  expect(inspect).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Authorize first-party session cookies/));
+  fireEvent.click(inspect);
+  await screen.findByText("Fixture ended");
+  expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
+    data: {
+      id, mobile: false, generate_tests: false, permission_confirmed: true,
+      browser_mode: "real_browser", browser_session_confirmed: true, continuation_pages: 2,
+    },
+    signal: expect.any(AbortSignal),
+  });
+});
