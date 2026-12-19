@@ -108,6 +108,8 @@ class Budget:
     cache_hits: int = 0
     asset_retries: int = 0
     asset_recoveries: int = 0
+    document_retries: int = 0
+    document_recoveries: int = 0
     cache_bytes: int = 0
     asset_cache: dict[tuple[str, str, str, bool], tuple[float, FetchResult]] = field(default_factory=dict)
 
@@ -534,6 +536,24 @@ class Network:
                 self.budget.asset_recoveries += 1
             return result
 
+    async def fetch_document(self, url: str) -> FetchResult:
+        try:
+            return await self.fetch("GET", url, preflight=True)
+        except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
+            # Retry one anonymous document per scan, within the existing
+            # document deadline and budget. Each attempt checks the same pin.
+            if self.browser_state is not None or self.budget.request_limit is None or self.budget.document_retries:
+                raise
+            self.budget.document_retries += 1
+            try:
+                async with asyncio.timeout(1.2):
+                    result = await self.fetch("GET", url, preflight=True, fresh_transport=True)
+            except TimeoutError:
+                raise exc from None
+            if 200 <= result[0] < 300:
+                self.budget.document_recoveries += 1
+            return result
+
     async def prepare_document(self) -> None:
         """Follow only bounded same-origin HTTP redirects before Chromium navigates."""
         url = self.target.url.copy_with(raw_path=self.target.url.raw_path, fragment=None)
@@ -542,7 +562,7 @@ class Network:
             if self.observe_dependencies and any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params):
                 raise Blocked("A public document URL contained an authentication or signature parameter.")
             try:
-                self.initial_response = await self.fetch("GET", str(url), preflight=True)
+                self.initial_response = await self.fetch_document(str(url))
             except DocumentRedirect as redirect:
                 url = self.target.check_request(str(url.join(redirect.location)))
                 url = url.copy_with(raw_path=url.raw_path, fragment=None)

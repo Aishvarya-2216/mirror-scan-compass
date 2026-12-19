@@ -127,6 +127,7 @@ def score(attempts):
         )
         website_health_counts[health] += 1
         entries.append({"target": attempt["target"], "repetition": attempt.get("repetition", 1),
+                        "device": attempt.get("device", "desktop"),
                         "status": status, "api_status": attempt.get("api_status"),
                         "scanner_execution_complete": execution_complete, "website_health": health,
                         "target_defects": target_defects, "reported_coverage": coverage, "unobserved_routes": unobserved})
@@ -174,6 +175,9 @@ def audit_labelled_urls(attempts, labels):
                 predicted = any(
                     finding["url"] == url and finding["verification"] == "confirmed"
                     and finding["category"] in {"broken_link", "http_error"}
+                    and finding.get("document_status_finding", finding["title"].startswith(
+                        ("Page responds with HTTP ", "Broken internal link returns HTTP ")
+                    ))
                     for finding in report.get("findings", [])
                 )
             else:
@@ -189,7 +193,8 @@ def audit_labelled_urls(attempts, labels):
                 result = "fp"
             else:
                 result = "tn" if observed else "unobserved_negative"
-            decisions.append({"url": url, "repetition": row.get("repetition", 1), "result": result})
+            decisions.append({"target": row["target"], "url": url, "repetition": row.get("repetition", 1),
+                              "device": row.get("device", "desktop"), "result": result})
     totals = Counter(decision["result"] for decision in decisions)
     tp, fp, fn = (totals[key] for key in ("tp", "fp", "fn"))
     return {"tp": tp, "fp": fp, "fn": fn, "tn": totals["tn"], "unobserved_negatives": totals["unobserved_negative"],

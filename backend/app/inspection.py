@@ -140,6 +140,8 @@ class Inspection(BaseModel):
     asset_cache_hits: int | None = None
     asset_retries: int | None = None
     asset_recoveries: int | None = None
+    document_retries: int | None = None
+    document_recoveries: int | None = None
 
 
 @dataclass
@@ -473,6 +475,8 @@ async def inspect_root(
         asset_cache_hits=budget.cache_hits if budget.request_limit is not None else None,
         asset_retries=budget.asset_retries if budget.request_limit is not None else None,
         asset_recoveries=budget.asset_recoveries if budget.request_limit is not None else None,
+        document_retries=budget.document_retries if budget.request_limit is not None else None,
+        document_recoveries=budget.document_recoveries if budget.request_limit is not None else None,
         blocked=blocked[:MAX_REQUESTS],
         limitations=list(dict.fromkeys(limitations)),
         failed_checks=failed_checks,

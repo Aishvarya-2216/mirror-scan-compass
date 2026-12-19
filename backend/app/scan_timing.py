@@ -18,6 +18,7 @@ class TimingEntry(BaseModel):
     elapsed_ms: int
     remaining_ms: int
     outcome: Literal["ok", "timeout", "cancelled", "error"]
+    transport_failure: Literal["proxy", "connect", "response"] | None = None
 
 
 class ScanTiming:
@@ -34,6 +35,7 @@ class ScanTiming:
     async def stage(self, name: str, *, limit: float | None = None) -> AsyncIterator[None]:
         started = self.clock()
         outcome: Literal["ok", "timeout", "cancelled", "error"] = "ok"
+        failure: Literal["proxy", "connect", "response"] | None = None
         try:
             if limit is None:
                 yield
@@ -50,13 +52,22 @@ class ScanTiming:
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise
+        except (httpx.ProxyError, httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError) as exc:
+            outcome = "error"
+            if isinstance(exc, httpx.ProxyError):
+                failure = "proxy"
+            elif isinstance(exc, httpx.ConnectError):
+                failure = "connect"
+            else:
+                failure = "response"
+            raise
         except Exception:
             outcome = "error"
             raise
         finally:
             item = TimingEntry(
                 stage=name, elapsed_ms=round((self.clock() - started) * 1000),
-                remaining_ms=round(self.available() * 1000), outcome=outcome,
+                remaining_ms=round(self.available() * 1000), outcome=outcome, transport_failure=failure,
             )
             if len(self.entries) < 96:
                 self.entries.append(item)
@@ -67,9 +78,8 @@ class ScanTiming:
             self.last_timeout = "render_readiness"
 
     def log(self, outcome: str) -> None:
-        # Only server-defined stages and numeric durations are logged. No URLs,
-        # errors, registry identifiers, credentials, or dependency destinations.
-        summary = {"outcome": outcome, "stages": [item.model_dump() for item in self.entries]}
+        # The transport stage category contains no exception texts or addresses.
+        summary = {"outcome": outcome, "stages": [item.model_dump(exclude_none=True) for item in self.entries]}
         print("dynamic_scan_timing " + json.dumps(summary, separators=(",", ":")), flush=True)
 
 

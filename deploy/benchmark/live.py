@@ -15,6 +15,15 @@ import httpx
 from scan import image_ok, memory, sample_memory
 
 
+def finding_evidence(finding):
+    result = {key: finding[key] for key in ("url", "category", "title", "verification", "fingerprint")}
+    result["document_status_finding"] = any(
+        item.get("kind") == "network" and item.get("summary", "").startswith("Document response status ")
+        for item in finding.get("evidence", [])
+    )
+    return result
+
+
 def observe(report, evidence_directory=None):
     root = {"page": report["page"], "rendering": report.get("rendering"), "accessibility": report.get("accessibility")}
     pages = []
@@ -44,10 +53,8 @@ def observe(report, evidence_directory=None):
         "coverage", "graph", "dependency_suggestions", "approved_dependency_origins", "blocked", "limitations",
         "failed_checks", "requests_used", "response_bytes", "timings",
         "request_limit", "response_byte_limit", "intercepted_requests", "asset_cache_hits", "asset_retries", "asset_recoveries",
-    )} | {"pages": pages, "findings": [
-        {key: finding[key] for key in ("url", "category", "title", "verification", "fingerprint")}
-        for finding in report.get("findings", [])
-    ]}
+        "document_retries", "document_recoveries",
+    )} | {"pages": pages, "findings": [finding_evidence(finding) for finding in report.get("findings", [])]}
 
 
 async def inspect(api, payload, evidence_directory):
@@ -147,13 +154,19 @@ if __name__ == "__main__":
     parser.add_argument("--devices", nargs="+", choices=("desktop", "mobile"), default=["desktop"])
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
+    parser.add_argument("--target", help="Run only an exact URL already in the authorized manifest.")
     arguments = parser.parse_args()
     if not 0 <= arguments.shard < arguments.shards or len(set(arguments.devices)) != len(arguments.devices):
         parser.error("Use a valid shard index and unique device profiles.")
+    manifest = json.loads(arguments.manifest.read_text())
+    if arguments.target:
+        manifest = [entry for entry in manifest if entry["url"] == arguments.target]
+        if len(manifest) != 1 or arguments.shards != 1:
+            parser.error("The exact authorized target must occur once and use one shard.")
     if arguments.screenshots:
         arguments.screenshots.mkdir(parents=True, exist_ok=True)
     print(json.dumps(asyncio.run(run(
-        json.loads(arguments.manifest.read_text()), arguments.repetitions, arguments.screenshots,
+        manifest, arguments.repetitions, arguments.screenshots,
         arguments.existing_only, arguments.continue_limited, arguments.continuation_pages,
         arguments.devices, arguments.shard, arguments.shards,
     )), indent=2))

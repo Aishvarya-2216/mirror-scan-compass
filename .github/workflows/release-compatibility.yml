@@ -15,6 +15,9 @@ on:
       expanded_public:
         type: boolean
         default: false
+      public_target:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       owner_permission:
@@ -40,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         phase: ${{ fromJSON(inputs.candidate_only && '["candidate"]' || '["baseline","candidate"]') }}
-        shard: ${{ fromJSON(inputs.expanded_public && '[0,1,2,3,4]' || '[0]') }}
+        shard: ${{ fromJSON(inputs.expanded_public && inputs.public_target == '' && '[0,1,2,3,4]' || '[0]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -73,6 +76,7 @@ jobs:
         env:
           EXPANDED_PUBLIC: ${{ inputs.expanded_public }}
           SHARD: ${{ matrix.shard }}
+          PUBLIC_TARGET: ${{ inputs.public_target }}
         run: |
           stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml")
           "${stack[@]}" exec -T scanner python - < deploy/check_dynamic.py
@@ -83,7 +87,12 @@ jobs:
           extra=()
           if [[ "$EXPANDED_PUBLIC" == true ]]; then
             manifest=deploy/benchmark/authorized-public-practice.json
-            extra+=(--devices desktop mobile --shard "$SHARD" --shards 5)
+            extra+=(--devices desktop mobile)
+            if [[ -n "$PUBLIC_TARGET" ]]; then
+              extra+=(--target "$PUBLIC_TARGET")
+            else
+              extra+=(--shard "$SHARD" --shards 5)
+            fi
           elif [[ "${{ matrix.phase }}" == candidate ]]; then
             extra+=(--continue-limited --continuation-pages "${{ inputs.continuation_pages || 0 }}")
           fi

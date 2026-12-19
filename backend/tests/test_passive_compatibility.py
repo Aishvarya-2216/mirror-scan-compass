@@ -223,6 +223,34 @@ async def test_bounded_retry_recovers_static_transport_but_never_retries_post():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("failure", "calls_expected"), [(httpx.ReadError, 2), (httpx.ProxyError, 1), (None, 1)])
+async def test_document_preflight_retries_interrupted_responses_but_not_proxy_refusal_or_rate_limit(
+    failure, calls_expected,
+):
+    calls = []
+    target = Target(httpx.URL("https://document.fixture.example/"), IPv4Address("192.0.0.10"))
+
+    async def respond(request):
+        calls.append((request.method, request.url))
+        if failure is not None and len(calls) == 1:
+            raise failure("Fixture interruption", request=request)
+        return httpx.Response(200 if failure else 429, stream=httpx.ByteStream(b"document"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        budget = Budget(request_limit=40)
+        network = Network(target, client, budget, observe_dependencies=True)
+        if failure is httpx.ProxyError:
+            with pytest.raises(httpx.ProxyError):
+                await network.prepare_document()
+        else:
+            await network.prepare_document()
+            assert network.initial_response and network.initial_response[0] == (200 if failure else 429)
+        assert calls == [("GET", target.url.copy_with(host=str(target.address)))] * calls_expected
+        assert budget.requests == calls_expected
+        assert budget.document_retries == budget.document_recoveries == calls_expected - 1
+
+
+@pytest.mark.anyio
 async def test_animated_viewport_keeps_real_bounded_screenshot_evidence():
     import base64
 
