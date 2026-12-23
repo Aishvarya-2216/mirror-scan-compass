@@ -90,7 +90,7 @@ def load_test_session(directory: Path, site_id: str, target_origin: str) -> Brow
     if not re.fullmatch(r"[a-f0-9]{32}", site_id):
         raise Blocked(failure)
     try:
-        descriptor = os.open(directory / f"{site_id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open(directory / f"{site_id}.json", os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > MAX_SESSION_BYTES:

@@ -294,7 +294,7 @@ async def open_page(
             scoped = target_client(dependency, proxy_url)
             await stack.enter_async_context(scoped.client)
             approved[origin(dependency.url)] = scoped
-        async with timing.stage("browser_context", limit=3) if timing else nullcontext():
+        async with timing.stage("browser_context", limit=5) if timing else nullcontext():
             context = await stack.enter_async_context(await browser.new_context(
                 offline=True,
                 service_workers="block",
