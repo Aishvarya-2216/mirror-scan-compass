@@ -218,6 +218,107 @@ def release_gates(candidate):
     return gates
 
 
+def explain_gate_failures(metrics, gates, attempts=None):
+    """Return structured, actionable diagnostics for every failed release gate."""
+    thresholds = {
+        "eligible_complete_scans": f">= {TARGET * 100:.0f}%",
+        "eligible_content_verified_pages": f">= {TARGET * 100:.0f}%",
+        "eligible_page_screenshots": f">= {EVIDENCE_TARGET * 100:.0f}%",
+        "eligible_page_accessibility": f">= {EVIDENCE_TARGET * 100:.0f}%",
+        "p95_under_20_seconds": f"< {P95_TARGET_MS} ms",
+        "zero_timeouts": "0 api / page / operation timeouts",
+    }
+    actuals = {
+        "eligible_complete_scans": metrics["eligible_complete_scans"],
+        "eligible_content_verified_pages": metrics["eligible_content_verified_pages"],
+        "eligible_page_screenshots": metrics["eligible_page_screenshots"],
+        "eligible_page_accessibility": metrics["eligible_page_accessibility"],
+        "p95_under_20_seconds": metrics["p95_duration_ms"],
+        "zero_timeouts": {
+            "api_timeouts": metrics["api_timeouts"],
+            "page_timeouts": metrics["page_timeouts"],
+            "operation_timeouts": metrics["operation_timeouts"],
+        },
+    }
+    failed_gates = [
+        {"gate": name, "actual": actuals.get(name), "required": thresholds.get(name, "true")}
+        for name, passed in gates.items()
+        if not passed
+    ]
+    attempt_map = {}
+    for row in attempts or []:
+        attempt_map[(row["target"], row.get("repetition", 1), row.get("device", "desktop"))] = row
+    affected = []
+    for entry in metrics.get("entries", []):
+        key = (entry["target"], entry["repetition"], entry.get("device", "desktop"))
+        raw = attempt_map.get(key) or {}
+        duration_ms = raw.get("duration_ms")
+        obs = raw.get("observation") or {}
+        causes = Counter()
+        blocked_origins = set()
+        for page in obs.get("pages") or []:
+            for issue in (page.get("rendering") or {}).get("resource_evidence") or []:
+                causes[issue["kind"]] += issue["count"]
+                if issue["kind"] in {"approval_required", "non_passive_method", "policy_restricted"}:
+                    blocked_origins.add(urlsplit(issue["url"]).netloc)
+        is_slow = duration_ms is not None and duration_ms >= P95_TARGET_MS
+        if entry["status"] != "complete" or is_slow:
+            affected.append({
+                "target": entry["target"],
+                "repetition": entry["repetition"],
+                "device": entry.get("device", "desktop"),
+                "status": entry["status"],
+                "api_status": entry["api_status"],
+                "duration_ms": duration_ms,
+                "settled_pages": (entry.get("reported_coverage") or {}).get("settled_pages"),
+                "visited_pages": (entry.get("reported_coverage") or {}).get("visited_pages"),
+                "unobserved_routes": entry["unobserved_routes"],
+                "resource_causes": dict(causes),
+                "blocked_origins": sorted(o for o in blocked_origins if o),
+                "target_defects": len(entry.get("target_defects") or []),
+            })
+    return {
+        "failed_gates": failed_gates,
+        "resource_cause_totals": metrics.get("resource_cause_observations", {}),
+        "affected_entries": affected,
+    }
+
+
+def format_gate_report(metrics, gates, attempts=None):
+    """Render a concise Markdown summary explaining exact gate failures and causes."""
+    details = explain_gate_failures(metrics, gates, attempts)
+    lines = ["## Live release gates", ""]
+    for name, passed in gates.items():
+        lines.append(f"- {name.replace('_', ' ')} — {'passed' if passed else 'failed'}")
+    lines.append(f"\nScanner execution completeness — {metrics['scanner_execution_complete']}")
+    if details["failed_gates"]:
+        lines.extend(["", "### Failed gate metrics", "", "| Gate | Actual | Required |", "| --- | --- | --- |"])
+        for item in details["failed_gates"]:
+            actual = item["actual"]
+            if isinstance(actual, dict) and "rate" in actual:
+                rate = f"{actual['rate'] * 100:.1f}%" if actual["rate"] is not None else "n/a"
+                actual_str = f"{actual['count']}/{actual['total']} ({rate})"
+            else:
+                actual_str = json.dumps(actual)
+            lines.append(f"| `{item['gate']}` | {actual_str} | {item['required']} |")
+    if details["affected_entries"]:
+        lines.extend([
+            "", "### Affected websites", "",
+            "| Website | Rep | Device | Status | Duration | Settled/Visited | Causes |",
+            "| --- | ---: | --- | --- | ---: | --- | --- |",
+        ])
+        for row in details["affected_entries"][:30]:
+            dur = f"{row['duration_ms']} ms" if row["duration_ms"] is not None else "n/a"
+            causes = ", ".join(f"{k}={v}" for k, v in sorted(row["resource_causes"].items())) or (
+                "latency" if (row["duration_ms"] or 0) >= P95_TARGET_MS else "none"
+            )
+            lines.append(
+                f"| `{row['target']}` | {row['repetition']} | {row['device']} | {row['status']} | "
+                f"{dur} | {row['settled_pages']}/{row['visited_pages']} | {causes} |"
+            )
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
@@ -263,4 +364,6 @@ if __name__ == "__main__":
         "phases": results,
     }, indent=2))
     if options.enforce and not all(gates.values()):
+        import sys
+        print(format_gate_report(candidate, gates, phases["candidate"]), file=sys.stderr)
         raise SystemExit(1)

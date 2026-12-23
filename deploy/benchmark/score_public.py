@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from score_live import audit_labelled_urls, release_gates, score
+from score_live import audit_labelled_urls, format_gate_report, release_gates, score
 
 DEVICES = ("desktop", "mobile")
 ROUNDS = (1, 2)
@@ -67,6 +67,9 @@ def main():
         "historical_compatibility": score(historical) if historical else None,
         "all_recorded_cohorts": score(result["attempts"] + historical) if historical else None,
     }, indent=2))
+    if args.enforce and not all(result["gates"].values()):
+        import sys
+        print(format_gate_report(result["metrics"], result["gates"], result["attempts"]), file=sys.stderr)
     return int(args.enforce and not all(result["gates"].values()))
 
 

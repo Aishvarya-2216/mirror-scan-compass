@@ -11,7 +11,8 @@ from .network import Network, ResourceEvidence
 
 POLL_SECONDS = 0.15
 QUIET_SECONDS = 0.45
-AUTH_BLOCKED_GRACE_SECONDS = 0.9
+AUTH_BLOCKED_GRACE_SECONDS = 1.2
+CRITICAL_BLOCKED_GRACE_SECONDS = 1.5
 ENTRY_WINDOW_MS = 4_500
 MAX_RENDER_WINDOW_MS = 30_000
 LINK_WINDOW_MS = 1_000
@@ -45,18 +46,54 @@ READINESS_SCRIPT = r"""
     const pageChrome = 'nav, [role="navigation"], [role="banner"], [role="contentinfo"]' +
         (surface ? '' : ', header, footer');
     const decoration = pageChrome + ', [aria-hidden="true"], [aria-busy="true"], .spinner, [role="status"]';
+    const parseAlpha = (value) => {
+        const match = /^rgba?\(([^)]+)\)$/i.exec(value || '');
+        if (!match) return 1;
+        const parts = match[1].split(/[,\s/]+/).filter(Boolean);
+        return parts.length >= 4 ? parseFloat(parts[3]) : 1;
+    };
+    const effectiveBackground = (element) => {
+        let current = element;
+        while (current && current.nodeType === 1) {
+            const style = getComputedStyle(current);
+            if (style.backgroundImage && style.backgroundImage !== 'none') return null;
+            const bg = style.backgroundColor;
+            if (bg && bg !== 'transparent') {
+                const alpha = parseAlpha(bg);
+                if (alpha >= 0.9) return bg;
+                if (alpha > 0) return null;
+            }
+            current = current.parentElement;
+        }
+        return 'rgb(255, 255, 255)';
+    };
+    const paintedText = (element) => {
+        const style = getComputedStyle(element);
+        if (parseAlpha(style.color) <= 0) return false;
+        const bg = effectiveBackground(element);
+        return bg === null || style.color !== bg;
+    };
+    const progressSignals = [...document.querySelectorAll('progress, [role="progressbar"]')]
+        .slice(0, 8)
+        .map(el => `${el.getAttribute('aria-valuenow') ?? el.value ?? ''}:${el.style?.width || ''}`);
+    const loadingSignature = [text.slice(0, 160), progressSignals.join('|')].join('::');
     const visibleCopy = [...(contentRoot?.querySelectorAll(
         'h1, h2, h3, p, li, td, button, label, figcaption, [role="heading"]'
     ) || [])].slice(0, 40).filter(element => visible(element) &&
-        !element.closest(decoration))
+        !element.closest(decoration) && paintedText(element))
         .map(element => (element.innerText || '').trim())
         .filter(value => value && !startupText.test(value)).slice(0, 12).join(' ').slice(0, 512);
     const directCopy = Array.from(contentRoot?.childNodes || [])
         .filter(node => node.nodeType === Node.TEXT_NODE)
         .map(node => node.textContent.trim()).join(' ').slice(0, 512);
     const chromeIsPresent = !surface && Boolean(body?.querySelector(pageChrome));
-    const contentCopy = visibleCopy || directCopy || (!surface && !chromeIsPresent ? text.slice(0, 512) : '');
-    const hasText = Boolean(contentCopy && !startupText.test(contentCopy) && (!surface || visible(surface)));
+    const directPainted = directCopy && contentRoot ? paintedText(contentRoot) : false;
+    const rawContentCopy = visibleCopy || (directPainted ? directCopy : '') || (!surface && !chromeIsPresent && paintedText(contentRoot || body) ? text.slice(0, 512) : '');
+    const contentCopy = rawContentCopy;
+    const fcpEntry = performance.getEntriesByName('first-contentful-paint')[0];
+    const hasFcp = Boolean(fcpEntry && fcpEntry.startTime > 0);
+    const hasText = Boolean(contentCopy && !startupText.test(contentCopy) && (!surface || visible(surface)) &&
+        (hasFcp || document.readyState === 'loading'));
     const loadingStatus = /^(loading\b|please wait\b|signing in\b|checking (?:your )?session\b)/i;
     const marker = [...document.querySelectorAll(
         '[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow]), .loading, ' +
@@ -105,10 +142,11 @@ READINESS_SCRIPT = r"""
         parsing: document.readyState === 'loading',
         fontsPending: document.fonts.status === 'loading',
         signature: [contentCopy.length, contentCopy.slice(0, 256), contentCopy.slice(-256), visibleMedia],
+        loading_signature: loadingSignature,
         loadEvent: navigation?.loadEventEnd > 0 ? Math.round(navigation.loadEventEnd) : null,
         domContentLoaded: navigation?.domContentLoadedEventEnd > 0
             ? Math.round(navigation.domContentLoadedEventEnd) : null,
-        firstContentfulPaint: Math.round(performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0) || null
+        firstContentfulPaint: Math.round(fcpEntry?.startTime ?? 0) || null
     };
 }
 """
@@ -122,6 +160,7 @@ class ReadinessSample(TypedDict):
     parsing: bool
     fontsPending: bool
     signature: list[int | str] | None
+    loading_signature: str
     loadEvent: int | None
     domContentLoaded: int | None
     firstContentfulPaint: int | None
@@ -152,15 +191,19 @@ class Rendering(BaseModel):
 
 async def observe_rendering(
     page: Page, network: Network, window_ms: int, *, minimum_ms: int = 0, status_code: int = 200,
+    is_child_route: bool = False, regression_observation: bool = False,
 ) -> Rendering:
     started = monotonic()
     deadline = started + window_ms / 1000
     stable_since: float | None = None
     blocked_stable_since: float | None = None
+    dep_blocked_stable_since: float | None = None
     auth_blocked_early_stop = False
+    critical_dep_early_stop = False
+    background_activity_stopped = False
     sample: ReadinessSample = {
         "loading": False, "content": False, "content_kind": "none", "large_animated_surface": False, "parsing": True, "fontsPending": False,
-        "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
+        "signature": None, "loading_signature": "", "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
         "access_challenge": False, "authentication_required": False, "title": "", "executable_scripts": False,
     }
     quiet_ms = None
@@ -174,6 +217,7 @@ async def observe_rendering(
         async with asyncio.timeout_at(asyncio.get_running_loop().time() + window_ms / 1000):
             while True:
                 previous_signature = sample["signature"]
+                previous_loading_sig = sample["loading_signature"]
                 sample = await page.evaluate(READINESS_SCRIPT)
                 now = monotonic()
                 if sample["loading"]:
@@ -186,13 +230,18 @@ async def observe_rendering(
                     break
                 # Stop waiting early when a required authentication bootstrap
                 # (e.g. Clerk POST /v1/dev_browser) was definitively blocked by
-                # policy and the DOM has stabilized in a blocked/loading state.
+                # policy AND neither content nor loading progress is advancing.
+                loading_unchanged = previous_loading_sig == sample["loading_signature"]
                 if (
                     network.auth_dependency_blocked_at is not None
                     and not sample["parsing"]
-                    and not network.in_flight
+                    and not network.blocking_in_flight
                 ):
-                    if blocked_stable_since is None or previous_signature != sample["signature"]:
+                    if (
+                        blocked_stable_since is None
+                        or previous_signature != sample["signature"]
+                        or not loading_unchanged
+                    ):
                         blocked_stable_since = now
                     since_block = now - network.auth_dependency_blocked_at
                     since_stable = now - max(blocked_stable_since, network.last_activity)
@@ -214,21 +263,49 @@ async def observe_rendering(
                         break
                 else:
                     blocked_stable_since = None
+                # Stop waiting early when required cross-origin stylesheets/scripts
+                # were refused (approval_required) and the page has zero visible
+                # content and zero DOM/loading progress.
+                if (
+                    network.critical_dependency_blocked_at is not None
+                    and not sample["parsing"]
+                    and not sample["content"]
+                    and not network.blocking_in_flight
+                ):
+                    if (
+                        dep_blocked_stable_since is None
+                        or previous_signature != sample["signature"]
+                        or not loading_unchanged
+                    ):
+                        dep_blocked_stable_since = now
+                    since_dep = now - network.critical_dependency_blocked_at
+                    since_dep_stable = now - max(dep_blocked_stable_since, network.last_activity)
+                    if (
+                        since_dep >= CRITICAL_BLOCKED_GRACE_SECONDS
+                        and since_dep_stable >= CRITICAL_BLOCKED_GRACE_SECONDS
+                    ):
+                        critical_dep_early_stop = True
+                        break
+                else:
+                    dep_blocked_stable_since = None
                 if (
                     sample["content"] and not sample["loading"] and not sample["parsing"]
-                    and not sample["fontsPending"] and not network.in_flight
+                    and not sample["fontsPending"] and not network.blocking_in_flight
                 ):
                     if stable_since is None or previous_signature != sample["signature"]:
                         stable_since = now
                     quiet = now - max(stable_since, network.last_activity)
-                    # Allow script-driven pages to finish delayed hydration / late errors.
-                    # HTTP >= 400 fallback documents only need the normal minimum settle floor.
+                    # Preserve full 2.8s late-script observation on entry routes and
+                    # regression generation; settle already-loaded child routes once quiet.
                     needs_script_floor = sample["executable_scripts"] and (
-                        minimum_ms > 0 or status_code < 400
+                        regression_observation or (status_code < 400 and not is_child_route)
                     )
                     startup_floor = max(minimum_seconds, script_floor) if needs_script_floor else minimum_seconds
                     if quiet >= QUIET_SECONDS and (now - started) >= startup_floor:
                         quiet_ms = round(quiet * 1000)
+                        background_activity_stopped = bool(
+                            network.background_in_flight > 0 or network.persistent_transport_seen
+                        )
                         break
                 else:
                     stable_since = None
@@ -246,6 +323,15 @@ async def observe_rendering(
             "Required authentication initialization was blocked by the inspection policy. "
             "Stopped waiting early instead of exhausting the readiness window."
         )
+    if critical_dep_early_stop:
+        reasons.append(
+            "Critical stylesheet or script dependencies were blocked pending origin approval. "
+            "Stopped waiting early instead of exhausting the readiness window."
+        )
+    if background_activity_stopped:
+        reasons.append(
+            "Persistent realtime transport activity remained active or blocked after visible content stabilized."
+        )
     if sample["loading"]:
         reasons.append(
             "A loading indicator remained visible after authentication initialization was blocked."
@@ -258,19 +344,24 @@ async def observe_rendering(
         reasons.append("The document was still being parsed at capture.")
     if sample["fontsPending"]:
         reasons.append("Web fonts were still loading at capture.")
-    if network.in_flight:
+    if network.blocking_in_flight:
         reasons.append("Resource requests were still active at capture.")
     if quiet_ms is None and not reasons:
         reasons.append("The page did not reach a quiet render window before capture.")
-    if sample["loadEvent"] is None:
+    if sample["loadEvent"] is None and not background_activity_stopped:
         reasons.append("The browser load event had not completed by the readiness check.")
+    early_stop = auth_blocked_early_stop or critical_dep_early_stop
     partial_auth_blocked = bool(auth_blocked_early_stop and sample["content"] and not sample["loading"])
     return Rendering(
         status="partial" if partial_auth_blocked else ("incomplete" if quiet_ms is None else "partial" if reasons else "settled"),
-        timed_out=quiet_ms is None and not auth_blocked_early_stop and not sample["access_challenge"] and not sample.get("authentication_required"),
+        timed_out=quiet_ms is None and not early_stop and not sample["access_challenge"] and not sample.get("authentication_required"),
         disposition=(
             "authentication_required" if sample.get("authentication_required") else
-            "policy_restricted" if (sample["access_challenge"] or auth_blocked_early_stop) else
+            "policy_restricted" if (
+                sample["access_challenge"]
+                or early_stop
+                or network.persistent_transport_blocked
+            ) else
             "rendered" if quiet_ms is not None and not reasons else "incomplete"
         ),
         content_visible=bool(sample["content"] and not sample["loading"]),
