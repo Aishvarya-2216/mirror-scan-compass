@@ -12,9 +12,10 @@ All numbers below are measured from actual GitHub Actions benchmark artifacts do
 | MIRROR demo rep 1 `render_readiness` | 13,243 ms | **6,877 ms** (-48.1%) | — | Improved |
 | MIRROR demo rep 1 `detector_signals` | 3,025 ms | **2,504 ms** (-17.2%) | — | Improved |
 | MIRROR demo rep 1 `accessibility` (axe) | 2,186 ms | **1,814 ms** (-17.0%) | — | Improved |
-| Controlled 150-scan `p95_ms` | 10,574 ms | **6,486 ms** (-38.7%) | < 10,000 ms | **PASS** |
-| Controlled 150-scan `median_ms` | 9,905 ms | **6,132 ms** (-38.1%) | — | Improved |
-| Public practice (72 attempts) `p95_duration_ms` | 20,250 ms | **12,708 ms** (-37.2%) | < 20,000 ms | **PASS** |
+| Controlled 150-scan `p95_ms` | 10,574 ms | 6,486 ms | **7,373 ms** (-30.3% vs #15, **PASS** `<10s`) |
+| Controlled 150-scan `median_ms` | 9,905 ms | 6,132 ms | **6,070 ms** (-38.7% vs #15) |
+| Public practice (72 attempts) `p95_duration_ms` | 20,250 ms | 12,708 ms | **16,943 ms** (-16.3% vs #15, **PASS** `<20s`) |
+| Authorized live `p95_duration_ms` | 21,060 ms | 12,932 ms | **15,338 ms** (-27.2% vs #15, **PASS** `<20s`) |
 
 ## What Drove the Latency Reduction
 
@@ -24,6 +25,5 @@ All numbers below are measured from actual GitHub Actions benchmark artifacts do
 
 ## Unmeasured / Pending
 
-- **Run #17 (`51273597845`, commit `d34c154`)** latency & memory verification (pending GitHub auth refresh to download artifacts).
 - **Concurrency load tests (1 / 5 / 10 / 25 / 50)** on owned controlled fixtures — not executed in this session (requires Linux Docker host).
 - **Lighthouse desktop/mobile audits** — `lighthouse` CLI not installed locally.

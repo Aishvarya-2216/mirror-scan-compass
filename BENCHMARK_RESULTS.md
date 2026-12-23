@@ -29,16 +29,31 @@ All results are directly extracted from downloaded GitHub Actions artifacts (run
 
 | Metric | Run #15 (`e961057`) | Run #16 (`016ad98`) | Run #17 (`d34c154`) |
 | --- | ---: | ---: | --- |
-| Complete scans | 150/150 (100%) | 135/150 (90% — 15 `*-slow-parser` null-body bug, fixed in `d34c154`) | 10/10 shard jobs **success** (artifacts pending download) |
-| Timeouts | 0 | 0 | Pending download |
-| `p95_ms` | 10,574 ms | **6,486 ms** | Pending download |
-| `median_ms` | 9,905 ms | **6,132 ms** | Pending download |
+| Complete scans | 150/150 (100%) | 135/150 (90% — 15 `*-slow-parser` null-body bug, fixed in `d34c154`) | **150/150 (100%)** |
+| Timeouts | 0 | 0 | **0** |
+| `p95_ms` | 10,574 ms | **6,486 ms** | **7,373 ms** (-30.3% vs #15) |
+| `median_ms` | 9,905 ms | 6,132 ms | **6,070 ms** (-38.7% vs #15) |
 
 ## 3. Public-Practice Cohort (72 attempts, 18 hosts, desktop + mobile)
 
-- Run #15 (`e961057`): 4/72 `complete`, 60 `policy_restricted`, 4 `incomplete`, 4 `failed`; `page_timeouts=8`, `p95=20,250 ms`.
-- Run #16 (`016ad98`): `p95=12,708 ms`, `page_timeouts=4` (all empty HTTP 403 on `automationexercise.com/products`, fixed in `d34c154`); 36 new 502s caused by the same null-body `paintedText()` bug during `<head>` parsing (fixed in `d34c154`).
-- Run #17 (`d34c154`): 5/5 public-practice jobs **success** (artifacts pending GitHub auth refresh to download).
+| Metric | Run #15 (`e961057`) | Run #16 (`016ad98`) | Run #17 (`d34c154`) |
+| --- | ---: | ---: | ---: |
+| Complete scans | 4/72 | 4/72 | 4/72 |
+| `p95_duration_ms` | 20,250 ms | **12,708 ms** | **16,943 ms** (-16.3% vs #15) |
+| `page_timeouts` / `operation_timeouts` | 8 / 8 | 4 / 4 | **3 / 3** (all `www.automationtesting.co.uk/index.html` child route) |
+| `practice.expandtesting.com` timeouts / dur | 4 / 12.7s | — | **0 / 3.9–4.9s** |
+| `ecommerce-playground.lambdatest.io` timeouts / dur | 4 / 13.6s | — | **0 / 4.1–4.7s** |
+| `books.toscrape.com` dur | 14.2–14.6s | 8.4–8.6s | **8.7–8.9s** |
+| `automationexercise.com/products` timeouts | 0 | 4 (empty HTTP 403) | **0** (4.2–5.6s) |
+
+## 4. Authorized Live Run #17 (`d34c154`, run `51273597845`)
+
+- `eligible_complete_scans`: **2/10 (20.0%)** (8/10 blocked by Clerk `POST /v1/dev_browser` or transient `render_readiness` error on `splitsetgo.vercel.app/` rep 1 at 565 ms)
+- `eligible_content_verified_pages`: **8/17 (47.1%)**
+- `eligible_page_screenshots` / `eligible_page_accessibility`: **16/17 (94.1%)** (rep 1 SplitSetGo 502; rep 2 SplitSetGo 200)
+- `p95_duration_ms`: **15,338 ms** (**PASS** `< 20,000 ms`)
+- `page/operation/api timeouts`: **0 / 0 / 0** (**PASS**)
+- `transport_failure` observations: **0** (down from 2 in Run #15)
 
 ## Historical Reports
 

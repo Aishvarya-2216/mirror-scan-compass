@@ -8,14 +8,14 @@
 
 | Criterion | Target | Latest Verified Measurement | Status |
 | --- | --- | --- | --- |
-| Controlled browser test pass rate | 100% | Run #15: 150/150; Run #16: 135/150 (15 null-body `slow-parser` fixed in `d34c154`); Run #17: 10/10 shard jobs green (artifact download pending) | **PENDING VERIFICATION** |
-| Strict live scan completion | >= 96% (99% stretch) | Run #16: **2/10 (20.0%)** | **FAIL** (blocked by Clerk `POST /v1/dev_browser` in passive mode) |
-| Eligible live content verification | >= 96% (95% coverage) | Run #16: **8/18 (44.4%)** | **FAIL** (same Clerk blocker + SplitSetGo blank dashboard) |
-| Live screenshot coverage (visited) | 100% | Run #16: **18/18 (100%)** | **PASS** |
-| Live accessibility coverage (visited) | 100% | Run #16: **18/18 (100%)** | **PASS** |
-| Avoidable render-readiness timeouts | 0 | Run #16 authorized live: **0** (4 empty-403 timeouts on `automationexercise.com` fixed in `d34c154`) | **PASS (live)** / **PENDING (Run #17 public)** |
-| Live P95 latency | < 20s (< 10s stretch) | Run #16: **12,932 ms** (controlled: **6,486 ms**) | **PASS (<20s)** / **FAIL (<10s live)** |
-| Scanner memory P95 | < 300 MiB | Run #16 live: **583.1 MB** (controlled ~259 MiB) | **FAIL (multi-page live)** |
+| Controlled browser test pass rate | 100% | Run #17 (`d34c154`): **150/150 (100%)**, 0 timeouts, `p95 = 7,373 ms`, `median = 6,070 ms` | **PASS** |
+| Strict live scan completion | >= 96% (99% stretch) | Run #16/#17: **2/10 (20.0%)** | **FAIL** (blocked by Clerk `POST /v1/dev_browser` in passive mode) |
+| Eligible live content verification | >= 96% (95% coverage) | Run #17: **8/17 (47.1%)** (Run #16: 8/18, 44.4%) | **FAIL** (same Clerk blocker + SplitSetGo blank dashboard) |
+| Live screenshot coverage (visited) | 100% | Run #16: **18/18 (100%)**; Run #17: **16/17 (94.1%)** (rep 1 SplitSetGo `render_readiness` error at 565 ms) | **FAIL (Run #17)** |
+| Live accessibility coverage (visited) | 100% | Run #16: **18/18 (100%)**; Run #17: **16/17 (94.1%)** | **FAIL (Run #17)** |
+| Avoidable render-readiness timeouts | 0 | Run #17 authorized live: **0 / 0 / 0**; Expand Testing & LambdaTest: **0 / 0** (down from 4 each in #15); `www.automationtesting.co.uk/index.html` child route: 3 | **PASS (live)** / **PARTIAL (public)** |
+| Live P95 latency | < 20s (< 10s stretch) | Run #16: **12,932 ms**; Run #17: **15,338 ms** (controlled: **7,373 ms**) | **PASS (<20s)** / **FAIL (<10s live)** |
+| Scanner memory P95 | < 300 MiB | Run #17 live: **609.0 MB** (Run #16: 583.1 MB; controlled ~259 MiB) | **FAIL (multi-page live)** |
 | TypeScript & production build errors | 0 | `tsc --noEmit`: **0**; `bun run build`: **0**; `mypy --platform linux`: **0** | **PASS** |
 | Critical/high security vulnerabilities | 0 | Runtime code: 0 confirmed; `bun audit`: 1 high (`parse5` via `jsdom` devDep), 2 moderate (`semver` devDep); `semgrep`/`trivy`/`gitleaks`/`pip-audit` not installed locally | **PARTIAL / UNVERIFIED** |
 | Lighthouse scores | >= 95 | Not executed (`lighthouse` CLI missing locally) | **UNVERIFIED** |

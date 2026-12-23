@@ -7,7 +7,10 @@
 
 ## Resume Point
 
-- **Pending GitHub Actions verification:** Production scanner benchmark run **`51273597845`** on commit `d34c154` (all 10 controlled browser shards + all 5 public-practice jobs passed; `live / live (candidate, 0)` was still in progress when checked). Re-check and download all 16 artifacts once GitHub plugin auth is restored.
+- **Run #17 (`51273597845`, commit `d34c154`) — ALL 16 ARTIFACTS DOWNLOADED & ANALYZED:**
+  - Controlled 150-scan suite: **150/150 (100%)**, **0 timeouts**, `p95 = 7,373 ms` (-30.3% vs #15), `median = 6,070 ms` (-38.7% vs #15).
+  - Public practice (72 attempts): `p95 = 16,943 ms` (-16.3% vs #15), Expand Testing **0 timeouts** (3.9–4.9s), LambdaTest **0 timeouts** (4.1–4.7s), `books.toscrape.com` **8.7–8.9s**, `automationexercise.com/products` **0 timeouts** (4.2–5.6s); 3 remaining child-route timeouts on `www.automationtesting.co.uk/index.html`.
+  - Authorized live: `p95 = 15,338 ms` (**PASS** `<20s`), **0/0/0 timeouts** (**PASS**), `transport_failure = 0` (was 2 in #15), `complete = 2/10 (20.0%)`, `verified = 8/17 (47.1%)`, `screenshots/axe = 16/17 (94.1%)` (rep 1 SplitSetGo threw a `render_readiness` error at 565 ms).
 - **Stage A (Benchmark #15/#16 root causes):**
   - Run #15 (`51264910799`, `e961057`) — all 16 artifacts downloaded and analyzed.
   - Fixes committed in `016ad98` and verified in Run #16 (`51270275916`):
