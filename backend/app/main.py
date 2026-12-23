@@ -26,6 +26,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from .crawler import crawl
 from .browser_state import BrowserMode, BrowserState, load_test_session
+from .clerk_bootstrap import load_clerk_bootstrap
 from .network import Budget, MAX_LIVE_BYTES, MAX_LIVE_REQUESTS
 from .demo import (
     DemoFixtureList,
@@ -52,7 +53,7 @@ from .models import (
 from .personas.engine import simulate
 from .personas.models import MAX_ACTIONS, SimulationRequest, SimulationResult
 from .policy import (
-    MAX_DEPENDENCY_ORIGINS, Blocked, Policy, Target, parse_dependency_origins, parse_url,
+    MAX_DEPENDENCY_ORIGINS, Blocked, Policy, Target, origin, parse_dependency_origins, parse_url,
 )
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
@@ -616,9 +617,15 @@ def create_app() -> FastAPI:
                 elif body.browser_mode == "authenticated":
                     if refreshed.verification_status != "verified":
                         raise Blocked("Authenticated scans require current ownership verification.")
-                    browser_state = load_test_session(
-                        Path(os.getenv("MIRROR_TEST_SESSION_DIR", "/state/test-sessions")), body.id, record.origin,
+                    session_dir = Path(os.getenv("MIRROR_TEST_SESSION_DIR", "/state/test-sessions"))
+                    clerk_bootstrap = load_clerk_bootstrap(
+                        session_dir,
+                        body.id,
+                        record.origin,
+                        dependency_origins=frozenset(origin(dep) for dep in dependency_urls),
                     )
+                    browser_state = load_test_session(session_dir, body.id, record.origin)
+                    browser_state.clerk_bootstrap = clerk_bootstrap
                 plan = None
                 if body.staging_confirmed:
                     if refreshed.verification_status != "verified" or refreshed.verification_expires_at is None:

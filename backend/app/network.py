@@ -33,10 +33,15 @@ MAX_LIVE_BYTES = 24 * 1024 * 1024
 MAX_LIVE_INTERCEPTIONS = 480
 MEDIA_CHUNK_BYTES = 512 * 1024
 MAX_CACHE_BYTES = 2 * 1024 * 1024
-MAX_ASSET_RETRIES = 2
+MAX_ASSET_RETRIES = 3
+MAX_RETRIES_PER_ASSET = 2
+ASSET_RETRY_TIMEOUT_SECONDS = 3.5
+ASSET_RETRY_BACKOFF_SECONDS = 0.15
 CACHE_TYPES = frozenset({'script', 'stylesheet', 'font'})
-MAX_MEDIA_CHUNKS = 4
-MAX_MEDIA_ATTEMPTS = 8
+MAX_MEDIA_CHUNKS = 6
+MAX_MEDIA_CHUNKS_PER_SOURCE = 3
+MAX_MEDIA_ATTEMPTS = 10
+MAX_MEDIA_ATTEMPTS_PER_SOURCE = 4
 MEDIA_TYPES = frozenset({"video/mp4", "video/webm", "video/ogg", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/webm"})
 DEPENDENCY_TYPES = {
     "script": frozenset({
@@ -193,6 +198,11 @@ class Network:
         self.media_connection = asyncio.Semaphore(1)
         self.media_chunks = 0
         self.media_attempts = 0
+        self.media_chunks_by_url: dict[str, int] = {}
+        self.media_attempts_by_url: dict[str, int] = {}
+        self.asset_retries_by_url: dict[str, int] = {}
+        self.auth_dependency_blocked_at: float | None = None
+        self.auth_dependency_blocked_reason: str | None = None
         self.active_routes: set[asyncio.Task[None]] = set()
         self.closed = False
         self.last_activity = monotonic()
@@ -321,6 +331,7 @@ class Network:
         resource_type: str | None = None, authorization: bool = False, cors_required: bool = False,
         visited: frozenset[str] | None = None, request_origin: str | None = None,
         media_range: str | None = None, fresh_transport: bool = False,
+        body_empty: bool = True,
     ) -> FetchResult:
         # Local policy refusals have their own cap, so an unapproved analytics
         # fan-out cannot consume the outbound allocation for first-party scripts.
@@ -329,14 +340,37 @@ class Network:
             self.budget.requests += 1
         else:
             self.budget.intercept()
+        if method == "POST" and self.browser_state and self.browser_state.clerk_bootstrap is not None:
+            clerk = self.browser_state.clerk_bootstrap
+            initiating = request_origin or origin(self.target.url)
+            if clerk.can_bootstrap(
+                initiating_origin=initiating,
+                method=method,
+                raw_url=raw_url,
+                body_empty=body_empty,
+            ):
+                try:
+                    bootstrap_url = parse_url(raw_url)
+                except ValueError as exc:
+                    raise Blocked("Invalid request URL.") from exc
+                dependency = self.dependencies.get(origin(bootstrap_url))
+                if dependency is not None:
+                    dependency.target.check_request(raw_url)
+                    clerk.consume_bootstrap()
+                    return await self._dispatch_clerk_bootstrap(dependency, bootstrap_url, initiating)
         if method not in {"GET", "HEAD"}:
             reason = blocked_bootstrap_reason(raw_url, self.dependencies) if method == "POST" else None
+            if reason is not None:
+                if self.auth_dependency_blocked_at is None:
+                    self.auth_dependency_blocked_at = monotonic()
+                self.auth_dependency_blocked_reason = reason
             raise ResourceRefusal(reason or "Only GET and HEAD are allowed.", "non_passive_method")
         try:
             url = parse_url(raw_url)
         except ValueError as exc:
             raise Blocked("Invalid request URL.") from exc
         dependency = None
+        clerk_followup = False
         if origin(url) != origin(self.target.url):
             dependency = self.dependencies.get(origin(url))
             if dependency is None:
@@ -345,10 +379,23 @@ class Network:
                     "Cross-origin request blocked. The origin was not approved for this inspection.",
                     "approval_required" if resource_type in DEPENDENCY_TYPES else "policy_restricted",
                 )
-            if resource_type not in DEPENDENCY_TYPES or self.allowed_after_load is not None:
-                raise Blocked("Only public scripts, stylesheets, fonts, images and media can use dependency origins.")
-            if authorization or any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params):
-                raise Blocked("A dependency request contained a credential field.")
+            clerk_state = self.browser_state.clerk_bootstrap if self.browser_state else None
+            if (
+                clerk_state is not None
+                and method == "GET"
+                and resource_type in {"fetch", "xhr"}
+                and clerk_state.allows_followup_get(
+                    initiating_origin=request_origin or origin(self.target.url),
+                    method=method,
+                    url=url,
+                )
+            ):
+                clerk_followup = True
+            else:
+                if resource_type not in DEPENDENCY_TYPES or self.allowed_after_load is not None:
+                    raise Blocked("Only public scripts, stylesheets, fonts, images and media can use dependency origins.")
+                if authorization or any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params):
+                    raise Blocked("A dependency request contained a credential field.")
             dependency.target.check_request(raw_url)
         if (
             self.allowed_after_load is not None
@@ -364,15 +411,23 @@ class Network:
         client_scope = scope.connection_client(fresh=fresh_transport) if scope else nullcontext(self.client)
         address = dependency.target.address if dependency else self.target.address
         request_headers = {"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"}
+        if fresh_transport:
+            request_headers["Connection"] = "close"
         session_cookie = self.browser_state.cookie_header(url) if self.browser_state and not dependency else None
         if session_cookie:
             request_headers["Cookie"] = session_cookie
         requested_range: tuple[int, int] | None = None
         limited_media = self.budget.request_limit is not None and resource_type == "media"
+        media_source_key = origin(url) + url.path
         if limited_media:
-            if self.media_attempts >= MAX_MEDIA_ATTEMPTS:
+            source_attempts = self.media_attempts_by_url.get(media_source_key, 0)
+            source_chunks = self.media_chunks_by_url.get(media_source_key, 0)
+            if source_chunks >= MAX_MEDIA_CHUNKS_PER_SOURCE or self.media_chunks >= MAX_MEDIA_CHUNKS:
+                raise ResourceRefusal("The page reached the bounded media sample limit.", "scanner_limit")
+            if source_attempts >= MAX_MEDIA_ATTEMPTS_PER_SOURCE or self.media_attempts >= MAX_MEDIA_ATTEMPTS:
                 raise ResourceRefusal("The page reached the bounded media attempt limit.", "scanner_limit")
             self.media_attempts += 1
+            self.media_attempts_by_url[media_source_key] = source_attempts + 1
             if media_range is not None:
                 match = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", media_range)
                 if match is None or method != "GET":
@@ -390,7 +445,7 @@ class Network:
         cache_key = None
         if (
             self.budget.request_limit is not None and method == "GET" and resource_type in CACHE_TYPES
-            and not authorization and self.allowed_after_load is None
+            and not authorization and not clerk_followup and self.allowed_after_load is None
             and (self.browser_state is None or dependency is not None)
             and not any(key.lower() in CREDENTIAL_QUERY_KEYS for key in url.params)
         ):
@@ -444,17 +499,25 @@ class Network:
             if dependency:
                 if response.status_code >= 400:
                     return response.status_code, {}, b""
-                assert resource_type is not None
-                content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                valid_type = (
-                    content_type in DEPENDENCY_TYPES[resource_type]
-                    or (resource_type == "font" and content_type.startswith("font/"))
-                    or (resource_type == "image" and content_type.startswith("image/"))
-                )
-                if not valid_type:
-                    raise Blocked("Dependency response type does not match the requested public asset.")
-                headers.update(self._dependency_headers(response, cors_origin, cors_required))
-                headers["x-content-type-options"] = "nosniff"
+                if clerk_followup:
+                    content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                    if content_type != "application/json":
+                        raise Blocked("Clerk follow-up read did not return JSON.")
+                    headers.update(self._dependency_headers(response, cors_origin, cors_required))
+                    headers["x-content-type-options"] = "nosniff"
+                    headers["cache-control"] = "no-store"
+                else:
+                    assert resource_type is not None
+                    content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                    valid_type = (
+                        content_type in DEPENDENCY_TYPES[resource_type]
+                        or (resource_type == "font" and content_type.startswith("font/"))
+                        or (resource_type == "image" and content_type.startswith("image/"))
+                    )
+                    if not valid_type:
+                        raise Blocked("Dependency response type does not match the requested public asset.")
+                    headers.update(self._dependency_headers(response, cors_origin, cors_required))
+                    headers["x-content-type-options"] = "nosniff"
             body_limit = MAX_RESOURCE_BYTES
             if limited_media and response.status_code < 400:
                 mime = headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -492,6 +555,9 @@ class Network:
                 raise ResourceRefusal("The media range body did not match its declared length.", "target_defect")
             if limited_media and response.status_code < 400:
                 self.media_chunks += 1
+                self.media_chunks_by_url[media_source_key] = (
+                    self.media_chunks_by_url.get(media_source_key, 0) + 1
+                )
             result = response.status_code, headers, bytes(body)
             if cache_key and response.status_code == 200 and "set-cookie" not in response.headers:
                 controls = {part.strip().lower() for part in response.headers.get("cache-control", "").split(",")}
@@ -506,9 +572,64 @@ class Network:
                     self.budget.remember_asset(cache_key, result, min(int(age), 60))
             return result
 
+    async def _dispatch_clerk_bootstrap(
+        self, dependency: DependencyClient, url: httpx.URL, cors_origin: str,
+    ) -> FetchResult:
+        """Execute a single authorized, bodyless POST /v1/dev_browser with zero redirects or retries."""
+        assert self.browser_state is not None and self.browser_state.clerk_bootstrap is not None
+        if self.budget.request_limit is not None:
+            self.budget.check_available()
+            self.budget.requests += 1
+        request_headers = {
+            "Host": url.netloc.decode("ascii"),
+            "Origin": cors_origin,
+            "Accept-Encoding": "identity",
+            "Content-Length": "0",
+            "Connection": "close",
+        }
+        if dependency.via_proxy:
+            request_url = url
+            extensions: dict[str, object] | None = None
+        else:
+            request_url = url.copy_with(host=str(dependency.target.address))
+            extensions = {"sni_hostname": url.raw_host.decode("ascii")}
+        async with self.connections, dependency.connection_client(fresh=True) as client, client.stream(
+            "POST", request_url, headers=request_headers, extensions=extensions, follow_redirects=False,
+        ) as response:
+            if 300 <= response.status_code < 400:
+                raise Blocked("Clerk bootstrap redirects are disabled.")
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise Blocked("Compressed responses are disabled.")
+            body = bytearray()
+            async for chunk in response.aiter_raw():
+                self.budget.charge_bytes(len(chunk))
+                if len(body) + len(chunk) > 64 * 1024:
+                    raise ResourceRefusal("Clerk bootstrap response exceeds limit.", "scanner_limit")
+                body.extend(chunk)
+            payload = bytes(body)
+            if 200 <= response.status_code < 300:
+                content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    raise Blocked("Clerk bootstrap response did not return JSON.")
+                self.browser_state.clerk_bootstrap.record_response(response.headers, payload)
+            headers: dict[str, str] = {
+                key: value for key, value in response.headers.items() if key in RESPONSE_HEADERS
+            }
+            headers.update(self._dependency_headers(response, cors_origin, True))
+            headers["cache-control"] = "no-store"
+            headers["x-content-type-options"] = "nosniff"
+            if db_jwt := response.headers.get("clerk-db-jwt"):
+                headers["clerk-db-jwt"] = db_jwt
+            return response.status_code, headers, payload
+
     def _outbound(self, client: httpx.AsyncClient, method: str, url: httpx.URL, *, limited_media: bool, **kwargs):
-        if limited_media and self.media_chunks >= MAX_MEDIA_CHUNKS:
-            raise ResourceRefusal("The page reached the bounded media sample limit.", "scanner_limit")
+        if limited_media:
+            source_key = origin(url) + url.path
+            if (
+                self.media_chunks >= MAX_MEDIA_CHUNKS
+                or self.media_chunks_by_url.get(source_key, 0) >= MAX_MEDIA_CHUNKS_PER_SOURCE
+            ):
+                raise ResourceRefusal("The page reached the bounded media sample limit.", "scanner_limit")
         if self.budget.request_limit is not None:
             self.budget.check_available()
             self.budget.requests += 1
@@ -526,15 +647,27 @@ class Network:
                 or kwargs.get("authorization") or self.budget.asset_retries >= MAX_ASSET_RETRIES
             ):
                 raise
-            self.budget.asset_retries += 1
-            try:
-                async with asyncio.timeout(1.2):
-                    result = await self.fetch(method, url, resource_type=resource_type, fresh_transport=True, **kwargs)
-            except TimeoutError:
-                raise exc from None
-            if 200 <= result[0] < 300:
-                self.budget.asset_recoveries += 1
-            return result
+            asset_key = url.split("?", 1)[0]
+            last_error: Exception = exc
+            while (
+                self.budget.asset_retries < MAX_ASSET_RETRIES
+                and self.asset_retries_by_url.get(asset_key, 0) < MAX_RETRIES_PER_ASSET
+            ):
+                self.budget.asset_retries += 1
+                self.asset_retries_by_url[asset_key] = self.asset_retries_by_url.get(asset_key, 0) + 1
+                await asyncio.sleep(ASSET_RETRY_BACKOFF_SECONDS)
+                try:
+                    async with asyncio.timeout(ASSET_RETRY_TIMEOUT_SECONDS):
+                        result = await self.fetch(method, url, resource_type=resource_type, fresh_transport=True, **kwargs)
+                except TimeoutError:
+                    raise last_error from None
+                except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError) as retry_exc:
+                    last_error = retry_exc
+                    continue
+                if 200 <= result[0] < 300:
+                    self.budget.asset_recoveries += 1
+                return result
+            raise last_error
 
     async def fetch_document(self, url: str) -> FetchResult:
         try:
@@ -602,6 +735,10 @@ class Network:
                 status, headers, body = self.initial_response
                 self.initial_response = None
             elif (self.dependencies or self.observe_dependencies) and not initial:
+                if isinstance(route, ChromiumRoute):
+                    body_empty = not route.request.has_post_data
+                else:
+                    body_empty = not route.request.post_data_buffer
                 status, headers, body = await self.fetch_browser_asset(
                     request.method, request.url,
                     resource_type=request.resource_type,
@@ -611,6 +748,7 @@ class Network:
                     visited=route.visited if isinstance(route, ChromiumRoute) else None,
                     request_origin=request.headers.get("origin"),
                     media_range=request.headers.get("range") if request.resource_type == "media" else None,
+                    body_empty=body_empty,
                 )
             else:
                 status, headers, body = await self.fetch(request.method, request.url)

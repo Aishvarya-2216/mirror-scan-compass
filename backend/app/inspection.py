@@ -588,6 +588,7 @@ async def _inspect_page(
                 rendering = await observe_rendering(
                     page, network, window,
                     minimum_ms=REGRESSION_OBSERVATION_MS if regression_observation else 0,
+                    status_code=preflight_status or 200,
                 )
             if timing and rendering.timed_out:
                 timing.observation_timed_out()

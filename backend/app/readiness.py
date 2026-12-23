@@ -11,6 +11,7 @@ from .network import Network, ResourceEvidence
 
 POLL_SECONDS = 0.15
 QUIET_SECONDS = 0.45
+AUTH_BLOCKED_GRACE_SECONDS = 0.9
 ENTRY_WINDOW_MS = 4_500
 MAX_RENDER_WINDOW_MS = 30_000
 LINK_WINDOW_MS = 1_000
@@ -150,11 +151,13 @@ class Rendering(BaseModel):
 
 
 async def observe_rendering(
-    page: Page, network: Network, window_ms: int, *, minimum_ms: int = 0,
+    page: Page, network: Network, window_ms: int, *, minimum_ms: int = 0, status_code: int = 200,
 ) -> Rendering:
     started = monotonic()
     deadline = started + window_ms / 1000
     stable_since: float | None = None
+    blocked_stable_since: float | None = None
+    auth_blocked_early_stop = False
     sample: ReadinessSample = {
         "loading": False, "content": False, "content_kind": "none", "large_animated_surface": False, "parsing": True, "fontsPending": False,
         "signature": None, "loadEvent": None, "domContentLoaded": None, "firstContentfulPaint": None,
@@ -181,6 +184,36 @@ async def observe_rendering(
                     busy_since = last_busy = None
                 if sample["access_challenge"] or sample.get("authentication_required"):
                     break
+                # Stop waiting early when a required authentication bootstrap
+                # (e.g. Clerk POST /v1/dev_browser) was definitively blocked by
+                # policy and the DOM has stabilized in a blocked/loading state.
+                if (
+                    network.auth_dependency_blocked_at is not None
+                    and not sample["parsing"]
+                    and not network.in_flight
+                ):
+                    if blocked_stable_since is None or previous_signature != sample["signature"]:
+                        blocked_stable_since = now
+                    since_block = now - network.auth_dependency_blocked_at
+                    since_stable = now - max(blocked_stable_since, network.last_activity)
+                    if (
+                        (sample["loading"] or not sample["content"])
+                        and since_block >= AUTH_BLOCKED_GRACE_SECONDS
+                        and since_stable >= AUTH_BLOCKED_GRACE_SECONDS
+                    ):
+                        auth_blocked_early_stop = True
+                        break
+                    if (
+                        sample["content"]
+                        and not sample["loading"]
+                        and not sample["fontsPending"]
+                        and since_block >= QUIET_SECONDS
+                        and since_stable >= QUIET_SECONDS
+                    ):
+                        auth_blocked_early_stop = True
+                        break
+                else:
+                    blocked_stable_since = None
                 if (
                     sample["content"] and not sample["loading"] and not sample["parsing"]
                     and not sample["fontsPending"] and not network.in_flight
@@ -188,8 +221,12 @@ async def observe_rendering(
                     if stable_since is None or previous_signature != sample["signature"]:
                         stable_since = now
                     quiet = now - max(stable_since, network.last_activity)
-                    # Allow the app to begin hydration before accepting a quiet window.
-                    startup_floor = max(minimum_seconds, script_floor) if sample["executable_scripts"] else minimum_seconds
+                    # Allow script-driven pages to finish delayed hydration / late errors.
+                    # HTTP >= 400 fallback documents only need the normal minimum settle floor.
+                    needs_script_floor = sample["executable_scripts"] and (
+                        minimum_ms > 0 or status_code < 400
+                    )
+                    startup_floor = max(minimum_seconds, script_floor) if needs_script_floor else minimum_seconds
                     if quiet >= QUIET_SECONDS and (now - started) >= startup_floor:
                         quiet_ms = round(quiet * 1000)
                         break
@@ -204,8 +241,17 @@ async def observe_rendering(
         reasons.append("The page displayed a human-verification or browser-check challenge.")
     if sample.get("authentication_required"):
         reasons.append("The public page displayed an authentication gate. No credentials were submitted.")
+    if auth_blocked_early_stop:
+        reasons.append(
+            "Required authentication initialization was blocked by the inspection policy. "
+            "Stopped waiting early instead of exhausting the readiness window."
+        )
     if sample["loading"]:
-        reasons.append("A loading indicator was still visible when the observation window ended.")
+        reasons.append(
+            "A loading indicator remained visible after authentication initialization was blocked."
+            if auth_blocked_early_stop
+            else "A loading indicator was still visible when the observation window ended."
+        )
     if not sample["content"]:
         reasons.append("The page showed no visible content beyond its loading state.")
     if sample["parsing"]:
@@ -218,12 +264,13 @@ async def observe_rendering(
         reasons.append("The page did not reach a quiet render window before capture.")
     if sample["loadEvent"] is None:
         reasons.append("The browser load event had not completed by the readiness check.")
+    partial_auth_blocked = bool(auth_blocked_early_stop and sample["content"] and not sample["loading"])
     return Rendering(
-        status="incomplete" if quiet_ms is None else "partial" if reasons else "settled",
-        timed_out=quiet_ms is None and not sample["access_challenge"] and not sample.get("authentication_required"),
+        status="partial" if partial_auth_blocked else ("incomplete" if quiet_ms is None else "partial" if reasons else "settled"),
+        timed_out=quiet_ms is None and not auth_blocked_early_stop and not sample["access_challenge"] and not sample.get("authentication_required"),
         disposition=(
             "authentication_required" if sample.get("authentication_required") else
-            "policy_restricted" if sample["access_challenge"] else
+            "policy_restricted" if (sample["access_challenge"] or auth_blocked_early_stop) else
             "rendered" if quiet_ms is not None and not reasons else "incomplete"
         ),
         content_visible=bool(sample["content"] and not sample["loading"]),

@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from .clerk_bootstrap import ClerkBootstrapState
 from .policy import Blocked, origin
 
 BrowserMode = Literal["passive", "real_browser", "authenticated"]
@@ -35,11 +36,18 @@ class TestSession(BaseModel):
 
 
 class BrowserState:
-    def __init__(self, target_origin: str, configuration: TestSession | None = None) -> None:
+    def __init__(
+        self,
+        target_origin: str,
+        configuration: TestSession | None = None,
+        *,
+        clerk_bootstrap: ClerkBootstrapState | None = None,
+    ) -> None:
         self.origin = target_origin
         self.cookies = httpx.Cookies()
         self.expires_at = configuration.expires_at if configuration else None
         self.reviewed_requests = frozenset(configuration.reviewed_requests) if configuration else None
+        self.clerk_bootstrap = clerk_bootstrap
         if configuration:
             for cookie in configuration.cookies:
                 self.cookies.set(cookie.name, cookie.value, domain=httpx.URL(target_origin).host, path=cookie.path)

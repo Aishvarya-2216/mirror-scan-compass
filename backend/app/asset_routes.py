@@ -34,6 +34,7 @@ class ChromiumRequest:
     method: str
     resource_type: str
     headers: dict[str, str]
+    has_post_data: bool = False
 
 
 class ChromiumRoute:
@@ -82,6 +83,7 @@ async def intercept_chromium(
         request = ChromiumRequest(
             url=item["url"], method=item["method"], resource_type=event["resourceType"].lower(),
             headers={name.lower(): value for name, value in item["headers"].items()},
+            has_post_data=bool(item.get("hasPostData") or item.get("postData")),
         )
         previous_id = event.get("redirectedRequestId")
         hop = pending.pop(previous_id, None) if previous_id else None
