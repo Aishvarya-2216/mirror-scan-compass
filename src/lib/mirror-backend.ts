@@ -207,9 +207,10 @@ const DYNAMIC_RENDER_DEFAULT_MS = 4500;
 // The scanner reserves cleanup within its deadline. Keep an additional 5s on
 // the web hop for transmitting and parsing the evidence, including partial reports.
 function dynamicInspectionTimeout({ render_wait_ms = DYNAMIC_RENDER_DEFAULT_MS, max_pages = 3,
-  max_depth = 1, check_accessibility = false }: DynamicInspectionInput) {
+  max_depth = 1, check_accessibility = false, continuation_pages = 0, staging_confirmed = false }: DynamicInspectionInput) {
   const renderExtra = Math.max(0, render_wait_ms - DYNAMIC_RENDER_DEFAULT_MS);
-  const routeExtra = max_depth > 0 ? 2500 * (max_pages - 1) : 0;
+  const totalPages = Math.min(8, max_pages + (staging_confirmed ? 0 : continuation_pages));
+  const routeExtra = max_depth > 0 ? 2500 * (totalPages - 1) : 0;
   return LIVE_TIMEOUT_MS + renderExtra + routeExtra + (check_accessibility ? 4000 : 0);
 }
 const DEMO_TIMEOUT_MS = 100_000; // backend allows a demonstration 180s
@@ -685,6 +686,14 @@ const inspectionAccessibilitySchema = z.object({
     manual_review: z.array(z.string()), reason: z.string().nullable(),
   }).nullable().optional();
 
+const renderingDispositionSchema = z.enum(["rendered", "authentication_required", "policy_restricted", "incomplete"]).optional();
+
+const resourceEvidenceSchema = z.object({
+  resource_type: z.string(), method: z.string(), url: z.string(), reason: z.string(), count: z.number(),
+  kind: z.enum(["approval_required", "policy_restricted", "scanner_limit", "target_defect",
+    "target_access_restricted", "transport_failure", "non_passive_method"]),
+});
+const browserModeSchema = z.enum(["passive", "real_browser", "authenticated"]);
 const inspectionSchema = z.object({
   page: pageObservationSchema,
   graph: navigationGraphSchema,
@@ -693,6 +702,7 @@ const inspectionSchema = z.object({
   portable_specs: z.array(z.string()).optional(),
   combined_portable_spec: z.string().nullable().optional(),
   screenshot_base64: z.string(),
+  screenshot_media_type: z.enum(["image/png", "image/jpeg"]).optional(),
   requests_used: z.number().int(),
   response_bytes: z.number().int(),
   blocked: z.array(z.string()),
@@ -701,6 +711,7 @@ const inspectionSchema = z.object({
   unsupported_checks: z.array(z.string()).optional(),
   approved_dependency_origins: z.array(z.string()).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  browser_mode: browserModeSchema.optional(),
   reproduction: z.array(z.object({
     finding_id: z.string(), status: z.enum(["reproduced", "not_reproduced", "inconclusive"]),
     reason: z.string(),
@@ -717,6 +728,7 @@ const inspectionSchema = z.object({
     requests: z.number().optional(), response_bytes: z.number().optional(),
     rendering: z.object({
       status: z.enum(["settled", "partial", "incomplete"]), reasons: z.array(z.string()),
+      disposition: renderingDispositionSchema, content_visible: z.boolean().optional(), resource_evidence: z.array(resourceEvidenceSchema).optional(),
       waited_ms: z.number(),
     }).nullable(),
   })).optional(),
@@ -735,6 +747,7 @@ const inspectionSchema = z.object({
   dependency_suggestions: z.array(z.object({ origin: z.string(), resource_types: z.array(z.string()) })).optional(),
   rendering: z.object({
     status: z.enum(["settled", "partial", "incomplete"]),
+    disposition: renderingDispositionSchema, content_visible: z.boolean().optional(), resource_evidence: z.array(resourceEvidenceSchema).optional(),
     waited_ms: z.number().int().nonnegative(),
     timed_out: z.boolean().optional(),
     quiet_ms: z.number().int().nonnegative().nullable().optional(),
@@ -743,6 +756,10 @@ const inspectionSchema = z.object({
     load_event_ms: z.number().int().nonnegative().nullable(),
     reasons: z.array(z.string()),
   }).nullable().optional(),
+  request_limit: z.number().nullable().optional(),
+  response_byte_limit: z.number().nullable().optional(),
+  intercepted_requests: z.number().nullable().optional(),
+  asset_cache_hits: z.number().nullable().optional(),
   findings: z.array(bugFindingSchema),
 });
 export type Inspection = z.infer<typeof inspectionSchema>;
@@ -856,7 +873,12 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   render_wait_ms: z.number().int().min(1000).max(30000).optional(),
   max_pages: z.number().int().min(1).max(8).optional(),
   max_depth: z.number().int().min(0).max(3).optional(),
+  request_limit: z.number().int().min(40).max(120).optional(),
+  response_byte_limit: z.number().int().min(8 * 1024 * 1024).max(24 * 1024 * 1024).optional(),
   staging_confirmed: z.boolean().optional(),
+  browser_mode: browserModeSchema.optional(),
+  browser_session_confirmed: z.boolean().optional(),
+  continuation_pages: z.number().int().min(0).max(4).optional(),
   resume_token: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
   check_accessibility: z.boolean().optional(),

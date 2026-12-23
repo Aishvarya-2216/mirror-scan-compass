@@ -319,12 +319,19 @@ function DynamicRegistryPanel({
   const [maxPages, setMaxPages] = useState(3);
   const [maxDepth, setMaxDepth] = useState(1);
   const [staging, setStaging] = useState(false);
+  const [browserMode, setBrowserMode] = useState<NonNullable<DynamicInspectionInput["browser_mode"]>>("passive");
+  const [browserSessionConfirmed, setBrowserSessionConfirmed] = useState(false);
+  const [continuationPages, setContinuationPages] = useState(0);
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [checkAccessibility, setCheckAccessibility] = useState(false);
   const [runningSite, setRunningSite] = useState<string | null>(null);
   const [continuation, setContinuation] = useState<DynamicInspectionInput | null>(null);
   const [paused, setPaused] = useState(false);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
+  const [lastPassive, setLastPassive] = useState<DynamicInspectionInput | null>(null);
+  const [resourceBudget, setResourceBudget] = useState<"adaptive" | "compact" | "extended">(
+    "adaptive",
+  );
   const [history, setHistory] = useState<ScanHistory>();
   const dependencyOrigins = dependencyText
     .split("\n")
@@ -413,17 +420,26 @@ function DynamicRegistryPanel({
     setRunningSite(data.id);
     setPaused(false);
     setStaging(false);
+    setBrowserSessionConfirmed(false);
     setPermission(false);
     setDependencyText("");
     setDependenciesConfirmed(false);
     if (!data.resume_token) {
       setContinuation(null);
+      setLastPassive(null);
       onInspect(undefined);
     }
     const res = await mirrorApi.inspectDynamicSite({ data, signal });
     if (signal.aborted) return;
     if (res.ok) {
       onInspect(res.data);
+      if (!data.staging_confirmed && (!data.browser_mode || data.browser_mode === "passive")) {
+        const { resume_token: _token, ...passive } = data;
+        setLastPassive(passive);
+        // Show prior exact origins for review when a redirect or stylesheet
+        // discovers another dependency. Each new scan still needs approval.
+        setDependencyText(passive.dependency_origins?.join("\n") ?? "");
+      }
       setContinuation(
         res.data.resume_token ? { ...data, resume_token: res.data.resume_token } : null,
       );
@@ -439,18 +455,27 @@ function DynamicRegistryPanel({
   }
 
   function inspectWebsite(website: DynamicWebsite, signal: AbortSignal, quick = false) {
+    const selectedMode = quick ? "passive" : browserMode;
     return inspect(
       {
         id: website.id,
         mobile: viewport === "mobile",
-        generate_tests: generate,
+        generate_tests: selectedMode === "passive" && generate,
         permission_confirmed: permission,
+        ...(selectedMode !== "passive" ? { browser_mode: selectedMode, browser_session_confirmed: browserSessionConfirmed } : {}),
+        ...(!quick && continuationPages ? { continuation_pages: continuationPages } : {}),
         ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
         ...(viewport === "tablet" ? { device: "tablet" as const } : {}),
         ...(checkAccessibility ? { check_accessibility: true } : {}),
         ...(maxPages !== 3 ? { max_pages: maxPages } : {}),
         ...(maxDepth !== 1 ? { max_depth: maxDepth } : {}),
-        ...(!quick && staging && website.verification_status === "verified"
+        ...(resourceBudget === "compact"
+          ? { request_limit: 40, response_byte_limit: 8 * 1024 * 1024 }
+          : {}),
+        ...(resourceBudget === "extended"
+          ? { request_limit: 120, response_byte_limit: 24 * 1024 * 1024 }
+          : {}),
+        ...(!quick && selectedMode === "passive" && staging && website.verification_status === "verified"
           ? { staging_confirmed: true }
           : {}),
         ...(!quick && dependencyOrigins.length > 0
@@ -503,6 +528,25 @@ function DynamicRegistryPanel({
           }[availability]
         }
       </p>
+      {enabled && (
+        <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs">
+          Resource budget
+          <select
+            className="min-h-11 max-w-full rounded-lg border border-border bg-background px-2"
+            value={resourceBudget}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "adaptive" || value === "compact" || value === "extended")
+                setResourceBudget(value);
+            }}
+            disabled={busy}
+          >
+            <option value="adaptive">Adaptive by page limit</option>
+            <option value="compact">40 requests and 8 MiB</option>
+            <option value="extended">120 requests and 24 MiB</option>
+          </select>
+        </label>
+      )}
       {enabled && (
         <label className="flex min-h-11 items-center gap-2 text-xs">
           <input
@@ -662,6 +706,28 @@ function DynamicRegistryPanel({
                   </li>
                 ))}
               </ul>
+              {lastPassive && dependencyOrigins.length > 0 && (
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy || invalidDependencies}
+                  onClick={() =>
+                    void run((signal) =>
+                      inspect(
+                        {
+                          ...lastPassive,
+                          staging_confirmed: false,
+                          dependency_origins: dependencyOrigins,
+                          dependencies_confirmed: true,
+                        },
+                        signal,
+                      ),
+                    )
+                  }
+                >
+                  Approve selected origins and rescan
+                </button>
+              )}
             </div>
           )}
           {invalidDependencies && (
@@ -684,7 +750,32 @@ function DynamicRegistryPanel({
       )}
       {enabled && (
         <details className="space-y-2">
-          <summary className="cursor-pointer text-xs font-medium">Crawl limits</summary>
+          <summary className="cursor-pointer text-xs font-medium">Scan mode and crawl limits</summary>
+          <label className="block text-xs">
+            Browser mode{" "}
+            <select value={browserMode} disabled={busy} onChange={(event) => {
+              const selected = event.target.value;
+              if (selected === "passive" || selected === "real_browser" || selected === "authenticated") {
+                setBrowserMode(selected);
+                setBrowserSessionConfirmed(false);
+                setContinuationPages(selected === "passive" ? 0 : 2);
+                setStaging(false);
+              }
+            }}>
+              <option value="passive">Passive Scan</option>
+              <option value="real_browser">Real Browser Scan</option>
+              <option value="authenticated">Authenticated Scan</option>
+            </select>
+          </label>
+          {browserMode !== "passive" && (
+            <label className="flex min-h-11 items-center gap-2 text-xs">
+              <input type="checkbox" checked={browserSessionConfirmed} disabled={busy}
+                onChange={(event) => setBrowserSessionConfirmed(event.target.checked)} />
+              {browserMode === "authenticated"
+                ? "Authorize the operator-provisioned disposable test session on this verified site"
+                : "Authorize first-party session cookies for this scan"}
+            </label>
+          )}
           <div className="flex flex-wrap gap-3">
             <label className="text-xs">
               Page limit
@@ -696,6 +787,13 @@ function DynamicRegistryPanel({
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((limit) => (
                   <option key={limit}>{limit}</option>
                 ))}
+              </select>
+            </label>
+            <label className="text-xs">
+              Automatic continuation pages{" "}
+              <select value={continuationPages} disabled={busy || staging || maxDepth === 0}
+                onChange={(event) => setContinuationPages(Number(event.target.value))}>
+                {[0, 1, 2, 3, 4].map((limit) => <option key={limit}>{limit}</option>)}
               </select>
             </label>
             <label className="text-xs">
@@ -711,7 +809,7 @@ function DynamicRegistryPanel({
               </select>
             </label>
           </div>
-          {websites.some((website) => website.verification_status === "verified") && (
+          {browserMode === "passive" && websites.some((website) => website.verification_status === "verified") && (
             <label className="flex min-h-11 items-center gap-2 text-xs">
               <input
                 type="checkbox"
@@ -926,7 +1024,8 @@ function DynamicRegistryPanel({
                         (dependencyOrigins.length > 0 && !dependenciesConfirmed) ||
                         w.verification_status === "expired" ||
                         !permission ||
-                        (w.verification_status !== "verified" && staging)
+                        (w.verification_status !== "verified" && (staging || browserMode === "authenticated")) ||
+                        (browserMode !== "passive" && !browserSessionConfirmed)
                       }
                       onClick={() => void run((signal) => inspectWebsite(w, signal))}
                     >
@@ -966,9 +1065,24 @@ function DynamicRegistryPanel({
   );
 }
 
+const resourceOutcome = {
+  approval_required: "Origin approval required",
+  policy_restricted: "Policy restriction",
+  scanner_limit: "Scanner resource limit",
+  target_defect: "Target resource defect",
+  target_access_restricted: "Target access restricted",
+  transport_failure: "Transport failure",
+  non_passive_method: "Non-passive method blocked",
+};
+
 function InspectionReport({ report }: { report: Inspection }) {
   const { page, blocked, findings, limitations } = report;
-  const image = pngDataUrl(report.screenshot_base64);
+  const image =
+    report.screenshot_media_type === "image/jpeg"
+      ? /^[a-z0-9+/]+=*$/i.test(report.screenshot_base64)
+        ? `data:image/jpeg;base64,${report.screenshot_base64}`
+        : undefined
+      : pngDataUrl(report.screenshot_base64);
   const [node, setNode] = useState(page.url);
   const [confirmed, setConfirmed] = useState(false);
   const [severity, setSeverity] = useState("");
@@ -985,6 +1099,11 @@ function InspectionReport({ report }: { report: Inspection }) {
   const route = routes?.find((entry) => entry.url === node);
   const routeImage = route?.screenshot_jpeg;
   const accessibility = node === page.url ? report.accessibility : route?.accessibility;
+  const observedResourceEvidence =
+    (node === page.url ? report.rendering : route?.rendering)?.resource_evidence ?? [];
+  const documentErrors = [page, ...(routes ?? []).map((entry) => entry.page)].filter(
+    (entry) => entry.status_code >= 400 && ![401, 403, 407, 429].includes(entry.status_code),
+  );
   const selectedImage =
     routeImage && /^[a-z0-9+/]+=*$/i.test(routeImage)
       ? `data:image/jpeg;base64,${routeImage}`
@@ -1004,13 +1123,17 @@ function InspectionReport({ report }: { report: Inspection }) {
         />
       </div>
       <p>
+        {report.browser_mode === "real_browser" && "Real Browser Scan · "}
+        {report.browser_mode === "authenticated" && "Authenticated Scan · "}
         {page.url} · HTTP {page.status_code} ·{" "}
         {report.rendering
           ? report.rendering.load_event_ms === null
             ? "Load event not observed"
             : `Load event at ${report.rendering.load_event_ms} ms`
           : `Load event at ${page.load_duration_ms} ms`}{" "}
-        · {report.requests_used} requests · {report.response_bytes} bytes
+        · {report.requests_used} outbound requests · {report.response_bytes} bytes
+        {report.request_limit != null && ` · ${report.request_limit} outbound request budget`}
+        {report.asset_cache_hits ? ` · ${report.asset_cache_hits} reused public assets` : ""}
       </p>
       {!!report.timings?.length && (
         <details>
@@ -1035,6 +1158,18 @@ function InspectionReport({ report }: { report: Inspection }) {
           {report.coverage.limits.length > 0 &&
             ` · stopped by ${report.coverage.limits.join(", ")}`}
         </p>
+      )}
+      {documentErrors.length > 0 && (
+        <details>
+          <summary>Target document errors ({documentErrors.length})</summary>
+          <ul>
+            {documentErrors.map((entry) => (
+              <li key={entry.url}>
+                HTTP {entry.status_code} · {entry.url}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {report.staging_journey && (
         <details>
@@ -1067,6 +1202,15 @@ function InspectionReport({ report }: { report: Inspection }) {
               }[report.rendering.status]
             }
           </h4>
+          {report.rendering.disposition === "authentication_required" && (
+            <p>Authentication required</p>
+          )}
+          {report.rendering.disposition === "policy_restricted" && (
+            <p>Policy-restricted rendering</p>
+          )}
+          {report.rendering.content_visible === false && (
+            <p>Visible application content was not verified.</p>
+          )}
           <p>
             Observed for {report.rendering.waited_ms} ms
             {report.rendering.timed_out ? " · observation limit reached" : ""}
@@ -1170,6 +1314,7 @@ function InspectionReport({ report }: { report: Inspection }) {
       {filters.map((f) => (
         <p key={f.fingerprint}>
           <VerificationBadge verification={f.verification} /> {f.title} · {f.description}
+          <span className="block font-mono [overflow-wrap:anywhere]">{f.url}</span>
           {reproduction.get(f.fingerprint) && (
             <span className="block text-muted-foreground">
               {reproduction.get(f.fingerprint)?.reason}
@@ -1192,6 +1337,11 @@ function InspectionReport({ report }: { report: Inspection }) {
           {route.rendering && (
             <p>
               Rendering {route.rendering.status} · {route.rendering.waited_ms} ms
+              {route.rendering.disposition === "authentication_required" &&
+                " · Authentication required"}
+              {route.rendering.disposition === "policy_restricted" && " · Policy restricted"}
+              {route.rendering.content_visible === false &&
+                " · Visible application content was not verified"}
               {route.rendering.reasons.length > 0 && ` · ${route.rendering.reasons.join(" ")}`}
             </p>
           )}
@@ -1203,7 +1353,8 @@ function InspectionReport({ report }: { report: Inspection }) {
             />
           )}
           <p>
-            Network observations
+            Passive route visit ·{" "}
+            {route.url.includes("#") ? "Client-side fragment" : "Direct document navigation"}
             {route.requests !== undefined && ` · ${route.requests} requests`}
             {route.response_bytes !== undefined && ` · ${route.response_bytes} bytes`}
             {" · "}
@@ -1215,6 +1366,19 @@ function InspectionReport({ report }: { report: Inspection }) {
             </p>
           ))}
         </div>
+      )}
+      {observedResourceEvidence.length > 0 && (
+        <details>
+          <summary>Selected route resource evidence ({observedResourceEvidence.length})</summary>
+          <ul className="space-y-1">
+            {observedResourceEvidence.map((issue, index) => (
+              <li key={index}>
+                {resourceOutcome[issue.kind]} · {issue.method} {issue.url} · {issue.reason}
+                {issue.count > 1 && ` · ${issue.count} attempts`}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {report.suite && (
         <>

@@ -36,6 +36,9 @@ jobs:
         run: |
           test -s dist-pages/index.html
           test -s dist-pages/404.html
+          for route in demo results scan/new dashboard; do
+            cmp dist-pages/index.html "dist-pages/$route/index.html"
+          done
           test -s dist-pages/mirror.svg
           test -s dist-pages/mirror-wordmark.svg
           test -s dist-pages/mirror-paint.webp

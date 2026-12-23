@@ -1,8 +1,11 @@
 # CI only. Synthetic DNS/TLS lives on an internal bridge with no public route.
 services:
   scanner:
+    environment:
+      MIRROR_TEST_SESSION_DIR: /tmp/mirror-diagnostic-sessions
     volumes:
       - ${MIRROR_DYNAMIC_FIXTURE_TLS:?fixture TLS directory}/cert.pem:/usr/local/lib/python3.12/site-packages/certifi/cacert.pem:ro
+      - ${MIRROR_DYNAMIC_FIXTURE_TLS:?fixture TLS directory}/verify.txt:/fixture-verification.txt
   egress-proxy:
     extra_hosts:
       - dns.google:192.0.0.10

@@ -62,6 +62,8 @@ class Confidence(str, Enum):
 class VerificationStatus(str, Enum):
     confirmed = "confirmed"
     suspected = "suspected"
+    inconclusive = "inconclusive"
+    policy_blocked = "policy_blocked"
 
 
 # --------------------------------------------------------------------------- #

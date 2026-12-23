@@ -13,6 +13,7 @@ import httpx
 from anyio import CancelScope
 from playwright.async_api import (
     Browser,
+    CDPSession,
     Page,
     Request,
     Response,
@@ -22,6 +23,7 @@ from playwright.async_api import (
 from playwright.async_api import Error as BrowserError
 
 from .asset_routes import intercept_chromium
+from .browser_state import BrowserState
 from .egress_proxy import PROXY_LIFETIME_SECONDS, scoped_proxy
 from .models import MAX_URL_LENGTH, FailedRequest, PageObservation, ScanResult
 from .network import MAX_CONNECTIONS, Budget, DependencyClient, Network
@@ -236,7 +238,8 @@ async def browser_session(target: Target, *, timing: ScanTiming | None = None) -
 
 async def strip_cookie(request: httpx.Request) -> None:
     # httpx maintains its own cookie jar even when Chromium gets no Set-Cookie.
-    request.headers.pop("cookie", None)
+    if request.extensions.get("mirror_session_cookie") is not True:
+        request.headers.pop("cookie", None)
 
 
 def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
@@ -274,6 +277,7 @@ async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
     dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
     device: Device | None = None, timing: ScanTiming | None = None,
+    browser_state: BrowserState | None = None,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
     device = device or ("mobile" if mobile else "desktop")
@@ -298,6 +302,7 @@ async def open_page(
             network = Network(
                 target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
                 observe_dependencies=observe_dependencies, primary_scope=primary,
+                browser_state=browser_state,
             )
             stack.push_async_callback(network.close)
             context.set_default_timeout(10_000)
@@ -311,17 +316,50 @@ async def open_page(
         yield page, network
 
 
-async def capture_viewport(page: Page, *, jpeg: bool, max_bytes: int) -> bytes | None:
+async def capture_compositor_frame(session: CDPSession, viewport: ViewportSize) -> str | None:
+    """Read one live frame from a busy compositor without forcing a repaint."""
+    frame: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+    def accept(event: dict[str, Any]) -> None:
+        if not frame.done() and (data := event.get("data")) and isinstance(data, str):
+            frame.set_result(data)
+
+    session.on("Page.screencastFrame", accept)
+    try:
+        async with asyncio.timeout(1.25):
+            await session.send("Page.startScreencast", {
+                "format": "jpeg", "quality": 72, "everyNthFrame": 1,
+                "maxWidth": round(viewport["width"] * 0.625),
+                "maxHeight": round(viewport["height"] * 0.625),
+            })
+            return await frame
+    except (TimeoutError, BrowserError):
+        return None
+    finally:
+        session.remove_listener("Page.screencastFrame", accept)
+        try:
+            async with asyncio.timeout(0.25):
+                await session.send("Page.stopScreencast")
+        except (TimeoutError, BrowserError):
+            pass
+
+
+async def capture_viewport(page: Page, *, jpeg: bool, max_bytes: int, compact: bool = False) -> bytes | None:
     """Capture the Chromium compositor viewport without waiting on document fonts."""
     session = await page.context.new_cdp_session(page)
     try:
         options: dict[str, object] = {
-            "format": "jpeg" if jpeg else "png", "fromSurface": True,
+            "format": "jpeg" if jpeg or compact else "png", "fromSurface": True,
             "captureBeyondViewport": False, "optimizeForSpeed": True,
         }
-        if jpeg:
-            options["quality"] = 58
-        encoded = (await session.send("Page.captureScreenshot", options))["data"]
+        if jpeg or compact:
+            options["quality"] = 72 if compact else 58
+        encoded = None
+        if compact and (viewport := page.viewport_size):
+            encoded = await capture_compositor_frame(session, viewport)
+            options["clip"] = {"x": 0, "y": 0, **viewport, "scale": 0.625}
+        if encoded is None:
+            encoded = (await session.send("Page.captureScreenshot", options))["data"]
         if len(encoded) > ((max_bytes + 2) // 3) * 4:
             return None
         data = base64.b64decode(encoded, validate=True)

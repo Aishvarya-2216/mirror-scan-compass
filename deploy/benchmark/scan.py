@@ -56,7 +56,8 @@ def evidence(report, host, expected):
     routes = report.get("routes") or []
     rendered = [
         (page, report.get("rendering"), report.get("accessibility"),
-         image_ok(report.get("screenshot_base64"), b"\x89PNG\r\n\x1a\n")),
+         image_ok(report.get("screenshot_base64"), b"\xff\xd8\xff"
+                  if report.get("screenshot_media_type") == "image/jpeg" else b"\x89PNG\r\n\x1a\n")),
         *[
             (route["page"], route.get("rendering"), route.get("accessibility"),
              image_ok(route.get("screenshot_jpeg"), b"\xff\xd8\xff"))
