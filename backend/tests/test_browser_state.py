@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
 import json
+import sys
 
 import httpx
 import pytest
@@ -45,6 +46,7 @@ async def test_browser_session_is_first_party_and_passive_transport_stays_statel
         ]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix file permission bits (O_NOFOLLOW, chmod 0o600, st_mode & 0o077) do not apply on Windows.")
 def test_operator_session_requires_private_file_exact_origin_and_short_expiry(tmp_path):
     site = "a" * 32
     name = tmp_path / f"{site}.json"
