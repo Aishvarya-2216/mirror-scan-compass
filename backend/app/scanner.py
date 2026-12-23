@@ -47,7 +47,7 @@ LINKS_SCRIPT = r"""
     const links = new Set();
     const nofollow = discoverHashRoutes && [...document.querySelectorAll('meta[name="robots" i]')]
         .slice(0, 32).some(meta => /(?:^|[\s,])(?:nofollow|none)(?:$|[\s,])/i.test(meta.content));
-    const limit = Math.min(document.links.length, 4000);
+    const limit = Math.min(document.links.length, 1024);
     for (let i = 0; !nofollow && i < limit; i++) {
         const link = document.links[i];
         if (links.size === maxLinks) break;
@@ -330,7 +330,7 @@ async def capture_compositor_frame(session: CDPSession, viewport: ViewportSize) 
 
     session.on("Page.screencastFrame", accept)
     try:
-        async with asyncio.timeout(1.25):
+        async with asyncio.timeout(0.5):
             await session.send("Page.startScreencast", {
                 "format": "jpeg", "quality": 72, "everyNthFrame": 1,
                 "maxWidth": round(viewport["width"] * 0.625),
