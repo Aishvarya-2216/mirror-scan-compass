@@ -20,7 +20,7 @@ from .url_safety import UnsafeUrlError, canonicalise_public_url, is_public_ip
 DNS_ORIGIN = "https://dns.google"
 PROXY_LIFETIME_SECONDS = 30
 MAX_PROXY_BYTES = 9 * 1024 * 1024
-MAX_PROXY_CONNECTIONS = 12
+MAX_PROXY_CONNECTIONS = 24
 
 
 def scoped_proxy(url: str, origin: str, pin: str = "-") -> httpx.Proxy:
@@ -342,6 +342,14 @@ async def serve_egress_proxy(
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         nonlocal active
         if active >= MAX_PROXY_CONNECTIONS:
+            try:
+                writer.write(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Connection: close\r\nContent-Length: 0\r\n\r\n"
+                )
+                await writer.drain()
+            except OSError:
+                pass
             writer.close()
             return
         active += 1

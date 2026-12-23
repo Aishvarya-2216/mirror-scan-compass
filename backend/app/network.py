@@ -36,8 +36,31 @@ MAX_CACHE_BYTES = 2 * 1024 * 1024
 MAX_ASSET_RETRIES = 3
 MAX_RETRIES_PER_ASSET = 2
 ASSET_RETRY_TIMEOUT_SECONDS = 3.5
-ASSET_RETRY_BACKOFF_SECONDS = 0.15
+ASSET_RETRY_BACKOFF_SECONDS = 0.25
 CACHE_TYPES = frozenset({'script', 'stylesheet', 'font'})
+_PERSISTENT_TRANSPORT_RE = re.compile(
+    r"(?:/socket\.io(?:/|$)|/engine\.io(?:/|$)|/sockjs(?:/|$)|/signalr(?:/|$)"
+    r"|/_stcore/stream|/event-stream|/sse(?:/|$)|/long[-_]?poll)",
+    re.IGNORECASE,
+)
+_PERSISTENT_QUERY_RE = re.compile(r"(?:^|&)(?:transport=(?:polling|websocket)|eio=\d)", re.IGNORECASE)
+
+
+def is_persistent_transport(resource_type: str | None, raw_url: str) -> bool:
+    """Identify streaming/long-poll transports that stay open beyond page readiness."""
+    rtype = (resource_type or "").lower()
+    if rtype in {"eventsource", "websocket"}:
+        return True
+    if rtype not in {"xhr", "fetch", "other", ""}:
+        return False
+    try:
+        parsed = httpx.URL(raw_url)
+    except (httpx.InvalidURL, ValueError):
+        return False
+    return bool(
+        _PERSISTENT_TRANSPORT_RE.search(parsed.path or "")
+        or _PERSISTENT_QUERY_RE.search(parsed.query.decode("ascii", "ignore") if parsed.query else "")
+    )
 MAX_MEDIA_CHUNKS = 6
 MAX_MEDIA_CHUNKS_PER_SOURCE = 3
 MAX_MEDIA_ATTEMPTS = 10
@@ -203,7 +226,11 @@ class Network:
         self.asset_retries_by_url: dict[str, int] = {}
         self.auth_dependency_blocked_at: float | None = None
         self.auth_dependency_blocked_reason: str | None = None
+        self.critical_dependency_blocked_at: float | None = None
+        self.persistent_transport_seen = False
+        self.persistent_transport_blocked = False
         self.active_routes: set[asyncio.Task[None]] = set()
+        self.background_routes: set[asyncio.Task[None]] = set()
         self.closed = False
         self.last_activity = monotonic()
         self.dependency_suggestions: dict[str, set[str]] = {}
@@ -222,6 +249,15 @@ class Network:
     @property
     def in_flight(self) -> int:
         return len(self.active_routes)
+
+    @property
+    def blocking_in_flight(self) -> int:
+        """In-flight requests excluding persistent streaming/long-poll transports."""
+        return len(self.active_routes - self.background_routes)
+
+    @property
+    def background_in_flight(self) -> int:
+        return len(self.background_routes)
 
     async def close(self) -> None:
         """Stop route work before closing the context and its HTTP clients."""
@@ -364,6 +400,9 @@ class Network:
                 if self.auth_dependency_blocked_at is None:
                     self.auth_dependency_blocked_at = monotonic()
                 self.auth_dependency_blocked_reason = reason
+            elif is_persistent_transport(resource_type, raw_url):
+                self.persistent_transport_seen = True
+                self.persistent_transport_blocked = True
             raise ResourceRefusal(reason or "Only GET and HEAD are allowed.", "non_passive_method")
         try:
             url = parse_url(raw_url)
@@ -375,6 +414,8 @@ class Network:
             dependency = self.dependencies.get(origin(url))
             if dependency is None:
                 self._suggest_dependency(url, resource_type)
+                if resource_type in {"stylesheet", "script"} and self.critical_dependency_blocked_at is None:
+                    self.critical_dependency_blocked_at = monotonic()
                 raise ResourceRefusal(
                     "Cross-origin request blocked. The origin was not approved for this inspection.",
                     "approval_required" if resource_type in DEPENDENCY_TYPES else "policy_restricted",
@@ -712,12 +753,19 @@ class Network:
             return
         task = asyncio.create_task(self._handle(route))
         self.active_routes.add(task)
-        self.last_activity = monotonic()
+        background = is_persistent_transport(route.request.resource_type, route.request.url)
+        if background:
+            self.background_routes.add(task)
+            self.persistent_transport_seen = True
+        else:
+            self.last_activity = monotonic()
         try:
             await task
         finally:
             self.active_routes.discard(task)
-            self.last_activity = monotonic()
+            self.background_routes.discard(task)
+            if not background:
+                self.last_activity = monotonic()
 
     async def _handle(self, route: Route | ChromiumRoute) -> None:
         request = route.request

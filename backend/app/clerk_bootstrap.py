@@ -21,6 +21,8 @@ BOOTSTRAP_PATH = "/v1/dev_browser"
 MAX_CLERK_CONFIG_BYTES = 8192
 MAX_CLERK_TOKEN_BYTES = 4096
 ALLOWED_CLERK_QUERY_KEYS = frozenset({"__clerk_db_jwt", "_clerk_js_version", "__clerk_api_version"})
+ALLOWED_BOOTSTRAP_QUERY_KEYS = frozenset({"_clerk_js_version", "__clerk_api_version"})
+_VERSION_VALUE_PATTERN = re.compile(r"^[0-9A-Za-z._-]{1,32}$")
 _TOKEN_PATTERN = re.compile(r"^[\x21-\x7e]{1,4096}$")
 _READ_PATH_PATTERN = re.compile(r"^/v1/[A-Za-z0-9._~/-]{1,120}$")
 
@@ -170,14 +172,35 @@ class ClerkBootstrapState:
     def can_bootstrap(
         self, *, initiating_origin: str, method: str, raw_url: str, body_empty: bool
     ) -> bool:
-        return (
-            self._active()
-            and self._invocations < self.config.max_invocations_per_scan
-            and initiating_origin == self.config.registered_site_origin
-            and method == self.config.method
-            and raw_url == self.config.isolated_frontend_api_origin + self.config.path
-            and body_empty
-        )
+        if (
+            not self._active()
+            or self._invocations >= self.config.max_invocations_per_scan
+            or initiating_origin != self.config.registered_site_origin
+            or method != self.config.method
+            or not body_empty
+        ):
+            return False
+        try:
+            parsed = httpx.URL(raw_url)
+        except (httpx.InvalidURL, ValueError):
+            return False
+        if (
+            parsed.userinfo
+            or parsed.fragment
+            or origin(parsed) != self.config.isolated_frontend_api_origin
+            or parsed.path != self.config.path
+        ):
+            return False
+        seen_keys: set[str] = set()
+        for key, value in parsed.params.multi_items():
+            if (
+                key not in ALLOWED_BOOTSTRAP_QUERY_KEYS
+                or key in seen_keys
+                or not _VERSION_VALUE_PATTERN.fullmatch(value)
+            ):
+                return False
+            seen_keys.add(key)
+        return True
 
     def consume_bootstrap(self) -> None:
         """Reserve the single allowed bootstrap call before network dispatch."""

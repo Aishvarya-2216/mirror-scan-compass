@@ -122,15 +122,15 @@ jobs:
           import json
           import os
           import sys
-          from score_live import release_gates, score
+          from score_live import format_gate_report, release_gates, score
 
-          metrics = score(json.load(open(sys.argv[1], encoding="utf-8")))
+          attempts = json.load(open(sys.argv[1], encoding="utf-8"))
+          metrics = score(attempts)
           gates = release_gates(metrics)
+          report = format_gate_report(metrics, gates, attempts)
+          print(report)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              print("## Live release gates", file=summary)
-              for name, passed in gates.items():
-                  print(f"- {name.replace('_', ' ')} — {'passed' if passed else 'failed'}", file=summary)
-              print(f"\nScanner execution completeness — {metrics['scanner_execution_complete']}", file=summary)
+              print(report, file=summary)
           raise SystemExit(not all(gates.values()))
           SMOKE
       - if: always()

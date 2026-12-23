@@ -61,17 +61,25 @@ CAPTURE_SCRIPT = """
             .find(dialog => dialog.getClientRects().length && getComputedStyle(dialog).visibility === 'visible');
     const nameOf = """ + ACCESSIBLE_NAME + """;
 
+    const vw = innerWidth, vh = innerHeight;
+    let hitTests = 0;
+    const maxHitTests = 64;
     for (let i = 0; i < nodes.length && elements.length < maxElements; i++) {
         const el = nodes[i];
         if (modal && !modal.contains(el)) continue;
         const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
         const style = getComputedStyle(el);
-        const visible = !!(r.width && r.height) &&
-            style.visibility !== 'hidden' && style.display !== 'none' &&
+        const visible = style.visibility !== 'hidden' && style.display !== 'none' &&
             Number(style.opacity) > 0;
         if (!visible) continue;
         const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        const top = document.elementFromPoint(cx, cy);
+        const inViewport = cx >= 0 && cy >= 0 && cx < vw && cy < vh;
+        let top = null;
+        if (inViewport && hitTests < maxHitTests) {
+            hitTests++;
+            top = document.elementFromPoint(cx, cy);
+        }
         const covered = !!(top && top !== el && !el.contains(top));
         elements.push({
             index: i,

@@ -589,6 +589,8 @@ async def _inspect_page(
                     page, network, window,
                     minimum_ms=REGRESSION_OBSERVATION_MS if regression_observation else 0,
                     status_code=preflight_status or 200,
+                    is_child_route=bool(parent_path),
+                    regression_observation=regression_observation,
                 )
             if timing and rendering.timed_out:
                 timing.observation_timed_out()
