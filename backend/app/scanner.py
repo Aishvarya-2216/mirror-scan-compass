@@ -250,7 +250,11 @@ def target_client(target: Target, proxy_url: str | None) -> DependencyClient:
         return httpx.AsyncClient(
             trust_env=False,
             timeout=5,
-            limits=httpx.Limits(max_connections=MAX_CONNECTIONS),
+            limits=httpx.Limits(
+                max_connections=MAX_CONNECTIONS,
+                max_keepalive_connections=MAX_CONNECTIONS,
+                keepalive_expiry=2.0,
+            ),
             proxy=proxy,
             event_hooks={"request": [strip_cookie]},
         )
