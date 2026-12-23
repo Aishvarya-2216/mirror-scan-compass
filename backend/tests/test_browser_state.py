@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
 import json
+import os
 import sys
 
 import httpx
@@ -73,4 +74,20 @@ def test_operator_session_requires_private_file_exact_origin_and_short_expiry(tm
     payload["expires_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     name.write_text(json.dumps(payload))
     with pytest.raises(Blocked):
+        load_test_session(tmp_path, site, "https://store.example")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows lacks os.O_NOFOLLOW.")
+def test_load_test_session_fails_closed_on_unsupported_platform(tmp_path):
+    site = "a" * 32
+    name = tmp_path / f"{site}.json"
+    payload = {
+        "origin": "https://store.example",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+        "reviewed_requests": ["/staging/", "/public"],
+        "cookies": [{"name": "test_session", "value": "disposable", "path": "/staging"}],
+    }
+    name.write_text(json.dumps(payload))
+    name.chmod(0o600)
+    with pytest.raises(Blocked, match="not supported on this platform"):
         load_test_session(tmp_path, site, "https://store.example")

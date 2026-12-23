@@ -89,8 +89,13 @@ def load_test_session(directory: Path, site_id: str, target_origin: str) -> Brow
     failure = "A current operator-provisioned test session for this exact site is required."
     if not re.fullmatch(r"[a-f0-9]{32}", site_id):
         raise Blocked(failure)
+    # This platform cannot enforce the symlink-following protection
+    # (os.O_NOFOLLOW) and owner-only permission bits that operator session
+    # files require. Fail closed rather than silently weakening the model.
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise Blocked("Session-file security is not supported on this platform.")
     try:
-        descriptor = os.open(directory / f"{site_id}.json", os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        descriptor = os.open(directory / f"{site_id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > MAX_SESSION_BYTES:
