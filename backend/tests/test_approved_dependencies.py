@@ -9,7 +9,7 @@ from threading import Thread
 import httpx
 import pytest
 
-from app import policy, scanner
+from app import main, policy, scanner
 from app.main import create_app
 from app.asset_routes import DependencyRedirect
 from app.network import (
@@ -22,7 +22,16 @@ ASSETS = "https://assets.fixture.example"
 ADDRESS = IPv4Address("93.184.216.34")
 CDN = "https://cdn.fixture.example"
 CDN_ADDRESS = IPv4Address("93.184.216.35")
-PINS = {httpx.URL(ASSETS).host: ADDRESS, httpx.URL(CDN).host: CDN_ADDRESS}
+PINS = {
+    httpx.URL(ASSETS).host: ADDRESS,
+    httpx.URL(CDN).host: CDN_ADDRESS,
+    "fonts.googleapis.com": ADDRESS,
+    "fonts.gstatic.com": ADDRESS,
+}
+GLOBAL_ORIGINS = set(main.GLOBAL_DEPENDENCY_ORIGINS)
+GLOBAL_ORIGINS_HOSTS = {
+    (httpx.URL(item).host, 443) for item in GLOBAL_ORIGINS
+}
 REGISTERED = "https://app.fixture.example"
 ENTRY = b"""<!doctype html><title>SPA fixture</title>
 <link rel="stylesheet" crossorigin="anonymous" href="https://assets.fixture.example/app.css">
@@ -64,13 +73,18 @@ def spa_server(request):
             server.shutdown()
 
 
-def setup_app(tmp_path, monkeypatch, spa_server, transport):
+def setup_app(
+    tmp_path, monkeypatch, spa_server, transport,
+    dns_failures: frozenset[str] = frozenset(),
+):
     monkeypatch.setenv("MIRROR_DYNAMIC_STATE", str(tmp_path / "registry.db"))
     monkeypatch.setenv("MIRROR_DYNAMIC_EGRESS", "1")
     resolve = []
 
     def dns(host, port):
         resolve.append((host, port))
+        if host in dns_failures:
+            raise OSError("Fixture DNS failure")
         return [str(PINS[host])]
 
     monkeypatch.setattr(policy, "default_dns_resolver", dns)
@@ -139,7 +153,8 @@ async def test_bounded_spa_uses_only_explicitly_approved_assets(tmp_path, monkey
         assert strict_report["rendering"]["status"] == "incomplete"
         assert any("loading indicator" in reason for reason in strict_report["rendering"]["reasons"])
         assert any("script request from " + ASSETS in reason for reason in strict_report["rendering"]["reasons"])
-        assert not resolutions and not received
+        assert set(resolutions) == GLOBAL_ORIGINS_HOSTS
+        assert not received
         assert strict_report["rendering"]["timed_out"]
         assert strict_report["dependency_suggestions"] == [{
             "origin": ASSETS, "resource_types": ["script", "stylesheet"],
@@ -152,10 +167,10 @@ async def test_bounded_spa_uses_only_explicitly_approved_assets(tmp_path, monkey
         report = approved.json()
         assert report["page"]["title"] == "Dashboard loaded"
         assert report["rendering"]["status"] == "partial"
-        assert report["approved_dependency_origins"] == [ASSETS]
+        assert set(report["approved_dependency_origins"]) == GLOBAL_ORIGINS | {ASSETS}
         assert report["screenshot_base64"]
         assert sorted(received) == ["/app.css", "/fixture.woff2", "/sdk.js"]
-        assert resolutions == [("assets.fixture.example", 443)]
+        assert set(resolutions) == GLOBAL_ORIGINS_HOSTS | {("assets.fixture.example", 443)}
         assert any(
             f"request from {ASSETS}" in reason and "Only public scripts" in reason
             for reason in report["rendering"]["reasons"]
@@ -165,7 +180,7 @@ async def test_bounded_spa_uses_only_explicitly_approved_assets(tmp_path, monkey
         # The previous authorization is neither persisted nor inherited by the next scan.
         strict_again = await api.post(endpoint, json=site)
         assert strict_again.status_code == 200
-        assert strict_again.json()["approved_dependency_origins"] == []
+        assert set(strict_again.json()["approved_dependency_origins"]) == GLOBAL_ORIGINS
         assert strict_again.json()["rendering"]["status"] == "incomplete"
         assert len(received) == 3
         history = await api.get("/api/v1/registry/history")
@@ -174,6 +189,34 @@ async def test_bounded_spa_uses_only_explicitly_approved_assets(tmp_path, monkey
         assert [row["rendering"] for row in summaries] == ["incomplete", "partial", "incomplete"]
         assert all(row["origin"] == REGISTERED for row in summaries)
         assert all("screenshot_base64" not in row and "approved_dependency_origins" not in row for row in summaries)
+
+
+@pytest.mark.anyio
+async def test_unavailable_optional_font_origin_does_not_fail_scan(
+    tmp_path, monkeypatch, spa_server,
+):
+    app, _ = setup_app(
+        tmp_path, monkeypatch, spa_server,
+        lambda _request: httpx.Response(200),
+        dns_failures=frozenset({"fonts.googleapis.com"}),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+    ) as api:
+        site = await register(api)
+        response = await api.post("/api/v1/registry/inspect", json=site)
+
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["page"]["status_code"] == 200
+    assert any(
+        "Optional global font origin https://fonts.googleapis.com could not be approved"
+        in item
+        for item in report["limitations"]
+    )
+    assert set(report["approved_dependency_origins"]) == GLOBAL_ORIGINS - {
+        "https://fonts.googleapis.com"
+    }
 
 
 @pytest.mark.anyio
@@ -337,7 +380,9 @@ async def test_versioned_sdk_redirect_preserves_browser_policy_and_final_url(
         })
         assert inspected.status_code == 200, inspected.text
         report = inspected.json()
-        assert sorted(resolved) == sorted((httpx.URL(item).host, 443) for item in approved)
+        assert set(resolved) == GLOBAL_ORIGINS_HOSTS | {
+            (httpx.URL(item).host, 443) for item in approved
+        }
         assert ("assets.fixture.example", "/latest/sdk.js") in visited
         assert secret not in inspected.text
         if CDN in approved and csp_allows:

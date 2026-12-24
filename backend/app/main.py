@@ -585,18 +585,27 @@ def create_app() -> FastAPI:
         if body.dependency_origins and not body.dependencies_confirmed:
             raise HTTPException(403, "Explicitly approve dependency origins for this inspection.")
         try:
-            merged_dependency_entries = list(body.dependency_origins or [])
-            for global_origin in GLOBAL_DEPENDENCY_ORIGINS:
-                if global_origin not in merged_dependency_entries and global_origin != record.origin:
-                    merged_dependency_entries.append(global_origin)
-            dependency_urls = parse_dependency_origins(merged_dependency_entries, record.origin)
+            explicit_dependency_urls = parse_dependency_origins(
+                body.dependency_origins or [], record.origin
+            )
+            explicit_dependency_origins = {
+                origin(item) for item in explicit_dependency_urls
+            }
+            automatic_dependency_urls = parse_dependency_origins(
+                [
+                    item for item in GLOBAL_DEPENDENCY_ORIGINS
+                    if item not in explicit_dependency_origins and item != record.origin
+                ],
+                record.origin,
+            )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        dependency_urls = (*explicit_dependency_urls, *automatic_dependency_urls)
         render_extra = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
         total_pages = min(8, body.max_pages + (0 if body.staging_confirmed else body.continuation_pages))
         route_extra = 2.5 * (total_pages - 1) if body.max_depth else 0
         audit_extra = 4.0 if body.check_accessibility else 0
-        dep_origins = len(dependency_urls)
+        dep_origins = len(explicit_dependency_urls)
         adaptive_requests = min(
             MAX_LIVE_REQUESTS,
             body.request_limit or 40 + 24 * (total_pages - 1) + 8 * dep_origins,
@@ -637,6 +646,7 @@ def create_app() -> FastAPI:
             resumed = asyncio.Event()
             resumed.set()
             active_inspections[body.id] = (revoked, resumed)
+            unavailable_optional_origins: list[str] = []
 
             async def run_inspection() -> Inspection:
                 async with timing.stage("target_dns", limit=6):
@@ -644,7 +654,25 @@ def create_app() -> FastAPI:
                         url, registered_host=record.host, registered_origin=record.origin
                     )
                 async with timing.stage("dependency_dns", limit=6):
-                    dependencies = await policy.approve_dependencies(dependency_urls)
+                    dependencies = list(
+                        await policy.approve_dependencies(explicit_dependency_urls)
+                    )
+                    optional_results = await asyncio.gather(
+                        *(
+                            policy.approve_dependencies((dependency_url,))
+                            for dependency_url in automatic_dependency_urls
+                        ),
+                        return_exceptions=True,
+                    )
+                    for dependency_url, result in zip(
+                        automatic_dependency_urls, optional_results, strict=True
+                    ):
+                        if isinstance(result, Blocked):
+                            unavailable_optional_origins.append(origin(dependency_url))
+                        elif isinstance(result, BaseException):
+                            raise result
+                        else:
+                            dependencies.extend(result)
                 refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if refreshed.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
@@ -678,12 +706,16 @@ def create_app() -> FastAPI:
                 result = await inspect_root(
                     target, mobile=body.mobile, generate_tests=body.generate_tests,
                     follow_links=True,
-                    follow_redirects=True, adaptive_rendering=True, dependencies=dependencies,
+                    follow_redirects=True, adaptive_rendering=True, dependencies=tuple(dependencies),
                     render_wait_ms=body.render_wait_ms,
                     max_pages=total_pages, max_depth=body.max_depth,
                     deadline=deadline, resumed=resumed, staging_plan=plan,
                     device=device, check_accessibility=body.check_accessibility, checkpoint=checkpoint, timing=timing,
                     budget=budget, browser_state=browser_state,
+                )
+                result.limitations.extend(
+                    f"Optional global font origin {item} could not be approved and was not fetched."
+                    for item in unavailable_optional_origins
                 )
                 result.browser_mode = body.browser_mode
                 final = dynamic_registry.get_website(body.id, owner=dynamic_owner)
