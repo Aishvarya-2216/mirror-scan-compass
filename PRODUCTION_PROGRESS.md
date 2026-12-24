@@ -1,9 +1,9 @@
 # MIRROR Production Readiness Progress Checkpoint
 
 **Last updated:** 2026-12-24
-**Active branch:** `fix/four-ci-failures`
-**Open PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/30
-**Latest pushed commit:** `5cfd2df89965fd88cce5697e9ceff0f594f400b5` (preceded by `70c8736`, `f11b33e`, `c931544`, `5bad702`, `dbaa2f7`, `d34c154`)
+**Active branch:** `phase/b3-compatibility-performance`
+**Open PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/31
+**Latest pushed commit:** `c498cee9661688f5a6444bf296ee4f2465aeb332` (preceded by `5ef3543835c2e57ed974f7945b774393372a0234`, `50e4b1c53f7fc39a7b92ef64b852d7912dbab1bb`, on top of `a793e5407144a68765e859f2d3888dc0282f25d4`)
 
 ## Resume Point
 
@@ -63,3 +63,12 @@
 - Manifest fix: removed `cdn.clerk.com` (NXDOMAIN on Google/Cloudflare DNS; Clerk docs use the frontend-API origin) from `deploy/benchmark/authorized-compatibility.json` in `c931544`.
 - PR #30 CI: all unit/security/deployment/controlled checks green; the manual live benchmark job remains failed only on the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502. Public-practice aggregate gate fails (4/72 complete) because the workflow uploads shards without enforcing it; the 60 policy_restricted cases are `approval_required`/site limits, not scanner timeouts.
 - Final CI on `5cfd2df`: all push CI checks green (`Frontend tests and build`, `Backend tests`, `Controlled website compatibility`, `Private Linux deployment`, `Semgrep`, `Trivy`, `Gitleaks`, `pip-audit`, `build`). The mobile deployment flake was fixed by waiting up to 120s for the Add website button to enable.
+
+## Checkpoint: Phase B3 (2026-12-24, PR #31)
+
+- Classifier fix: empty target 403/407/429 responses are access denials/incomplete, not scanner `policy_restricted`; 401 remains `authentication_required`. `score_live.policy_restricted` no longer treats a bare 403/407/429 as a policy block. `backend/tests/test_benchmark15_fixes.py` is parametrized over 403/407/429/401; `test_bare_http_403_is_not_policy_restricted` covers the scorer. 18 passed in the combined benchmark15/18 run.
+- Public manifest: 12 entries now explicitly approve observed static/public origins (fonts, CDNs, jQuery, Bootstrap, Tailwind, Optimizely logging) within the 5-origin cap, excluding auth SDK/state-changing endpoints. The 18-target/72-attempt scope is unchanged. `test_benchmark18_fixes.py` guards the scope and allowlist properties.
+- `deploy/benchmark/live.py` forwards optional `browser_mode`/`browser_session_confirmed`, wiring the existing backend support for ownership-verified isolated Clerk authenticated scans. The passive default is unchanged; no Clerk `POST /v1/dev_browser` bypass.
+- Added `deploy/benchmark/phase_b3_matrix.py` and updated `docs/benchmarks/public-practice.md` / `KNOWN_LIMITATIONS.md` with the #19 root-cause matrix (4 complete / 60 policy_restricted / 4 incomplete / 4 failed) and the classification of approval, scanner-limit, POST/realtime, isolation, target-502/403, and depth-0 scope causes.
+- Tests: benchmark15/18 18 passed; policy/auth 92 passed; crawl/readiness 26 passed; platform exploration 12 passed; Phase B2 5 passed; mypy/compileall clean.
+- Benchmark #20 is not run. #19 remains the last measured cohort. Live is still blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502 unless isolated instances/sessions and target-side fixes are provided. Public-practice #19 is 4/72 complete; the workflow does not enforce the 96% public gate. Memory #19 was 576.7 MB live / 357.8 MB public p95 via cgroup `memory.current`; the <300 MiB gate remains unverified, and anonymous-memory measurement plus reduction are still open.

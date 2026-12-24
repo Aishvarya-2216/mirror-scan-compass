@@ -49,7 +49,7 @@ Run #19 controlled shards: all 10 browser shard jobs succeeded; the controlled 1
 | `books.toscrape.com` dur | 14.2–14.6s | 8.4–8.6s | **8.7–8.9s** | **—** |
 | `automationexercise.com/products` timeouts | 0 | 4 (empty HTTP 403) | **0** (4.2–5.6s) | **—** |
 
-Run #19 public-practice measured outcomes: **72/72 attempts present**, **4 complete (5.6%)**, **60 policy_restricted**, **4 incomplete**, **4 failed** (`uitestingplayground.com/animation` returns 502 on both devices). Zero API/page/operation timeouts. The workflow uploads shards but does not enforce the release gate; the aggregate gate fails. Blockers are external target defects and legitimately refused third-party CDNs (`approval_required`) because public-practice runs intentionally ship empty `approved_dependencies`.
+Run #19 public-practice measured outcomes: **72/72 attempts present**, **4 complete (5.6%)**, **60 policy_restricted**, **4 incomplete**, **4 failed** (`uitestingplayground.com/animation` returns 502 on both devices). Zero API/page/operation timeouts. The workflow uploads shards but does not enforce the release gate; the aggregate gate fails. Blockers are external target defects (SplitSetGo/uittesting 502, automationexercise empty 403), configured scope/limits (books/www.automationtesting page limits, example.cypress depth 0), non-passive POST/realtime isolation (practice.expandtesting/kitchen), cross-site navigation isolation (selectorshub), and Clerk provisioning for the live cohort; public-practice no longer ships empty `approved_dependencies`; 12 entries carry explicit static/public allowlists within the 5-origin cap.
 
 ## 4. Authorized Live Run #17 (`d34c154`, run `51273597845`)
 
@@ -72,8 +72,18 @@ Run #19 public-practice measured outcomes: **72/72 attempts present**, **4 compl
 - Change vs Run #17: removed the stale `cdn.clerk.com` dependency (NXDOMAIN on Google/Cloudflare DNS; Clerk's docs load the SDK from the frontend-API origin). The remaining live block is the intentional Clerk `POST /v1/dev_browser` anti-bot policy, which anonymous passive scans must continue blocking; it requires an explicitly authorized isolated Clerk Development instance per site.
 - Run #19 workflow outcome: **completed / failure** solely because of the live job; all 10 controlled shard jobs and all 5 public-practice shard jobs passed. The public-practice and live jobs are manual benchmark jobs, not unit/security CI.
 
-## Historical Reports
 
+## 6. Phase B3 (pre-#20) changes
+
+- `backend/app/readiness.py` / `deploy/benchmark/score_live.py`: empty target 403/407/429 responses are access denials/incomplete, not scanner `policy_restricted`; 401 remains `authentication_required`. Regression: `backend/tests/test_benchmark15_fixes.py` parametrized over 403/407/429/401 plus scorer coverage.
+- `deploy/benchmark/authorized-public-practice.json`: 12 entries explicitly approve observed static/public dependency origins within the 5-origin cap, excluding auth SDK/state-changing endpoints; 18-target/72-attempt scope unchanged. Guarded by `backend/tests/test_benchmark18_fixes.py`.
+- `deploy/benchmark/live.py`: forwards optional `browser_mode`/`browser_session_confirmed` for ownership-verified isolated Clerk authenticated scans; passive default unchanged; no Clerk `POST /v1/dev_browser` bypass.
+- `deploy/benchmark/phase_b3_matrix.py`: reproduces the per-target/per-route root-cause matrix from extracted `pp*/live.json` artifacts (#19 snapshot: 4 complete / 60 policy_restricted / 4 incomplete / 4 failed).
+- `docs/benchmarks/public-practice.md`, `KNOWN_LIMITATIONS.md`, `PRODUCTION_PROGRESS.md`, `PRODUCTION_READINESS.md`: updated with #19 results, B3 matrix, known limitations, and pending #20/Clerk/memory actions.
+
+Benchmark #20 has not run; measured results will replace this pre-#20 section once dispatchable (production benchmark is `workflow_dispatch`).
+
+## Historical Reports
 - [docs/benchmarks/browser-session-live.md](docs/benchmarks/browser-session-live.md)
 - [docs/benchmarks/public-practice.md](docs/benchmarks/public-practice.md)
 - [docs/benchmarks/live-compatibility.md](docs/benchmarks/live-compatibility.md)

@@ -1,8 +1,8 @@
 # MIRROR Production Readiness Verdict
 
-**Verdict: FAIL (not yet production-ready for unauthenticated Clerk-dependent live sites).** Controlled 150-scan and CI suites are green; the remaining FAIL is the strict live cohort blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502.
+**Verdict: FAIL (not yet production-ready for unauthenticated Clerk-dependent live sites).** Controlled 150-scan and CI suites are green; the remaining FAIL is the strict live cohort blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502. Phase B3 fixes are staged in PR #31 (target access-denial classification, explicit public dependency allowlists, authenticated live-mode wiring); #20 must still run before readiness can change.
 
-**Verified branch:** `fix/four-ci-failures` · **PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/30 · **Latest commit:** `5cfd2df89965fd88cce5697e9ceff0f594f400b5` — all push CI checks green; the manual live benchmark job remains failed only on the Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502.
+**Verified branch:** `phase/b3-compatibility-performance` · **PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/31 · **Latest commit:** `c498cee9661688f5a6444bf296ee4f2465aeb332` — Phase B3 classifier/manifest fixes are committed; benchmark #20 is pending. The manual live benchmark job remains failed only on the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502.
 
 ## Acceptance Criteria Status
 
@@ -18,6 +18,7 @@
 | Scanner memory P95 | < 300 MiB | Run #19 live: **576.7 MB** (Run #17: 609.0 MB; Run #16: 583.1 MB; controlled ~259 MiB) | **FAIL (multi-page live)** |
 | TypeScript & production build errors | 0 | `tsc --noEmit`: **0**; `bun run build`: **0**; `mypy --platform linux`: **0** | **PASS** |
 | Critical/high security vulnerabilities | 0 | Runtime code: 0 confirmed; `bun audit`: 1 high (`parse5` via `jsdom` devDep), 2 moderate (`semver` devDep); CI `semgrep`/`trivy`/`gitleaks`/`pip-audit` pass on ubuntu-latest | **PASS (CI)** / **PARTIAL (devDep advisories)** |
+| Phase B3 classification & dependency fixes | Scanner/manifest explicitly classify 403/407/429 access denials and allowlist public deps | Code + tests green; #19 snapshot classified; #20 pending verification | FIXED (pending #20) |
 | Lighthouse scores | >= 95 | Not executed (`lighthouse` CLI missing locally) | **UNVERIFIED** |
 | Concurrency load test (1–50) | Measured | Not executed (no Docker host locally) | **UNVERIFIED** |
 
@@ -36,4 +37,10 @@
 1. Done: Run #17 (`51273597845`) artifacts were downloaded and the `d34c154` fixes verified (150/150 controlled); run #19 (`51537933417`, `c931544`) was dispatched after removing the stale `cdn.clerk.com` dependency, with measured results recorded in `BENCHMARK_RESULTS.md` section 5.
 2. Provision isolated Clerk Development instances and mode-`0600` `<site_id>.clerk.json` authorizations for ExpenseAI, SenTinal, and SplitSetGo to test authenticated initialization end-to-end.
 3. Resolve `parse5` (high) and `semver` (moderate) devDependency advisories and run `semgrep` / `trivy` / `gitleaks` / `pip-audit` + Lighthouse in Linux CI.
+
+5. Dispatch benchmark #20 (controlled/public/live) and report raw metrics without changing denominators or lowering gates.
+6. Verify scanner memory against <300 MiB using cgroup `memory.current` plus anonymous memory; reduce if above target.
+7. Run Lighthouse scores and concurrency load tests at 1/5/10/25/50 in Linux CI.
+8. Track SplitSetGo target-side defects (`/hero-video.webm`, `/hero-video.mp4`, `/dashboard`) and `uitestingplayground.com/animation` 502 externally.
+
 4. Fix target-side defects in SplitSetGo (`/hero-video.webm`, `/hero-video.mp4`, `/dashboard`) in its own repository.
