@@ -50,22 +50,7 @@ jobs:
           PY
 
       - name: Generate dynamic fixture TLS material
-        run: |
-          MIRROR_DYNAMIC_FIXTURE_TLS="$RUNNER_TEMP/mirror-dynamic-tls"
-          rm -rf "$MIRROR_DYNAMIC_FIXTURE_TLS"
-          mkdir -p "$MIRROR_DYNAMIC_FIXTURE_TLS"
-          chmod 755 "$MIRROR_DYNAMIC_FIXTURE_TLS"
-          openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=Local MIRROR CI' -addext 'subjectAltName=DNS:dns.google,DNS:catalog.mirror-test.example' -keyout "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" -out "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
-          chown 10001:10001 "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
-          chmod 0600 "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem"
-          chmod 0644 "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
-          touch "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
-          chmod 0666 "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
-          echo "MIRROR_DYNAMIC_FIXTURE_TLS=$MIRROR_DYNAMIC_FIXTURE_TLS" >> "$GITHUB_ENV"
-          test -d "$MIRROR_DYNAMIC_FIXTURE_TLS"
-          test -s "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem"
-          test -s "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
-          test -r "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
+        run: bash deploy/setup_dynamic_fixture.sh
 
 
       - name: Validate Docker Compose configuration
@@ -103,5 +88,8 @@ jobs:
 
       - name: Cleanup
         if: always()
-        run: docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml down -v || true
+        run: |
+          TLS_DIR="${MIRROR_DYNAMIC_FIXTURE_TLS:-$RUNNER_TEMP/mirror-dynamic-tls}"
+          docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml down -v || true
+          rm -rf "$TLS_DIR" || true
 
