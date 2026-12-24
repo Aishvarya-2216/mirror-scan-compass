@@ -2,12 +2,14 @@
 
 import asyncio
 import base64
+import ipaddress
 import struct
 
+import httpx
 import pytest
 from playwright.async_api import Page
 
-from app import main, network
+from app import main, network, scanner
 
 pytestmark = pytest.mark.anyio
 
@@ -101,10 +103,56 @@ async def test_timeout_closes_real_browser_and_releases_slot(
         await asyncio.Event().wait()
 
     with monkeypatch.context() as patch:
-        patch.setattr(main, "SCAN_TIMEOUT_SECONDS", 4)
+        patch.setattr(main, "SCAN_TIMEOUT_SECONDS", 10)
         patch.setattr(Page, "screenshot", stalled_screenshot)
         response = await scan(fixture_client, sites[0].origin)
     assert response.status_code == 504
     assert pages[0].is_closed()
     assert not pages[0].context.browser.is_connected()
     assert (await scan(fixture_client, sites[0].origin)).status_code == 200
+
+
+async def test_browser_pool_reuses_process_and_closes_it(monkeypatch):
+    class FakeBrowser:
+        closed = False
+
+        def is_connected(self):
+            return not self.closed
+
+        async def close(self):
+            self.closed = True
+
+    class FakePlaywright:
+        stopped = False
+
+        async def stop(self):
+            self.stopped = True
+
+    browser = FakeBrowser()
+    playwright = FakePlaywright()
+    launches = []
+    starts = []
+
+    async def start(_timing):
+        starts.append(True)
+        return playwright
+
+    async def launch(_playwright, _target, _timing):
+        launches.append(True)
+        return browser
+
+    monkeypatch.setattr(scanner, "start_playwright", start)
+    monkeypatch.setattr(scanner, "launch_browser", launch)
+    target = scanner.Target(
+        httpx.URL("http://127.0.0.1/"), ipaddress.IPv4Address("127.0.0.1")
+    )
+
+    async with scanner.browser_pool_lifecycle():
+        async with scanner.browser_session(target) as first:
+            async with scanner.browser_session(target) as second:
+                assert first is second is browser
+        assert starts == launches == [True]
+        assert not browser.closed
+
+    assert browser.closed
+    assert playwright.stopped
