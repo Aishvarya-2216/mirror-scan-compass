@@ -188,18 +188,32 @@ async def test_deadline_and_scan_slot_cover_later_pages(
 
     monkeypatch.setattr(main, "SCAN_TIMEOUT_SECONDS", 5)
     monkeypatch.setattr(crawler, "observe", stall_second_page)
-    body = request_for(site)
-    active = asyncio.create_task(fixture_client.post(CRAWL, json=body))
+    # A small page count keeps the page-aware budget near the base deadline while
+    # still leaving room for a slow browser to start the second page, so a
+    # stalled page surfaces as a 504 rather than an unbounded hang.
+    crawl_body = {**request_for(site), "max_pages": 4}
+    scan_body = request_for(site)
+    active = asyncio.create_task(fixture_client.post(CRAWL, json=crawl_body))
     try:
-        await asyncio.wait_for(second.wait(), 5)
-        assert (await fixture_client.post(SCAN, json=body)).status_code == 429
-        assert pages[0].is_closed()
-        assert pages[0].context.browser is pages[1].context.browser
+        await asyncio.wait_for(second.wait(), 25)
+        # The slot is held by the stalled crawl, so a concurrent scan is rate-limited.
+        assert (await fixture_client.post(SCAN, json=scan_body)).status_code == 429
     finally:
-        response = await asyncio.wait_for(active, 10)
+        response = await asyncio.wait_for(active, 40)
     assert response.status_code == 504
+    assert pages[0].is_closed()
+    assert pages[0].context.browser is pages[1].context.browser
     assert pages[1].is_closed()
     assert not pages[1].context.browser.is_connected()
     assert (
         await fixture_client.post(SCAN, json=request_for(forbidden))
     ).status_code == 403
+
+
+def test_crawl_budget_extra_is_page_aware_and_bounded():
+    """The crawl deadline scales with pages up to a hard cap, not a flat value."""
+    assert main.crawl_budget_extra(1) == 0.0
+    assert main.crawl_budget_extra(2) == pytest.approx(2.0)
+    assert main.crawl_budget_extra(6) == pytest.approx(10.0)
+    assert main.crawl_budget_extra(11) == pytest.approx(20.0)  # cap boundary
+    assert main.crawl_budget_extra(1000) == pytest.approx(20.0)  # bounded

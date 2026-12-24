@@ -157,20 +157,26 @@ class Policy:
         (SSRF/metadata/rebinding defence) before pinning the first public
         IPv4 address for the connection. `MIRROR_ALLOWED_ORIGINS` and the
         fixture exception deliberately do not apply here.
+
+        Auth provider SDK CDNs are never auto-approved: they must be listed
+        explicitly by the caller (which reaches this method through
+        approve_dependencies) and still must resolve to a public IPv4 address.
+        Auth state-changing paths (token exchange, MFA, sign-in/out, session)
+        are rejected regardless of approval.
         """
         from .network import is_auth_sdk_blocked_path, is_auth_sdk_origin
-        if is_auth_sdk_origin(str(url)) and not is_auth_sdk_blocked_path(url.path):
-            egress = EgressPolicy(
-                allowed_hosts=frozenset({url.host}),
-                resolver=self.resolver if self.resolver is not None else default_dns_resolver,
-            )
-            try:
-                decision = await asyncio.to_thread(egress.validate_destination, str(url))
-            except EgressBlockedError as exc:
-                raise Blocked(str(exc)) from exc
-            if decision.pinned_ipv4 is None:
-                raise Blocked("Target does not resolve to a public IPv4 address.")
-            return Target(url, ipaddress.IPv4Address(decision.pinned_ipv4))
+        # Authentication state-changing paths are never reachable, even when the
+        # origin is explicitly approved as a dependency.
+        if is_auth_sdk_origin(str(origin(url))) and is_auth_sdk_blocked_path(url.path):
+            raise Blocked("Authentication state-changing paths are not allowed.")
+        # The registered origin is the authority for this scan: the URL must
+        # match it exactly, and `EgressPolicy` then resolves the host once,
+        # rejecting the scan if *any* answer is non-public (SSRF/metadata/
+        # rebinding defence) before pinning the first public IPv4 address for
+        # the connection. `MIRROR_ALLOWED_ORIGINS` and the fixture exception
+        # deliberately do not apply here. There is no implicit SDK approval:
+        # dependencies are approved only when the caller explicitly lists them
+        # (via approve_dependencies), and this method never widens that list.
         if origin(url) != registered_origin:
             raise Blocked("URL is outside the registered origin.")
         egress = EgressPolicy(
