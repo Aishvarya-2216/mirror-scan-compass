@@ -70,6 +70,7 @@ Run #19 public-practice measured outcomes: **72/72 attempts present**, **4 compl
 - `page/operation/api timeouts`: **0 / 0 / 0** (**PASS**).
 - `scanner_execution_complete`: **9/10 (90%)**.
 - Change vs Run #17: removed the stale `cdn.clerk.com` dependency (NXDOMAIN on Google/Cloudflare DNS; Clerk's docs load the SDK from the frontend-API origin). The remaining live block is the intentional Clerk `POST /v1/dev_browser` anti-bot policy, which anonymous passive scans must continue blocking; it requires an explicitly authorized isolated Clerk Development instance per site.
+- Run #19 workflow outcome: **completed / failure** solely because of the live job; all 10 controlled shard jobs and all 5 public-practice shard jobs passed. The public-practice and live jobs are manual benchmark jobs, not unit/security CI.
 
 ## Historical Reports
 
