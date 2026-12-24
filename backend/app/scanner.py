@@ -80,12 +80,14 @@ async def observe(
     after_commit: Callable[[], Awaitable[None]] | None = None,
     discover_hash_routes: bool = False, timing: ScanTiming | None = None,
     evidence_limits: list[str] | None = None, evidence_budget: EvidenceBudget | None = None,
+    status_holder: list[int] | None = None, document_commit_limit: float = 4,
 ) -> PageObservation: ...
 
 
 @overload
 async def observe(
-    page: Page, network: Network, *, crawl: Literal[False] = False
+    page: Page, network: Network, *, crawl: Literal[False] = False,
+    status_holder: list[int] | None = None, document_commit_limit: float = 4,
 ) -> ScanResult: ...
 
 
@@ -94,6 +96,7 @@ async def observe(
     after_commit: Callable[[], Awaitable[None]] | None = None,
     discover_hash_routes: bool = False, timing: ScanTiming | None = None,
     evidence_limits: list[str] | None = None, evidence_budget: EvidenceBudget | None = None,
+    status_holder: list[int] | None = None, document_commit_limit: float = 4,
 ) -> PageObservation:
     errors: list[str] = []
     failures: list[FailedRequest] = []
@@ -130,10 +133,12 @@ async def observe(
     navigation = str(httpx.URL(network.document_url).copy_with(fragment=route or None)) if route else network.document_url
     started = perf_counter()
     try:
-        async with timing.stage("document_commit", limit=4) if timing else nullcontext():
+        async with timing.stage("document_commit", limit=document_commit_limit) if timing else nullcontext():
             response = await page.goto(
                 navigation, wait_until="commit" if after_commit else "load",
             )
+        if status_holder is not None:
+            status_holder[0] = response.status
     except BrowserError as exc:
         if network.navigation_error:
             raise network.navigation_error from exc
@@ -281,7 +286,7 @@ async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
     dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
     device: Device | None = None, timing: ScanTiming | None = None,
-    browser_state: BrowserState | None = None,
+    browser_state: BrowserState | None = None, document_timeout: float = 5.0,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
     device = device or ("mobile" if mobile else "desktop")
@@ -306,9 +311,12 @@ async def open_page(
             network = Network(
                 target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
                 observe_dependencies=observe_dependencies, primary_scope=primary,
-                browser_state=browser_state,
+                browser_state=browser_state, document_timeout=document_timeout,
             )
             stack.push_async_callback(network.close)
+            navigation_timeout = max(10_000, int(document_timeout * 1000))
+            context.set_default_timeout(navigation_timeout)
+            context.set_default_navigation_timeout(navigation_timeout)
             context.set_default_timeout(10_000)
             await context.route_web_socket("**/*", network.block_websocket)
             if approved:

@@ -4,7 +4,7 @@ import asyncio
 import base64
 from dataclasses import dataclass, field
 from contextlib import nullcontext
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 from typing import Literal
 
 import httpx
@@ -78,6 +78,17 @@ def route_label(address: str) -> str:
     if HASH_ROUTE.fullmatch(url.fragment.removeprefix("!")):
         return f"{label}#{url.fragment}"
     return label
+
+
+def canonical_route(url: str) -> str:
+    """Treat a site's /index.html document as its directory for crawl dedup."""
+    parts = urlsplit(url)
+    if parts.fragment:
+        return url
+    path = parts.path
+    if path.endswith("/index.html"):
+        path = path[: -len("index.html")] or "/"
+    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
 
 
 class RouteEvidence(BaseModel):
@@ -229,8 +240,11 @@ async def inspect_root(
         resumed.set()
 
     def record_links(source: str, links: list[str]) -> None:
+        scanned_routes = {canonical_route(node.url) for node in nodes.values() if node.state != "discovered"}
         for link in links:
             if link == start or link == checkpoint.entry_document:
+                continue
+            if canonical_route(link) in scanned_routes:
                 continue
             if link not in nodes:
                 if len(nodes) >= MAX_DISCOVERED_ROUTES:
@@ -565,9 +579,13 @@ async def _inspect_page(
     PageObservation, bytes | None, list[BugFinding], Rendering | None,
     StagingJourney | None, AccessibilityAudit | None, str | None,
 ]:
+    document_timeout = 5.0
+    if timing is not None:
+        document_timeout = max(5.0, min(30.0, timing.available() - 1.0))
     async with open_page(
         browser, target, budget, mobile=mobile, dependencies=dependencies,
         observe_dependencies=adaptive_rendering, device=device, timing=timing, browser_state=browser_state,
+        document_timeout=document_timeout,
     ) as (page, network):
         rendering: Rendering | None = None
         evidence_limits: list[str] | None = [] if timing else None
@@ -598,10 +616,22 @@ async def _inspect_page(
         preflight_status: int | None = None
         preflight_started = asyncio.get_running_loop().time()
         if follow_redirects:
-            async with timing.stage("document_fetch", limit=min(6, evidence.available())) if timing and evidence else nullcontext():
-                await network.prepare_document()
-            if network.initial_response:
-                preflight_status = network.initial_response[0]
+            try:
+                await asyncio.wait_for(
+                    network.prepare_document(),
+                    timeout=min(6.0, evidence.available()) if evidence is not None else 6.0,
+                )
+                if network.initial_response:
+                    preflight_status = network.initial_response[0]
+            except (TimeoutError, httpx.HTTPError, OSError):
+                # Skip the redundant preflight: Chromium fetches the document
+                # directly, so no route window is lost to a slow origin.
+                network.initial_response = None
+                network.document_url = str(target.url)
+                limitations.append(
+                    "The preflight document request failed or exceeded its budget; "
+                    "the browser will fetch it directly."
+                )
         fetch_ms = round((asyncio.get_running_loop().time() - preflight_started) * 1000)
         try:
             observation = await observe(

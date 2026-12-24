@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><title>Clerk App</title>
+<script>
+// Simulate Clerk.js SDK loading from cdn.clerk.com
+window.addEventListener('load', () => {
+    setTimeout(() => {
+        // Clerk initialized, no session → shows sign-in gate
+        document.querySelector('main').innerHTML = '<h1>Sign in</h1><p>Sign in to access this app.</p><input type="password">';
+    }, 200);
+});
+</script>
+</head>
+<body><main><h1>Loading your session...</h1></main>
+<script src="https://cdn.clerk.com/clerk.js"></script>
+</body></html>

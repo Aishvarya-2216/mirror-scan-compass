@@ -82,6 +82,44 @@ CREDENTIAL_QUERY_KEYS = SENSITIVE_QUERY_KEYS
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 FetchResult = tuple[int, dict[str, str], bytes]
 
+# Origins of known authentication provider SDKs. These are recognised by
+# host pattern (not by website), so the mechanism applies to any site using
+# Clerk, Auth0, Firebase or Supabase without hardcoding per-site origins.
+# SDKs are loaded read-only (GET only); no credentials are ever submitted.
+AUTH_SDK_ORIGIN_PATTERNS: tuple[str, ...] = (
+    r"^https://cdn\.clerk\.com$",
+    r"^https://cdn\.auth0\.com$",
+    r"^https://www\.gstatic\.com$",
+    r"^https://[\w-]+\.supabase\.co$",
+)
+_AUTH_SDK_ORIGIN_RES = [re.compile(p) for p in AUTH_SDK_ORIGIN_PATTERNS]
+
+# Paths that must never be reached through the auth SDK read-only allowance:
+# credential submission, MFA, token exchange, session management.
+AUTH_SDK_BLOCKED_PATHS: tuple[str, ...] = (
+    "/oauth/token",
+    "/oauth/authorize",
+    "/mfa",
+    "/multifactor",
+    "/verify",
+    "/signin",
+    "/login",
+    "/logout",
+    "/session",
+    "/token",
+)
+
+
+def is_auth_sdk_origin(raw_origin: str) -> bool:
+    """Return True if an origin hosts a recognised authentication provider SDK."""
+    return any(pattern.fullmatch(raw_origin) for pattern in _AUTH_SDK_ORIGIN_RES)
+
+
+def is_auth_sdk_blocked_path(raw_path: str) -> bool:
+    """Return True if a path performs auth state changes and must be blocked."""
+    path = raw_path.lower()
+    return any(path.startswith(blocked) for blocked in AUTH_SDK_BLOCKED_PATHS)
+
 # Do not relay cookies, redirect instructions, connection hints or reporting URLs.
 RESPONSE_HEADERS = {
     "content-type",
@@ -207,6 +245,7 @@ class Network:
         dependencies: dict[str, DependencyClient] | None = None,
         primary_scope: DependencyClient | None = None,
         browser_state: BrowserState | None = None,
+        document_timeout: float = 5.0,
     ):
         self.target = target
         self.client = client
@@ -217,6 +256,7 @@ class Network:
         self.dependencies = dependencies or {}
         self.observe_dependencies = observe_dependencies
         self.browser_state = browser_state
+        self.document_timeout = document_timeout
         self.connections = asyncio.Semaphore(MAX_CONNECTIONS)
         self.media_connection = asyncio.Semaphore(1)
         self.media_chunks = 0
@@ -367,7 +407,8 @@ class Network:
         resource_type: str | None = None, authorization: bool = False, cors_required: bool = False,
         visited: frozenset[str] | None = None, request_origin: str | None = None,
         media_range: str | None = None, fresh_transport: bool = False,
-        body_empty: bool = True,
+        body_empty: bool = True, follow_document_redirects: bool = False,
+        redirect_chain: frozenset[str] = frozenset(), timeout: float | None = None,
     ) -> FetchResult:
         # Local policy refusals have their own cap, so an unapproved analytics
         # fan-out cannot consume the outbound allocation for first-party scripts.
@@ -511,6 +552,7 @@ class Network:
             headers=request_headers,
             extensions=extensions,
             follow_redirects=False,
+            **({"timeout": httpx.Timeout(timeout)} if timeout is not None else {}),
         ) as response:
             if self.browser_state is not None and not dependency:
                 self.browser_state.receive(url, response)
@@ -526,6 +568,26 @@ class Network:
                     raise redirect
                 if preflight and response.status_code in REDIRECT_STATUSES and (location := response.headers.get("location")):
                     raise DocumentRedirect(location)
+                if (
+                    follow_document_redirects
+                    and response.status_code in REDIRECT_STATUSES
+                    and (location := response.headers.get("location"))
+                ):
+                    try:
+                        destination = self.target.check_request(str(url.join(location)))
+                    except (Blocked, ValueError) as exc:
+                        raise Blocked(f"Document redirect destination is not permitted · {origin(url)}") from exc
+                    destination_key = str(destination)
+                    if destination_key in redirect_chain or len(redirect_chain) >= MAX_DOCUMENT_REDIRECTS:
+                        raise Blocked("Document redirect limit reached.")
+                    self.document_url = destination_key
+                    return await self.fetch(
+                        "GET",
+                        destination_key,
+                        follow_document_redirects=True,
+                        redirect_chain=redirect_chain | {destination_key},
+                        timeout=timeout,
+                    )
                 raise Blocked("This request redirects. Inspect its final URL to check it directly.")
             if (
                 response.headers.get("content-encoding", "identity").lower()
@@ -782,6 +844,10 @@ class Network:
                     raise Blocked("Unexpected initial document request.")
                 status, headers, body = self.initial_response
                 self.initial_response = None
+            elif initial and self.observe_dependencies and any(
+                key.lower() in CREDENTIAL_QUERY_KEYS for key in httpx.URL(request.url).params
+            ):
+                raise Blocked("A public document URL contained an authentication or signature parameter.")
             elif (self.dependencies or self.observe_dependencies) and not initial:
                 if isinstance(route, ChromiumRoute):
                     body_empty = not route.request.has_post_data
@@ -799,7 +865,11 @@ class Network:
                     body_empty=body_empty,
                 )
             else:
-                status, headers, body = await self.fetch(request.method, request.url)
+                status, headers, body = await self.fetch(
+                    request.method, request.url, follow_document_redirects=initial,
+                    redirect_chain=frozenset({str(request.url)}) if initial else frozenset(),
+                    timeout=self.document_timeout if initial else None,
+                )
             if not initial and status >= 400:
                 self.record_resource_issue(
                     request.resource_type, request.method, request.url, f"HTTP {status}",

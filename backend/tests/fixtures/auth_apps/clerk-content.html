@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><title>Clerk Content</title>
+<script>
+window.addEventListener('load', () => {
+    setTimeout(() => {
+        // Simulated session → Clerk hydrates content
+        document.querySelector('main').innerHTML = '<h1>Dashboard</h1><p>Welcome back.</p>';
+    }, 200);
+});
+</script>
+</head>
+<body><main><h1>Loading your session...</h1></main>
+<script src="https://cdn.clerk.com/clerk.js"></script>
+</body></html>

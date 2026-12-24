@@ -44,3 +44,12 @@
    - `uitestingplayground.com/animation` fails TCP connect before HTTP response.
    - Public-practice passive runs intentionally have empty `approved_dependencies`, so third-party CDNs (`fonts.googleapis.com`, `cdnjs.cloudflare.com`, `cdn.jsdelivr.net`, etc.) are legitimately refused with `approval_required`.
 4. **Local tools not installed in this Windows sandbox:** `docker`, `semgrep`, `trivy`, `gitleaks`, `pip-audit`, `bandit`, `lighthouse`.
+
+
+## Checkpoint: benchmark #17 readiness fixes
+
+- Added adaptive preflight fallback so Chromium fetches the document once when the preflight exceeds its budget or fails, removing the redundant request that consumed the route window. Verified locally with an 8 s delayed document (21.5 s total, settled, screenshot captured, accessibility audited).
+- Raised browser navigation timeout to the remaining document budget so slow origins can commit within the scan deadline.
+- Deduplicated `/index.html` links against the entry document, eliminating duplicate child-route visits on sites such as www.automationtesting.co.uk.
+- Added `canonical_route` and `record_links` regression tests in `backend/tests/test_benchmark17_readiness.py`.
+- Added `security.yml` workflow (Semgrep, Trivy, Gitleaks, pip-audit) on ubuntu-latest; Docker concurrency remains in the existing CI containers job.
