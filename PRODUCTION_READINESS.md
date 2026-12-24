@@ -4,7 +4,7 @@
 
 **Latest complete baseline:** Run #19 (`c931544`) · PR #31 is merged. Runs #20 and #21 were cancelled; run #22 failed, with a Docker Hub 403 blocking one controlled shard and the live candidate still reporting access-policy/latency failures. No run after #19 is a complete replacement baseline.
 
-The current working tree also contains compatibility fixes, a lifespan-scoped Chromium process pool, and a real local-fixture concurrency workflow. The pool reuse regression and existing benchmark #15/#18 tests pass; neither the new concurrency workflow nor a post-pool live memory/latency benchmark has run yet. These changes do not alter the readiness verdict or measured baselines below.
+The follow-up branch contains compatibility fixes, a lifespan-scoped Chromium process pool, and a real local-fixture concurrency workflow. The pool reuse regression and existing benchmark #15/#18 tests pass. Local Windows runs completed 1/1 and 5/5 scans, but the 5-way P95 was **10,968 ms** and cgroup memory was unavailable; no post-pool live or GitHub Actions benchmark has run. These results do not alter the readiness verdict or historical live baselines below.
 
 ## Acceptance Criteria Status
 
@@ -18,12 +18,12 @@ The current working tree also contains compatibility fixes, a lifespan-scoped Ch
 | Avoidable render-readiness timeouts | 0 | Run #19 authorized live: **0 / 0 / 0**; public-practice: **0 / 0 / 0** (4 failures are 502s, not timeouts); `www.automationtesting.co.uk/index.html` child route: 3 in Run #17 | **PASS (live/public)** |
 | Live P95 latency | < 20s (< 10s stretch) | Run #19: **15,171 ms**; Run #17: **15,338 ms** (controlled: **7,373 ms**) | **PASS (<20s)** / **FAIL (<10s live)** |
 | Scanner memory P95 | < 300 MiB | Run #19 live: **576.7 MB** (Run #17: 609.0 MB; Run #16: 583.1 MB; controlled ~259 MiB) | **FAIL (multi-page live)** |
-| Browser process reuse | Reuse Chromium across scans without sharing page state | Pool reuse/cleanup regression passes; service-level memory and latency not yet measured | **IMPLEMENTED (measurement pending)** |
+| Browser process reuse | Reuse Chromium across scans without sharing page state | Pool reuse/cleanup regression passes; local fixture p95: 4,468 ms at 1 scan and 10,968 ms at 5; memory unavailable | **IMPLEMENTED (5-way local p95 exceeds 10s target)** |
 | TypeScript & production build errors | 0 | `tsc --noEmit`: **0**; `bun run build`: **0**; `mypy --platform linux`: **0** | **PASS** |
 | Critical/high security vulnerabilities | 0 | Runtime code: 0 confirmed; `bun audit`: 1 high (`parse5` via `jsdom` devDep), 2 moderate (`semver` devDep); CI `semgrep`/`trivy`/`gitleaks`/`pip-audit` pass on ubuntu-latest | **PASS (CI)** / **PARTIAL (devDep advisories)** |
 | Phase B3 classification & dependency fixes | Scanner/manifest explicitly classify 403/407/429 access denials and allowlist public deps | Code + tests green; #19 snapshot classified; #20 pending verification | FIXED (pending #20) |
 | Lighthouse scores | >= 95 | Not executed (`lighthouse` CLI missing locally) | **UNVERIFIED** |
-| Concurrency load test (1/5/10/20/50) | Real concurrent scans and saved measurements | Workflow now runs isolated Chromium scans against a local-only fixture; no Actions run recorded | **UNVERIFIED** |
+| Concurrency load test (1/5/10/20/50) | Real concurrent scans and saved measurements | Local Windows: 1/1 and 5/5 succeeded; p95 4,468/10,968 ms; 10/20/50 and Actions remain unrun | **PARTIAL (1 and 5 only)** |
 
 ## Summary Documents
 
