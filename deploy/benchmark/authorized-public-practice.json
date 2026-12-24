@@ -11,14 +11,22 @@
     "category": "JavaScript-rendered content",
     "permission_source": "https://toscrape.com/",
     "permission_basis": "The operator explicitly lists this JavaScript exercise in its scraping sandbox.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": ["https://fonts.googleapis.com"]
   },
   {
     "url": "https://practice.expandtesting.com/dynamic-content",
     "category": "Dynamic content",
     "permission_source": "https://practice.expandtesting.com/",
     "permission_basis": "The automation practice site lists the Dynamic Content scenario.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://cdn.jsdelivr.net",
+      "https://cdnjs.cloudflare.com",
+      "https://code.jquery.com",
+      "https://pagead2.googlesyndication.com",
+      "https://www.googletagmanager.com"
+    ]
   },
   {
     "url": "https://automationexercise.com/products",
@@ -32,7 +40,8 @@
     "category": "Static page with intentionally broken image resources",
     "permission_source": "https://github.com/saucelabs/the-internet",
     "permission_basis": "The operator identifies the deployment and invites automated acceptance tests.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": ["https://298279967.log.optimizely.com"]
   },
   {
     "url": "https://uitestingplayground.com/animation",
@@ -46,7 +55,12 @@
     "category": "Documentation for a responsive CSS test exercise",
     "permission_source": "https://testpages.eviltester.com/",
     "permission_basis": "The operator publishes the named instructions under Software Testing Practice Pages.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://code.jquery.com",
+      "https://fonts.googleapis.com",
+      "https://plausible.io"
+    ]
   },
   {
     "url": "https://example.cypress.io/commands/querying",
@@ -67,7 +81,11 @@
     "category": "Multi-page test practice site",
     "permission_source": "https://www.automationtesting.co.uk/",
     "permission_basis": "The homepage explicitly invites practice of test automation skills.",
-    "max_depth": 1
+    "max_depth": 1,
+    "approved_dependencies": [
+      "https://code.jquery.com",
+      "https://fonts.googleapis.com"
+    ]
   },
   {
     "url": "https://demo.playwright.dev/todomvc/",
@@ -81,48 +99,85 @@
     "category": "Media-heavy ecommerce demo",
     "permission_source": "https://ecommerce-playground.lambdatest.io/",
     "permission_basis": "The deployment calls itself a dummy website for Web Automation Testing.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://cdnjs.cloudflare.com",
+      "https://fonts.googleapis.com"
+    ]
   },
   {
     "url": "https://www.globalsqa.com/angularJs-protractor/SearchFilter/",
     "category": "AngularJS single-page search",
     "permission_source": "https://www.globalsqa.com/angularjs-protractor-practice-site/",
     "permission_basis": "The operator lists this exact search application on its AngularJS automation practice page.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://cdnjs.cloudflare.com",
+      "https://code.angularjs.org",
+      "https://netdna.bootstrapcdn.com"
+    ]
   },
   {
     "url": "https://www.qa-practice.com/elements/input/simple",
     "category": "Multi-page form practice",
     "permission_source": "https://www.qa-practice.com/",
     "permission_basis": "The operator states that people studying automated testing can use its practice elements.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://cdn.jsdelivr.net",
+      "https://code.jquery.com",
+      "https://use.fontawesome.com",
+      "https://www.googletagmanager.com"
+    ]
   },
   {
     "url": "https://www.selenium.dev/selenium/web/web-form.html",
     "category": "Static HTML and Bootstrap form",
     "permission_source": "https://www.selenium.dev/documentation/webdriver/getting_started/",
     "permission_basis": "Official Selenium examples explicitly automate this exact page.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://cdn.jsdelivr.net",
+      "https://code.jquery.com",
+      "https://unpkg.com"
+    ]
   },
   {
     "url": "https://selectorshub.com/xpath-practice-page/",
     "category": "DOM and shadow DOM practice",
     "permission_source": "https://selectorshub.com/xpath-practice-page/",
     "permission_basis": "The operator labels this page as a practice exercise and invites automation of its controls.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://cdn.tailwindcss.com",
+      "https://code.tidio.co",
+      "https://fonts.googleapis.com",
+      "https://s.w.org",
+      "https://use.fontawesome.com"
+    ]
   },
   {
     "url": "https://play1.automationcamp.ir/",
     "category": "Interactive test practice",
     "permission_source": "https://play1.automationcamp.ir/",
     "permission_basis": "The homepage invites use as a sample application for Selenium, Cypress and other automation tools.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://buttons.github.io",
+      "https://fonts.googleapis.com"
+    ]
   },
   {
     "url": "https://automationintesting.online/",
     "category": "Next.js booking demo",
     "permission_source": "https://github.com/mwinteringham/restful-booker-platform",
     "permission_basis": "The operator publishes the booking demo platform for training and automation practice.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://c.tile.openstreetmap.org",
+      "https://cdn.jsdelivr.net",
+      "https://cdnjs.cloudflare.com",
+      "https://maxcdn.bootstrapcdn.com"
+    ]
   }
 ]
