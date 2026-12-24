@@ -7,6 +7,12 @@ on:
         description: Git ref to debug
         required: false
         default: main
+  push:
+    paths:
+      - 'deploy/check_dynamic_timeout.py'
+      - 'deploy/dynamic-test.yaml'
+      - 'deploy/egress-proxy.yaml'
+      - '.github/workflows/debug-dynamic-timeout.yml'
 
 permissions:
   contents: read
@@ -45,17 +51,25 @@ jobs:
 
       - name: Generate dynamic fixture TLS material
         run: |
-          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
-            -subj '/CN=Local MIRROR CI' \
-            -addext 'subjectAltName=DNS:dns.google,DNS:catalog.mirror-test.example' \
-            -keyout "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" \
+          MIRROR_DYNAMIC_FIXTURE_TLS="$RUNNER_TEMP/mirror-dynamic-tls"
+          rm -rf "$MIRROR_DYNAMIC_FIXTURE_TLS"
+          mkdir -p "$MIRROR_DYNAMIC_FIXTURE_TLS"
+          chmod 700 "$MIRROR_DYNAMIC_FIXTURE_TLS"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \\
+            -subj '/CN=Local MIRROR CI' \\
+            -addext 'subjectAltName=DNS:dns.google,DNS:catalog.mirror-test.example' \\
+            -keyout "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" \\
             -out "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
-          chmod 0444 "$MIRROR_DYNAMIC_FIXTURE_TLS/"*.pem
+          chmod 0400 "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem"
+          chmod 0444 "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
           touch "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
           chmod 0666 "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
           echo "MIRROR_DYNAMIC_FIXTURE_TLS=$MIRROR_DYNAMIC_FIXTURE_TLS" >> "$GITHUB_ENV"
           test -d "$MIRROR_DYNAMIC_FIXTURE_TLS"
+          test -s "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem"
           test -s "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
+          test -w "$MIRROR_DYNAMIC_FIXTURE_TLS"
+
 
       - name: Validate Docker Compose configuration
         run: docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml config
@@ -65,14 +79,8 @@ jobs:
 
       - name: Reproduce failing step with diagnostics
         run: |
-          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
-            -subj '/CN=Local MIRROR CI' \
-            -addext 'subjectAltName=DNS:dns.google,DNS:catalog.mirror-test.example' \
-            -keyout "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" \
-            -out "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
-          chmod 0444 "$MIRROR_DYNAMIC_FIXTURE_TLS/"*.pem
-          touch "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
-          chmod 0666 "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
+          MIRROR_DYNAMIC_FIXTURE_TLS="${MIRROR_DYNAMIC_FIXTURE_TLS:-$RUNNER_TEMP/mirror-dynamic-tls}"
+          test -d "$MIRROR_DYNAMIC_FIXTURE_TLS"
           stack=(docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml)
           "${stack[@]}" up -d --wait --wait-timeout 120 --pull never --no-build
           set +e
@@ -83,6 +91,7 @@ jobs:
           "${stack[@]}" logs --tail=200 scanner egress-proxy dynamic-fixture > "$RUNNER_TEMP/dynamic-logs.txt" 2>&1 || true
           exit $status
         continue-on-error: true
+
 
       - name: Upload diagnostics
         if: always()
