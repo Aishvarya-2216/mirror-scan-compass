@@ -2,7 +2,7 @@
 
 **Verdict: FAIL (not yet production-ready for unauthenticated Clerk-dependent live sites).** Controlled 150-scan and CI suites are green; the remaining FAIL is the strict live cohort blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502.
 
-**Verified branch:** `fix/four-ci-failures` · **PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/30 · **Latest commit:** `c93154440ac3b1f8d5662cbcbbb68c1485cd6d90`
+**Verified branch:** `fix/four-ci-failures` · **PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/30 · **Latest commit:** `5cfd2df89965fd88cce5697e9ceff0f594f400b5` — all push CI checks green; the manual live benchmark job remains failed only on the Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502.
 
 ## Acceptance Criteria Status
 

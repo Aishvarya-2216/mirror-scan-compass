@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-24
 **Active branch:** `fix/four-ci-failures`
 **Open PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/30
-**Latest pushed commit:** `c93154440ac3b1f8d5662cbcbbb68c1485cd6d90` (preceded by `5bad702`, `dbaa2f7`, `d34c154`)
+**Latest pushed commit:** `5cfd2df89965fd88cce5697e9ceff0f594f400b5` (preceded by `70c8736`, `f11b33e`, `c931544`, `5bad702`, `dbaa2f7`, `d34c154`)
 
 ## Resume Point
 
@@ -62,3 +62,4 @@
 - Crawl budget: page-aware extra (2s per extra page, 20s cap), wired into crawl/regression; `test_single_approval_and_pinned_address` passes with the 8-page budget; `test_deadline_and_scan_slot_cover_later_pages` passes with `max_pages=4`, 25s wait, 504 cleanup. Combined deterministic suite: 57 passed.
 - Manifest fix: removed `cdn.clerk.com` (NXDOMAIN on Google/Cloudflare DNS; Clerk docs use the frontend-API origin) from `deploy/benchmark/authorized-compatibility.json` in `c931544`.
 - PR #30 CI: all unit/security/deployment/controlled checks green; the manual live benchmark job remains failed only on the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502. Public-practice aggregate gate fails (4/72 complete) because the workflow uploads shards without enforcing it; the 60 policy_restricted cases are `approval_required`/site limits, not scanner timeouts.
+- Final CI on `5cfd2df`: all push CI checks green (`Frontend tests and build`, `Backend tests`, `Controlled website compatibility`, `Private Linux deployment`, `Semgrep`, `Trivy`, `Gitleaks`, `pip-audit`, `build`). The mobile deployment flake was fixed by waiting up to 120s for the Add website button to enable.
