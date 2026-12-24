@@ -137,7 +137,7 @@ async def observe(
             response = await page.goto(
                 navigation, wait_until="commit" if after_commit else "load",
             )
-        if status_holder is not None:
+        if status_holder is not None and response is not None:
             status_holder[0] = response.status
     except BrowserError as exc:
         if network.navigation_error:

@@ -1,5 +1,5 @@
 anyio==4.16.0
-dnspython==2.8.0
+dnspython==2.9.2
 fastapi==0.167.0
 httpx==0.29.0
 playwright==1.66.0
