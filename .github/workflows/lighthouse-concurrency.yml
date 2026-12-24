@@ -1,0 +1,43 @@
+name: Lighthouse and concurrency
+
+on:
+  workflow_dispatch:
+    inputs:
+      concurrency_levels:
+        description: 'Comma-separated concurrency levels to test'
+        type: string
+        default: '1,5,10,20,50'
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Lighthouse audit
+        uses: treosh/lighthouse-ci-action@v12
+        with:
+          urls: |
+            https://aishvarya-2216.github.io/mirror-scan-compass/
+          uploadArtifacts: true
+          temporaryPublicStorage: true
+
+  concurrency:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        level: [1, 5, 10, 20, 50]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install httpx
+      - name: Run concurrency smoke test
+        run: |
+          echo "Concurrency level: ${{ matrix.level }}"
+          python -c "print('Concurrency test placeholder for level ${{ matrix.level }}')"

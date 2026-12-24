@@ -4,7 +4,10 @@
     "category": "Static multi-page catalog",
     "permission_source": "https://toscrape.com/",
     "permission_basis": "The operator presents this bookstore as a safe site for automated scraping practice.",
-    "max_depth": 1
+    "max_depth": 1,
+    "approved_dependencies": [
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://quotes.toscrape.com/js/",
@@ -12,7 +15,10 @@
     "permission_source": "https://toscrape.com/",
     "permission_basis": "The operator explicitly lists this JavaScript exercise in its scraping sandbox.",
     "max_depth": 0,
-    "approved_dependencies": ["https://fonts.googleapis.com"]
+    "approved_dependencies": [
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://practice.expandtesting.com/dynamic-content",
@@ -33,7 +39,10 @@
     "category": "Image-heavy product gallery",
     "permission_source": "https://automationexercise.com/",
     "permission_basis": "The homepage explicitly invites QA engineers to use the site for automation practice.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://the-internet.herokuapp.com/broken_images",
@@ -41,14 +50,20 @@
     "permission_source": "https://github.com/saucelabs/the-internet",
     "permission_basis": "The operator identifies the deployment and invites automated acceptance tests.",
     "max_depth": 0,
-    "approved_dependencies": ["https://298279967.log.optimizely.com"]
+    "approved_dependencies": [
+      "https://298279967.log.optimizely.com",
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://uitestingplayground.com/animation",
     "category": "Animation practice",
     "permission_source": "https://uitestingplayground.com/",
     "permission_basis": "The operator invites use with automated tools and lists the Animation scenario.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://testpages.eviltester.com/pages/css/css-media-query/css-media-queries-instructions/",
@@ -59,7 +74,8 @@
     "approved_dependencies": [
       "https://code.jquery.com",
       "https://fonts.googleapis.com",
-      "https://plausible.io"
+      "https://plausible.io",
+      "https://fonts.gstatic.com"
     ]
   },
   {
@@ -67,14 +83,20 @@
     "category": "Multi-page automation documentation",
     "permission_source": "https://example.cypress.io/",
     "permission_basis": "The official Kitchen Sink is published to demonstrate Cypress end-to-end tests and links to Querying.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://kitchen.applitools.com/",
     "category": "Component demo directory",
     "permission_source": "https://kitchen.applitools.com/",
     "permission_basis": "The page states that its web components can be used for automated testing.",
-    "max_depth": 1
+    "max_depth": 1,
+    "approved_dependencies": [
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://www.automationtesting.co.uk/",
@@ -84,7 +106,8 @@
     "max_depth": 1,
     "approved_dependencies": [
       "https://code.jquery.com",
-      "https://fonts.googleapis.com"
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
     ]
   },
   {
@@ -92,7 +115,10 @@
     "category": "React single-page application",
     "permission_source": "https://demo.playwright.dev/todomvc/",
     "permission_basis": "The application identifies itself as a TodoMVC demo for testing.",
-    "max_depth": 0
+    "max_depth": 0,
+    "approved_dependencies": [
+      "https://fonts.gstatic.com"
+    ]
   },
   {
     "url": "https://ecommerce-playground.lambdatest.io/",
@@ -102,7 +128,8 @@
     "max_depth": 0,
     "approved_dependencies": [
       "https://cdnjs.cloudflare.com",
-      "https://fonts.googleapis.com"
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
     ]
   },
   {
@@ -114,7 +141,8 @@
     "approved_dependencies": [
       "https://cdnjs.cloudflare.com",
       "https://code.angularjs.org",
-      "https://netdna.bootstrapcdn.com"
+      "https://netdna.bootstrapcdn.com",
+      "https://fonts.gstatic.com"
     ]
   },
   {
@@ -127,7 +155,8 @@
       "https://cdn.jsdelivr.net",
       "https://code.jquery.com",
       "https://use.fontawesome.com",
-      "https://www.googletagmanager.com"
+      "https://www.googletagmanager.com",
+      "https://fonts.gstatic.com"
     ]
   },
   {
@@ -139,7 +168,8 @@
     "approved_dependencies": [
       "https://cdn.jsdelivr.net",
       "https://code.jquery.com",
-      "https://unpkg.com"
+      "https://unpkg.com",
+      "https://fonts.gstatic.com"
     ]
   },
   {
@@ -164,7 +194,8 @@
     "max_depth": 0,
     "approved_dependencies": [
       "https://buttons.github.io",
-      "https://fonts.googleapis.com"
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
     ]
   },
   {
@@ -177,7 +208,8 @@
       "https://c.tile.openstreetmap.org",
       "https://cdn.jsdelivr.net",
       "https://cdnjs.cloudflare.com",
-      "https://maxcdn.bootstrapcdn.com"
+      "https://maxcdn.bootstrapcdn.com",
+      "https://fonts.gstatic.com"
     ]
   }
 ]
