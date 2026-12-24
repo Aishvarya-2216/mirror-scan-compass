@@ -411,3 +411,73 @@ async def test_white_text_on_dark_gradient_is_still_visible_content():
     finally:
         await asyncio.to_thread(server.shutdown)
         server.server_close()
+
+
+@pytest.mark.anyio
+async def test_slow_parser_blocking_head_script_handles_null_body():
+    class SlowParserSite(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/slow-parser.js":
+                time.sleep(0.9)
+                payload = b"window.parserLoaded = true;"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            payload = (
+                b"<!doctype html><html lang=en><head><meta charset=utf-8>"
+                b"<title>Slow Parser</title><script src='/slow-parser.js'></script></head>"
+                b"<body><main><h1>Parser Ready</h1><p>Rendered after head script.</p></main></body></html>"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowParserSite)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        target = Target(httpx.URL(f"http://127.0.0.1:{server.server_port}/"), IPv4Address("127.0.0.1"))
+        async with browser_session(target) as browser, open_page(browser, target, Budget(request_limit=40)) as (page, net):
+            await page.goto(str(target.url), wait_until="commit")
+            rendering = await observe_rendering(page, net, 8_000)
+            assert rendering.status == "settled"
+            assert rendering.content_visible is True
+            assert rendering.timed_out is False
+    finally:
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()
+
+
+@pytest.mark.anyio
+async def test_empty_http_403_stops_early_without_timeout():
+    class EmptyForbiddenSite(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(403)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), EmptyForbiddenSite)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        target = Target(httpx.URL(f"http://127.0.0.1:{server.server_port}/"), IPv4Address("127.0.0.1"))
+        async with browser_session(target) as browser, open_page(browser, target, Budget(request_limit=40)) as (page, net):
+            await page.goto(str(target.url), wait_until="load")
+            rendering = await observe_rendering(page, net, 12_000, status_code=403)
+            assert rendering.timed_out is False
+            assert rendering.status == "incomplete"
+            assert rendering.disposition == "policy_restricted"
+            assert rendering.waited_ms < 2_500
+    finally:
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()

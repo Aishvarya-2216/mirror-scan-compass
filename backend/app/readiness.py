@@ -68,6 +68,7 @@ READINESS_SCRIPT = r"""
         return 'rgb(255, 255, 255)';
     };
     const paintedText = (element) => {
+        if (!element || element.nodeType !== 1) return false;
         const style = getComputedStyle(element);
         if (parseAlpha(style.color) <= 0) return false;
         const bg = effectiveBackground(element);
@@ -88,7 +89,7 @@ READINESS_SCRIPT = r"""
         .map(node => node.textContent.trim()).join(' ').slice(0, 512);
     const chromeIsPresent = !surface && Boolean(body?.querySelector(pageChrome));
     const directPainted = directCopy && contentRoot ? paintedText(contentRoot) : false;
-    const rawContentCopy = visibleCopy || (directPainted ? directCopy : '') || (!surface && !chromeIsPresent && paintedText(contentRoot || body) ? text.slice(0, 512) : '');
+    const rawContentCopy = visibleCopy || (directPainted ? directCopy : '') || (!surface && !chromeIsPresent && text && paintedText(contentRoot || body) ? text.slice(0, 512) : '');
     const contentCopy = rawContentCopy;
     const fcpEntry = performance.getEntriesByName('first-contentful-paint')[0];
     const hasFcp = Boolean(fcpEntry && fcpEntry.startTime > 0);
@@ -200,6 +201,7 @@ async def observe_rendering(
     dep_blocked_stable_since: float | None = None
     auth_blocked_early_stop = False
     critical_dep_early_stop = False
+    access_denied_early_stop = False
     background_activity_stopped = False
     sample: ReadinessSample = {
         "loading": False, "content": False, "content_kind": "none", "large_animated_surface": False, "parsing": True, "fontsPending": False,
@@ -288,6 +290,17 @@ async def observe_rendering(
                         break
                 else:
                     dep_blocked_stable_since = None
+                # Empty HTTP 401/403/407/429 responses have no application body to wait for.
+                if (
+                    status_code in {401, 403, 407, 429}
+                    and not sample["parsing"]
+                    and not sample["content"]
+                    and not sample["loading"]
+                    and not network.blocking_in_flight
+                    and (now - max(started, network.last_activity)) >= QUIET_SECONDS
+                ):
+                    access_denied_early_stop = True
+                    break
                 if (
                     sample["content"] and not sample["loading"] and not sample["parsing"]
                     and not sample["fontsPending"] and not network.blocking_in_flight
@@ -328,6 +341,8 @@ async def observe_rendering(
             "Critical stylesheet or script dependencies were blocked pending origin approval. "
             "Stopped waiting early instead of exhausting the readiness window."
         )
+    if access_denied_early_stop:
+        reasons.append(f"The server returned an empty HTTP {status_code} response.")
     if background_activity_stopped:
         reasons.append(
             "Persistent realtime transport activity remained active or blocked after visible content stabilized."
@@ -350,13 +365,16 @@ async def observe_rendering(
         reasons.append("The page did not reach a quiet render window before capture.")
     if sample["loadEvent"] is None and not background_activity_stopped:
         reasons.append("The browser load event had not completed by the readiness check.")
-    early_stop = auth_blocked_early_stop or critical_dep_early_stop
+    early_stop = auth_blocked_early_stop or critical_dep_early_stop or access_denied_early_stop
     partial_auth_blocked = bool(auth_blocked_early_stop and sample["content"] and not sample["loading"])
     return Rendering(
         status="partial" if partial_auth_blocked else ("incomplete" if quiet_ms is None else "partial" if reasons else "settled"),
         timed_out=quiet_ms is None and not early_stop and not sample["access_challenge"] and not sample.get("authentication_required"),
         disposition=(
-            "authentication_required" if sample.get("authentication_required") else
+            "authentication_required" if (
+                sample.get("authentication_required")
+                or (access_denied_early_stop and status_code == 401)
+            ) else
             "policy_restricted" if (
                 sample["access_challenge"]
                 or early_stop

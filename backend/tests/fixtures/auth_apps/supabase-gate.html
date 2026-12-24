@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><title>Supabase App</title>
+<script>
+window.addEventListener('load', () => {
+    setTimeout(() => {
+        // Supabase initialized, no session → shows sign-in
+        document.querySelector('main').innerHTML = '<h1>Sign in</h1><p>Sign in with Supabase to access this app.</p><input type="password">';
+    }, 200);
+});
+</script>
+</head>
+<body><main><h1>Loading your session...</h1></main>
+<script src="https://project.supabase.co/..."></script>
+</body></html>
