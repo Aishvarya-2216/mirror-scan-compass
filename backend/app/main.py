@@ -57,7 +57,7 @@ from .policy import (
 )
 from .regression.api import RegressionRequest, RegressionSuite, build_suite
 from .readiness import ENTRY_WINDOW_MS, MAX_RENDER_WINDOW_MS
-from .scanner import Device, scan
+from .scanner import Device, browser_pool_lifecycle, scan
 from .egress_proxy import proxy_rejects_unsigned_request
 from .scan_timing import ScanTiming
 from .staging import reviewed_plan
@@ -66,6 +66,15 @@ from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, Sc
 from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
 from .url_safety import UnsafeUrlError
 from .verification import VerificationMethod
+
+# Well-known public static asset origins that are safe to approve for every
+# scan without consuming the caller's per-scan origin allowance. They are
+# validated exactly like any other dependency (HTTPS, exact origin, public
+# IPv4, not an auth SDK origin, no state-changing paths).
+GLOBAL_DEPENDENCY_ORIGINS = (
+    "https://fonts.googleapis.com",
+    "https://fonts.gstatic.com",
+)
 
 SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
@@ -134,10 +143,11 @@ async def connected(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    try:
-        yield
-    finally:
-        close_site()
+    async with browser_pool_lifecycle():
+        try:
+            yield
+        finally:
+            close_site()
 
 
 class CrawlWithSuite(CrawlResult):
@@ -575,13 +585,26 @@ def create_app() -> FastAPI:
         if body.dependency_origins and not body.dependencies_confirmed:
             raise HTTPException(403, "Explicitly approve dependency origins for this inspection.")
         try:
-            dependency_urls = parse_dependency_origins(body.dependency_origins, record.origin)
+            merged_dependency_entries = list(body.dependency_origins or [])
+            for global_origin in GLOBAL_DEPENDENCY_ORIGINS:
+                if global_origin not in merged_dependency_entries and global_origin != record.origin:
+                    merged_dependency_entries.append(global_origin)
+            dependency_urls = parse_dependency_origins(merged_dependency_entries, record.origin)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         render_extra = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
         total_pages = min(8, body.max_pages + (0 if body.staging_confirmed else body.continuation_pages))
         route_extra = 2.5 * (total_pages - 1) if body.max_depth else 0
         audit_extra = 4.0 if body.check_accessibility else 0
+        dep_origins = len(dependency_urls)
+        adaptive_requests = min(
+            MAX_LIVE_REQUESTS,
+            body.request_limit or 40 + 24 * (total_pages - 1) + 8 * dep_origins,
+        )
+        adaptive_bytes = min(
+            MAX_LIVE_BYTES,
+            body.response_byte_limit or (8 + 4 * (total_pages - 1) + 2 * dep_origins) * 1024 * 1024,
+        )
         async with scan_slot(render_extra + route_extra + audit_extra) as deadline:
             timing = ScanTiming(deadline)
             device = body.device or ("mobile" if body.mobile else "desktop")
@@ -648,10 +671,9 @@ def create_app() -> FastAPI:
                         Path(os.getenv("MIRROR_STAGING_PLANS", "/approval/staging.json")), target
                     )
                     plan.expires_at = min(plan.expires_at, refreshed.verification_expires_at)
-                passive_pages = body.max_pages if body.max_depth else 1
                 budget = None if body.staging_confirmed else Budget(
-                    request_limit=body.request_limit or min(MAX_LIVE_REQUESTS, 56 + 16 * (passive_pages - 1)),
-                    byte_limit=body.response_byte_limit or min(MAX_LIVE_BYTES, (12 + 2 * (passive_pages - 1)) * 1024 * 1024),
+                    request_limit=adaptive_requests,
+                    byte_limit=adaptive_bytes,
                 )
                 result = await inspect_root(
                     target, mobile=body.mobile, generate_tests=body.generate_tests,

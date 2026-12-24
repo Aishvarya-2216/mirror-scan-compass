@@ -1,0 +1,53 @@
+name: Lighthouse and concurrency
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Lighthouse audit
+        uses: treosh/lighthouse-ci-action@v12
+        with:
+          urls: |
+            https://aishvarya-2216.github.io/mirror-scan-compass/
+          uploadArtifacts: true
+          temporaryPublicStorage: true
+
+  load-test:
+    name: Chromium concurrency ${{ matrix.level }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [1, 5, 10, 20, 50]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install scanner dependencies and Chromium
+        run: |
+          python -m pip install --requirement backend/requirements-cloud.txt
+          python -m playwright install --with-deps chromium
+      - name: Run concurrent scans against the local fixture
+        env:
+          PYTHONPATH: backend
+        run: |
+          python deploy/benchmark/concurrency.py \
+            --level "${{ matrix.level }}" \
+            --output "$RUNNER_TEMP/concurrency-${{ matrix.level }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: concurrency-${{ matrix.level }}
+          path: ${{ runner.temp }}/concurrency-${{ matrix.level }}.json
+          if-no-files-found: ignore

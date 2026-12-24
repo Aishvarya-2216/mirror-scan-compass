@@ -15,6 +15,7 @@ from playwright.async_api import (
     Browser,
     CDPSession,
     Page,
+    Playwright,
     Request,
     Response,
     ViewportSize,
@@ -199,35 +200,106 @@ async def observe(
     )
 
 
-@asynccontextmanager
-async def browser_session(target: Target, *, timing: ScanTiming | None = None) -> AsyncIterator[Browser]:
-    # Cancellation during driver bootstrap used to abandon the initialization
-    # task before __aenter__ could register cleanup. Finish the hand-off first.
+async def start_playwright(timing: ScanTiming | None) -> Playwright:
     startup = asyncio.create_task(async_playwright().start())
     try:
         async with timing.stage("playwright_start", limit=4) if timing else nullcontext():
-            playwright = await asyncio.shield(startup)
+            return await asyncio.shield(startup)
     except (asyncio.CancelledError, TimeoutError):
         with CancelScope(shield=True):
             driver = await startup
             await driver.stop()
         raise
+
+
+async def launch_browser(
+    playwright: Playwright, target: Target, timing: ScanTiming | None,
+) -> Browser:
+    async with timing.stage("browser_launch", limit=4) if timing else nullcontext():
+        return await playwright.chromium.launch(
+            headless=True,
+            # Only the explicitly enabled, trusted development fixture can
+            # run on machines without Chromium's process sandbox.
+            chromium_sandbox=os.getenv("MIRROR_CLOUD") == "1" or not target.address.is_loopback,
+            # Do not inherit service credentials into the browser process.
+            env={key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR") if key in os.environ},
+            proxy={"server": "http://offline.invalid:80", "bypass": "<-loopback>"},
+            args=[
+                "--host-resolver-rules=MAP * ~NOTFOUND",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--disable-quic",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--disable-sync",
+            ],
+        )
+
+
+class BrowserPool:
+    """Reuse Chromium processes while keeping browser contexts isolated."""
+
+    def __init__(self) -> None:
+        self._playwright: Playwright | None = None
+        self._browsers: dict[bool, Browser] = {}
+        self._lock = asyncio.Lock()
+        self._closed = False
+
+    async def get(self, target: Target, timing: ScanTiming | None) -> Browser:
+        sandbox = os.getenv("MIRROR_CLOUD") == "1" or not target.address.is_loopback
+        async with self._lock:
+            if self._closed:
+                raise RuntimeError("The browser pool is closed.")
+            browser = self._browsers.get(sandbox)
+            if browser is not None and browser.is_connected():
+                return browser
+            if self._playwright is None:
+                self._playwright = await start_playwright(timing)
+            browser = await launch_browser(self._playwright, target, timing)
+            self._browsers[sandbox] = browser
+            return browser
+
+    async def close(self) -> None:
+        async with self._lock:
+            self._closed = True
+            browsers, self._browsers = tuple(self._browsers.values()), {}
+            playwright, self._playwright = self._playwright, None
+        async with AsyncExitStack() as stack:
+            if playwright is not None:
+                stack.push_async_callback(playwright.stop)
+            for browser in browsers:
+                stack.push_async_callback(browser.close)
+
+
+_browser_pool: BrowserPool | None = None
+
+
+@asynccontextmanager
+async def browser_pool_lifecycle() -> AsyncIterator[None]:
+    """Enable shared browser processes for the application lifespan."""
+    global _browser_pool
+    if _browser_pool is not None:
+        raise RuntimeError("A browser pool is already active.")
+    pool = BrowserPool()
+    _browser_pool = pool
     try:
-        async with timing.stage("browser_launch", limit=4) if timing else nullcontext():
-            browser = await playwright.chromium.launch(
-                headless=True,
-                # Only the explicitly enabled, trusted development fixture can
-                # run on machines without Chromium's process sandbox.
-                chromium_sandbox=os.getenv("MIRROR_CLOUD") == "1" or not target.address.is_loopback,
-                # Do not inherit service credentials into the browser process.
-                env={key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR") if key in os.environ},
-                proxy={"server": "http://offline.invalid:80", "bypass": "<-loopback>"},
-                args=[
-                    "--host-resolver-rules=MAP * ~NOTFOUND",
-                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                    "--disable-quic",
-                ],
-            )
+        yield
+    finally:
+        _browser_pool = None
+        with CancelScope(shield=True):
+            await pool.close()
+
+
+@asynccontextmanager
+async def browser_session(target: Target, *, timing: ScanTiming | None = None) -> AsyncIterator[Browser]:
+    if _browser_pool is not None:
+        yield await _browser_pool.get(target, timing)
+        return
+
+    # Cancellation during driver bootstrap used to abandon the initialization
+    # task before __aenter__ could register cleanup. Finish the hand-off first.
+    playwright = await start_playwright(timing)
+    try:
+        browser = await launch_browser(playwright, target, timing)
         # Each context manager closes its resource, including on cancellation.
         try:
             yield browser

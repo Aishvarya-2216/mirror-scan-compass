@@ -42,12 +42,17 @@ sudo tailscale serve status
 
 ## Optional Isolated Clerk Development Bootstrap
 
-Only for an **ownership-verified** registration using an isolated **Development** Clerk instance (`.clerk.accounts.dev`) with synthetic data:
+Use this only for an **ownership-verified** registration and an isolated **Development** Clerk instance (`.clerk.accounts.dev`) containing synthetic data:
 
-1. Provision `/state/test-sessions/<32-hex-site-id>.json` (`chmod 0600`, expiry ≤ 1 hour).
-2. Provision `/state/test-sessions/<32-hex-site-id>.clerk.json` (`chmod 0600`, `enabled: true`, exact HTTPS `registered_site_origin`, exact `isolated_frontend_api_origin` ending in `.clerk.accounts.dev`, expiry ≤ 1 hour, exact `allowed_followup_get_paths`).
-3. Approve the exact `.clerk.accounts.dev` origin in `dependency_origins` for that scan.
-4. Remove both files and revoke the test session immediately after validation.
+1. In the Clerk Dashboard, create a separate Development instance for each site (ExpenseAI, SenTinal, and SplitSetGo). Do not select or reuse a Production instance, and use only synthetic test data.
+2. In each instance, configure the exact registered site origin as an allowed/authorized origin. From **API Keys**, record the instance's Frontend API URL; it must be the exact HTTPS `.clerk.accounts.dev` origin. Do not use or export a Clerk secret key.
+3. In MIRROR, register and ownership-verify the site. Record its 32-character site ID and exact HTTPS origin.
+4. On the scanner host, provision `/state/test-sessions/<site-id>.json` with the operator-approved session cookies and reviewed paths. Set `expires_at` to no more than one hour ahead and permissions to `0600`.
+5. Provision `/state/test-sessions/<site-id>.clerk.json` with `enabled: true`, the exact `registered_site_origin`, exact `isolated_frontend_api_origin`, an `authorization_expires_at` no more than one hour ahead, and only the exact paths in `allowed_followup_get_paths` (normally `["/v1/client"]`). Set permissions to `0600`. The file is a narrow one-use authorization, not a Clerk API credential.
+6. For the authenticated inspection, explicitly approve that exact Frontend API origin in `dependency_origins`, set `dependencies_confirmed: true`, and confirm browser-session permission. Do not add wildcard origins.
+7. Remove both files and revoke the test session immediately after validation.
+
+**GitHub Actions secrets:** none are needed for this setup. The current benchmark workflows do not run authenticated Clerk scans; the private session-cookie file is provisioned on the scanner host and must not be uploaded as an Actions artifact or stored in the repository. Do not send cookies, tokens, or secret keys in chat, issues, or workflow inputs.
 
 ## Rollback
 

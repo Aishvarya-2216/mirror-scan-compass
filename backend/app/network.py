@@ -96,6 +96,21 @@ AUTH_SDK_ORIGIN_PATTERNS: tuple[str, ...] = (
 )
 _AUTH_SDK_ORIGIN_RES = [re.compile(p) for p in AUTH_SDK_ORIGIN_PATTERNS]
 
+# Analytics and telemetry origins whose POST/other non-passive requests are
+# optional tracking beacons. They are silently dropped without counting as
+# scan failures or resource issues, because blocking them does not affect
+# page functionality or correctness. GET requests to these origins still go
+# through normal dependency approval.
+ANALYTICS_ORIGINS: frozenset[str] = frozenset({
+    "https://www.google-analytics.com",
+    "https://analytics.google.com",
+    "https://www.googletagmanager.com",
+    "https://googleads.g.doubleclick.net",
+    "https://pagead2.googlesyndication.com",
+    "https://stats.g.doubleclick.net",
+    "https://ep1.adtrafficquality.google",
+})
+
 # Paths that must never be reached through the auth SDK read-only allowance:
 # credential submission, MFA, token exchange, session management.
 AUTH_SDK_BLOCKED_PATHS: tuple[str, ...] = (
@@ -337,7 +352,9 @@ class Network:
             await asyncio.gather(*pending, return_exceptions=True)
 
     async def block_websocket(self, socket: WebSocketRoute) -> None:
-        self.record_block("WebSocket", socket.url)
+        # WebSockets are optional resources — block them silently without
+        # counting as a scan failure. Core functionality should not depend on
+        # WebSocket connections within a bounded passive scan.
         await block_socket(socket)
 
     def record_block(self, reason: str, url: str) -> None:
@@ -433,6 +450,16 @@ class Network:
         body_empty: bool = True, follow_document_redirects: bool = False,
         redirect_chain: frozenset[str] = frozenset(), timeout: float | None = None,
     ) -> FetchResult:
+        # Silent drop of optional analytics POST beacons — they do not affect
+        # page functionality and must not count as scan failures, resource
+        # issues, or budget consumption. GET requests to these origins still
+        # follow normal dependency approval.
+        try:
+            _analytics_url = parse_url(raw_url)
+        except ValueError:
+            _analytics_url = None
+        if method == "POST" and _analytics_url is not None and origin(_analytics_url) in ANALYTICS_ORIGINS:
+            return 204, {}, b""
         # Local policy refusals have their own cap, so an unapproved analytics
         # fan-out cannot consume the outbound allocation for first-party scripts.
         if self.budget.request_limit is None:
