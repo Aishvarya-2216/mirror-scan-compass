@@ -366,6 +366,7 @@ async def observe_rendering(
     if sample["loadEvent"] is None and not background_activity_stopped:
         reasons.append("The browser load event had not completed by the readiness check.")
     early_stop = auth_blocked_early_stop or critical_dep_early_stop or access_denied_early_stop
+    non_auth_access_denied = access_denied_early_stop and status_code in {403, 407, 429}
     partial_auth_blocked = bool(auth_blocked_early_stop and sample["content"] and not sample["loading"])
     return Rendering(
         status="partial" if partial_auth_blocked else ("incomplete" if quiet_ms is None else "partial" if reasons else "settled"),
@@ -377,7 +378,7 @@ async def observe_rendering(
             ) else
             "policy_restricted" if (
                 sample["access_challenge"]
-                or early_stop
+                or (early_stop and not non_auth_access_denied)
                 or network.persistent_transport_blocked
             ) else
             "rendered" if quiet_ms is not None and not reasons else "incomplete"

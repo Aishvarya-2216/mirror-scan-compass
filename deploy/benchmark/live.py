@@ -114,6 +114,10 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False, co
                 "device": device, "max_pages": entry.get("max_pages", 4),
                 "max_depth": entry.get("max_depth", 1), "render_wait_ms": 12_000, "check_accessibility": True,
             }
+            if entry.get("browser_mode"):
+                settings["browser_mode"] = entry["browser_mode"]
+            if entry.get("browser_session_confirmed"):
+                settings["browser_session_confirmed"] = True
             if continuation_pages:
                 settings["continuation_pages"] = continuation_pages
             row["scan_settings"] = settings

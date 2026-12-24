@@ -28,7 +28,7 @@ def ratio(count, total):
 
 def policy_restricted(page):
     render = page["rendering"]
-    if render.get("disposition") == "policy_restricted" or page["http_status"] in (403, 407, 429):
+    if render.get("disposition") == "policy_restricted":
         return True
     typed = render.get("resource_evidence")
     if typed:

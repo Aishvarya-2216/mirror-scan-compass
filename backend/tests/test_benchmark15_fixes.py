@@ -381,6 +381,55 @@ def test_release_gate_evaluator_reports_metrics_and_affected_sites():
     assert "21060 ms" in report
 
 
+def _attempt(target, http_status, disposition, evidence=None):
+    return {
+        "target": target,
+        "repetition": 1,
+        "device": "desktop",
+        "api_status": 200,
+        "duration_ms": 1_000,
+        "observation": {
+            "coverage": {"complete": False, "settled_pages": 0, "visited_pages": 1},
+            "graph": {"nodes": [{"url": target}]},
+            "timings": [{"stage": "browser_close", "outcome": "ok"}],
+            "pages": [{
+                "url": target,
+                "route_url": target,
+                "http_status": http_status,
+                "rendering": {
+                    "status": "incomplete",
+                    "disposition": disposition,
+                    "content_visible": False,
+                    "resource_evidence": evidence or [],
+                },
+                "screenshot_captured": True,
+                "accessibility": "complete",
+                "failed_requests": [],
+            }],
+        },
+    }
+
+
+def test_bare_http_403_is_not_policy_restricted():
+    metrics = score([
+        _attempt("https://forbidden.example/", 403, "incomplete"),
+        _attempt(
+            "https://blocked-dependency.example/",
+            403,
+            "policy_restricted",
+            evidence=[{
+                "resource_type": "script",
+                "method": "GET",
+                "url": "https://cdn.example/app.js",
+                "kind": "approval_required",
+                "reason": "Cross-origin request blocked.",
+                "count": 1,
+            }],
+        ),
+    ])
+    assert metrics["attempt_statuses"] == {"incomplete": 1, "policy_restricted": 1}
+
+
 @pytest.mark.anyio
 async def test_white_text_on_dark_gradient_is_still_visible_content():
     class GradientHero(BaseHTTPRequestHandler):
@@ -456,10 +505,16 @@ async def test_slow_parser_blocking_head_script_handles_null_body():
 
 
 @pytest.mark.anyio
-async def test_empty_http_403_stops_early_without_timeout():
-    class EmptyForbiddenSite(BaseHTTPRequestHandler):
+@pytest.mark.parametrize(("status_code", "disposition"), [
+    (403, "incomplete"),
+    (407, "incomplete"),
+    (429, "incomplete"),
+    (401, "authentication_required"),
+])
+async def test_empty_access_denial_dispositions(status_code, disposition):
+    class EmptyDeniedSite(BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(403)
+            self.send_response(status_code)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -467,16 +522,16 @@ async def test_empty_http_403_stops_early_without_timeout():
         def log_message(self, *_):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), EmptyForbiddenSite)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), EmptyDeniedSite)
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         target = Target(httpx.URL(f"http://127.0.0.1:{server.server_port}/"), IPv4Address("127.0.0.1"))
         async with browser_session(target) as browser, open_page(browser, target, Budget(request_limit=40)) as (page, net):
             await page.goto(str(target.url), wait_until="load")
-            rendering = await observe_rendering(page, net, 12_000, status_code=403)
+            rendering = await observe_rendering(page, net, 12_000, status_code=status_code)
             assert rendering.timed_out is False
-            assert rendering.status == "incomplete"
-            assert rendering.disposition == "policy_restricted"
+            assert rendering.disposition == disposition
+            assert any(f"empty HTTP {status_code}" in reason for reason in rendering.reasons)
             assert rendering.waited_ms < 2_500
     finally:
         await asyncio.to_thread(server.shutdown)

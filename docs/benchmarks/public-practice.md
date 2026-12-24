@@ -4,6 +4,40 @@
 
 The baseline used Chromium in production Compose with the signed egress proxy. Scans were passive and serial within each shard, with at least 15 seconds between scans. The exact entry URLs, operator permission sources, and authorized page depths are in the manifest. The run used no accounts or additional dependency approvals.
 
+## Run #19 and Phase B3 pre-#20 update (2026-12-24)
+
+Run #19 (`51537933417`, `c931544`) completed all 72 attempts: 4 complete, 60 `policy_restricted`, 4 incomplete (`example.cypress.io` depth-0 scope), and 4 failed (`uitestingplayground.com/animation` 502). p95 was 10,723 ms, scanner-cgroup memory p95 was 357.8 MB, and API/page/operation timeouts were 0/0/0. The workflow uploads public shards but does not enforce the public release gate.
+
+Phase B3 made two substantive fixes before #20:
+
+- Target HTTP 403/407/429 responses with empty bodies are now classified as access denials/incomplete, not scanner `policy_restricted`; `score_live.policy_restricted` no longer treats a bare 403/407/429 as a policy block. `automationexercise.com/products` is therefore reclassified as a target access denial, not a scanner policy restriction.
+- The public manifest now explicitly approves observed static/public dependency origins for 12 entries (fonts, CDNs, jQuery, Bootstrap, Tailwind, the Optimizely logging origin, etc.) within the scanner's 5-origin cap, excluding auth SDK and state-changing endpoints. `live.py` now forwards optional `browser_mode`/`browser_session_confirmed` so ownership-verified isolated Clerk authenticated scans can be configured without changing the passive default.
+
+`deploy/benchmark/phase_b3_matrix.py` reproduces the per-target/per-route matrix from extracted `pp*/live.json` artifacts. The table below is the #19 snapshot; #20 must re-measure after these fixes. The 60 `policy_restricted` observations mix explicit approval refusals, scanner request/byte limits, non-passive POST refusals, persistent realtime transports, isolation blocks for extra navigations/frames, and the old 403 disposition; they are not all scanner defects. Remaining categories are documented in `KNOWN_LIMITATIONS.md`.
+
+| Host | #19 outcome | #19 cause | B3 action | Expected #20 |
+| --- | --- | --- | --- | --- |
+| books.toscrape.com | 4 policy_restricted | 4-page limit vs 104 discovered; last page hit scanner request/byte limit | No dependency added; page limit is configured scope | Still incomplete (page limit) |
+| quotes.toscrape.com/js/ | 4 policy_restricted | `fonts.googleapis.com` approval_required | Font origin approved | May complete |
+| practice.expandtesting.com/dynamic-content | 4 policy_restricted | CDN/jQuery/GTM/ads approvals, POST XHR refusal, persistent transport | Five static origins approved; POST/realtime policy unchanged | Still incomplete/policy for POST/realtime |
+| automationexercise.com/products | 4 policy_restricted | Empty target HTTP 403; old disposition/scorer conflation | Scanner/scorer reclassify as access denial/incomplete | Incomplete/target access denial |
+| the-internet.herokuapp.com/broken_images | 4 policy_restricted | Optimizely approval_required + expected 404 images | Optimizely logging origin approved | May complete; 404s remain target defects |
+| uitestingplayground.com/animation | 4 failed | Target 502 before HTTP response | None (external) | Still failed |
+| testpages.eviltester.com/... | 4 policy_restricted | jQuery/font/Plausible approvals | Three static origins approved | May complete |
+| example.cypress.io/commands/querying | 4 incomplete | `max_depth: 0` scope; 20 links discovered, 1 visited | None (configured scope) | Still incomplete (scope) |
+| kitchen.applitools.com/ | 4 policy_restricted | HTTP 429 + Vercel POST challenge refusal | None (anti-bot/rate limit) | Still policy_restricted |
+| www.automationtesting.co.uk/ | 4 policy_restricted | jQuery/font approvals; 4-page limit vs 21 discovered | Two static origins approved | Still incomplete (page limit) |
+| demo.playwright.dev/todomvc/ | 4 complete | No blockers | None | Complete |
+| ecommerce-playground.lambdatest.io/ | 4 policy_restricted | cdnj/font approvals + expected 404 images | Two static origins approved | May complete; 404s remain target defects |
+| www.globalsqa.com/.../SearchFilter/ | 4 policy_restricted | CDN/AngularJS/Bootstrap approvals | Three static origins approved | May complete |
+| www.qa-practice.com/elements/input/simple | 4 policy_restricted | GTM/jQuery/jsDelivr/FontAwesome approvals | Four static origins approved | May complete |
+| www.selenium.dev/selenium/web/web-form.html | 4 policy_restricted | jsDelivr/jQuery/unpkg approvals | Three static origins approved | May complete |
+| selectorshub.com/xpath-practice-page/ | 4 policy_restricted | Five CDN/font/Tidio/WordPress approvals + extra navigations/frames | Five static origins approved; isolation unchanged | May complete for entry; extra nav/frames remain blocked |
+| play1.automationcamp.ir/ | 4 policy_restricted | GitHub Pages/font approvals | Two static origins approved | May complete |
+| automationintesting.online/ | 4 policy_restricted | jsDelivr/CDNjs/Bootstrap/OpenStreetMap approvals | Four static origins approved | May complete |
+
+The historical table below is the earlier snapshot and is retained for comparison. Its linked `public-practice.json` is also that older snapshot; #20 will replace it with fresh measured artifacts.
+
 | Measure | All public attempts | Desktop | Mobile |
 | --- | ---: | ---: | ---: |
 | Strictly complete scans | 4/72 | 2/36 | 2/36 |
@@ -19,7 +53,7 @@ Among 88 visited HTTP 2xx pages, 84 had a visible-content signal and eight also 
 
 The independent HTTP checks covered 18 entry documents and four image resources. The two intentionally broken images each produced four matched positives. The audited URL-level precision, recall and F1 were each 100%, with 8 true positives, 76 observed true negatives and four unobserved negatives. This is a narrow document/resource audit. The first scoring pass incorrectly treated subresource errors as document errors on 12 attempts. The corrected scorer checks explicit document evidence and retains genuine resource errors separately. The strict readiness denominators remained unchanged.
 
-## Per-host result
+## Historical per-host result (older snapshot)
 
 | Host | Practice category | Strictly complete | Outcomes |
 | --- | --- | ---: | --- |
