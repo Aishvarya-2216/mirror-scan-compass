@@ -617,10 +617,8 @@ async def _inspect_page(
         preflight_started = asyncio.get_running_loop().time()
         if follow_redirects:
             try:
-                await asyncio.wait_for(
-                    network.prepare_document(),
-                    timeout=min(6.0, evidence.available()) if evidence is not None else 6.0,
-                )
+                async with timing.stage("document_fetch", limit=min(6, evidence.available())) if timing and evidence else nullcontext():
+                    await network.prepare_document()
                 if network.initial_response:
                     preflight_status = network.initial_response[0]
             except (TimeoutError, httpx.HTTPError, OSError):
