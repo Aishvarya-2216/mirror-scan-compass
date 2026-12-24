@@ -88,13 +88,15 @@ def catalog():
 def configure(tmp_path, monkeypatch, catalog):
     monkeypatch.setenv("MIRROR_DYNAMIC_EGRESS", "1")
     monkeypatch.setenv("MIRROR_DYNAMIC_STATE", str(tmp_path / "registry.db"))
+    monkeypatch.setattr(main, "GLOBAL_DEPENDENCY_ORIGINS", ())
+    original_approve = Policy.approve_dynamic
 
     async def approve(self, url, **kwargs):
         # Map the registered origin and the local SDK stub to the catalog.
         raw = str(origin(url))
         if raw == "http://catalog.example" or raw.startswith("http://127.0.0.1:"):
             return Target(catalog.copy_with(raw_path=url.raw_path), IPv4Address("127.0.0.1"))
-        return await Policy.approve_dynamic(self, url, **kwargs)
+        return await original_approve(self, url, **kwargs)
 
     monkeypatch.setattr(Policy, "approve_dynamic", approve)
 

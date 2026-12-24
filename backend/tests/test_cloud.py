@@ -189,8 +189,9 @@ async def test_inspect_is_passive(sites):
     assert not forbidden.hits and "/write" not in allowed.hits
     assert all(
         any(word in line for line in report.blocked)
-        for word in ["WebSocket", "Cross-origin", "redirects", "GET and HEAD"]
+        for word in ["Cross-origin", "redirects", "GET and HEAD"]
     )
+    assert not any("WebSocket" in line for line in report.blocked)
     assert report.limitations
     assert all(bug.verification == "suspected" for bug in report.findings)
 
