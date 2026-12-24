@@ -1,0 +1,65 @@
+name: Debug dynamic inspection deadlines
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to debug
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    name: Reproduce signed-proxy deadline failure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.inputs.ref || 'main' }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+
+      - name: Build private images
+        run: docker compose build web scanner
+
+      - name: Reproduce failing step with diagnostics
+        run: |
+          export MIRROR_DYNAMIC_FIXTURE_TLS="$RUNNER_TEMP/mirror-dynamic-tls"
+          mkdir -p "$MIRROR_DYNAMIC_FIXTURE_TLS"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+            -subj '/CN=Local MIRROR CI' \
+            -addext 'subjectAltName=DNS:dns.google,DNS:catalog.mirror-test.example' \
+            -keyout "$MIRROR_DYNAMIC_FIXTURE_TLS/key.pem" \
+            -out "$MIRROR_DYNAMIC_FIXTURE_TLS/cert.pem"
+          chmod 0444 "$MIRROR_DYNAMIC_FIXTURE_TLS/"*.pem
+          touch "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
+          chmod 0666 "$MIRROR_DYNAMIC_FIXTURE_TLS/verify.txt"
+          stack=(docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml)
+          "${stack[@]}" up -d --wait --wait-timeout 120 --pull never --no-build
+          set +e
+          "${stack[@]}" exec -T scanner python - < deploy/check_dynamic_timeout.py
+          status=$?
+          set -e
+          echo "check_dynamic_timeout exit=$status"
+          "${stack[@]}" logs --tail=200 scanner egress-proxy dynamic-fixture > "$RUNNER_TEMP/dynamic-logs.txt" 2>&1 || true
+          exit $status
+        continue-on-error: true
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynamic-timeout-diagnostics
+          path: ${{ runner.temp }}/dynamic-logs.txt
+          if-no-files-found: ignore
+
+      - name: Cleanup
+        if: always()
+        run: docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml down -v || true
