@@ -664,15 +664,15 @@ def create_app() -> FastAPI:
                         ),
                         return_exceptions=True,
                     )
-                    for dependency_url, result in zip(
+                    for dependency_url, dependency_result in zip(
                         automatic_dependency_urls, optional_results, strict=True
                     ):
-                        if isinstance(result, Blocked):
+                        if isinstance(dependency_result, Blocked):
                             unavailable_optional_origins.append(origin(dependency_url))
-                        elif isinstance(result, BaseException):
-                            raise result
+                        elif isinstance(dependency_result, BaseException):
+                            raise dependency_result
                         else:
-                            dependencies.extend(result)
+                            dependencies.extend(dependency_result)
                 refreshed = dynamic_registry.get_website(body.id, owner=dynamic_owner)
                 if refreshed.verification_status in {"revoked", "expired"}:
                     raise Blocked("Website registration was revoked or expired.")
