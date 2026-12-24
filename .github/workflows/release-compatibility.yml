@@ -29,10 +29,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: authorized-release-compatibility
-  cancel-in-progress: false
-
 jobs:
   live:
     if: inputs.owner_permission
