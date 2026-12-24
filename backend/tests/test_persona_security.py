@@ -151,9 +151,9 @@ async def test_navigation_uses_one_approval_and_original_pinned_address(
         approved.append(target)
         return target
 
-    async def trace_fetch(gateway, method, url):
+    async def trace_fetch(gateway, method, url, *args, **kwargs):
         addresses.append(gateway.target.address)
-        return await fetch(gateway, method, url)
+        return await fetch(gateway, method, url, *args, **kwargs)
 
     monkeypatch.setattr(Policy, "approve", trace_approval)
     monkeypatch.setattr(network.Network, "fetch", trace_fetch)

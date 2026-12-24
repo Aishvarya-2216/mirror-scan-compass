@@ -74,9 +74,10 @@ jobs:
           docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml" up -d --wait --wait-timeout 150 --pull never --no-build
       - name: Verify scope and run the authorized public checks
         env:
-          EXPANDED_PUBLIC: ${{ inputs.expanded_public }}
-          SHARD: ${{ matrix.shard }}
-          PUBLIC_TARGET: ${{ inputs.public_target }}
+           EXPANDED_PUBLIC: ${{ inputs.expanded_public }}
+           SHARD: ${{ matrix.shard }}
+           PUBLIC_TARGET: ${{ inputs.public_target }}
+           CONTINUATION_PAGES: ${{ inputs.continuation_pages || 0 }}
         run: |
           stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f "$ENGINE_DIR/compose.yaml" -f "$ENGINE_DIR/deploy/egress-proxy.yaml")
           "${stack[@]}" exec -T scanner python - < deploy/check_dynamic.py
@@ -93,9 +94,9 @@ jobs:
             else
               extra+=(--shard "$SHARD" --shards 5)
             fi
-          elif [[ "${{ matrix.phase }}" == candidate ]]; then
-            extra+=(--continue-limited --continuation-pages "${{ inputs.continuation_pages || 0 }}")
-          fi
+           elif [[ "$PHASE" == candidate ]]; then
+             extra+=(--continue-limited --continuation-pages "$CONTINUATION_PAGES")
+           fi
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < "$manifest"
           "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
           "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"

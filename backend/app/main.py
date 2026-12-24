@@ -71,6 +71,18 @@ SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
 MAX_BODY_BYTES = 4096
 DEMO_STARTS_PER_MINUTE = 12
+
+# Legacy crawlers get a page-aware, hard-capped deadline instead of the flat
+# single-page budget. The extra scales with the requested page count up to a
+# ceiling, so large crawls are not cut off by a fixed 15s while the deadline
+# still cannot grow without bound.
+CRAWL_PAGE_SECONDS = 2.0
+CRAWL_EXTRA_CAP = 20.0
+
+
+def crawl_budget_extra(max_pages: int) -> float:
+    """Page-aware, capped extra seconds for a legacy crawl deadline."""
+    return min(CRAWL_EXTRA_CAP, CRAWL_PAGE_SECONDS * max(0, max_pages - 1))
 RESUME_SECONDS = 600
 MAX_SCAN_BATCHES = 6
 #: A demonstration replay drives several real browser runs over the reviewed
@@ -360,7 +372,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(502, "Could not load or capture the page.") from exc
 
     @asynccontextmanager
-    async def approved_target(body: ScanRequest) -> AsyncIterator[Target]:
+    async def approved_target(
+        body: ScanRequest, extra_seconds: float = 0.0
+    ) -> AsyncIterator[Target]:
         """Legacy static-allowlist authorisation for the original endpoints."""
         if not body.permission_confirmed:
             raise HTTPException(403, "Explicit permission is required.")
@@ -368,7 +382,7 @@ def create_app() -> FastAPI:
             url = parse_url(body.url)
         except ValueError as exc:
             raise HTTPException(422, "Invalid HTTP(S) URL.") from exc
-        async with scan_slot():
+        async with scan_slot(extra_seconds):
             yield await policy.approve(url)
 
     @asynccontextmanager
@@ -747,7 +761,7 @@ def create_app() -> FastAPI:
     async def start_crawl(
         body: CrawlRequest, request: Request
     ) -> CrawlWithSuite | CrawlResult:
-        async with approved_target(body) as target:
+        async with approved_target(body, crawl_budget_extra(body.max_pages)) as target:
             result = await connected(
                 request,
                 crawl(target, max_depth=body.max_depth, max_pages=body.max_pages),
@@ -767,7 +781,7 @@ def create_app() -> FastAPI:
         generated code. Replaying a generated test against a reviewed fixture is
         a separate, explicitly controlled step (``app.regression.replay``).
         """
-        async with approved_target(body) as target:
+        async with approved_target(body, crawl_budget_extra(body.max_pages)) as target:
             result = await connected(
                 request,
                 crawl(target, max_depth=body.max_depth, max_pages=body.max_pages),
