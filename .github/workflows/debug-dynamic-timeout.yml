@@ -26,6 +26,26 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Create ephemeral test credentials
+        run: |
+          python - <<'PY'
+          import hashlib, os, secrets
+          password = secrets.token_hex(24)
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              print("MIRROR_OWNER=owner", file=output)
+              for key, value in {
+                  "CHECK_PASSWORD": password,
+                  "MIRROR_PASSWORD_HASH": hashlib.sha256(password.encode()).hexdigest(),
+                  "MIRROR_GATEWAY_KEY": secrets.token_hex(32),
+                  "MIRROR_SERVICE_TOKEN": secrets.token_hex(32),
+              }.items():
+                  print("::add-mask::" + value)
+                  print(f"{key}={value}", file=output)
+          PY
+
+      - name: Validate Docker Compose configuration
+        run: docker compose -f compose.yaml -f deploy/egress-proxy.yaml -f deploy/dynamic-test.yaml config
+
       - name: Build private images
         run: docker compose build web scanner
 
