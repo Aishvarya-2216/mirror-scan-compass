@@ -158,6 +158,19 @@ class Policy:
         IPv4 address for the connection. `MIRROR_ALLOWED_ORIGINS` and the
         fixture exception deliberately do not apply here.
         """
+        from .network import is_auth_sdk_blocked_path, is_auth_sdk_origin
+        if is_auth_sdk_origin(str(url)) and not is_auth_sdk_blocked_path(url.path):
+            egress = EgressPolicy(
+                allowed_hosts=frozenset({url.host}),
+                resolver=self.resolver if self.resolver is not None else default_dns_resolver,
+            )
+            try:
+                decision = await asyncio.to_thread(egress.validate_destination, str(url))
+            except EgressBlockedError as exc:
+                raise Blocked(str(exc)) from exc
+            if decision.pinned_ipv4 is None:
+                raise Blocked("Target does not resolve to a public IPv4 address.")
+            return Target(url, ipaddress.IPv4Address(decision.pinned_ipv4))
         if origin(url) != registered_origin:
             raise Blocked("URL is outside the registered origin.")
         egress = EgressPolicy(

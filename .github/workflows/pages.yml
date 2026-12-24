@@ -60,7 +60,7 @@ jobs:
           if grep -q '"/mirror-wordmark.svg"' dist-pages/assets/*.js; then echo "Unbased /mirror-wordmark.svg reference would 404 on GitHub Pages"; exit 1; fi
           if grep -q '"/navigation-glass.png"' dist-pages/assets/*.js; then echo "Unbased /navigation-glass.png reference would 404 on GitHub Pages"; exit 1; fi
           ls -la dist-pages/assets/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: dist-pages
@@ -77,4 +77,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e

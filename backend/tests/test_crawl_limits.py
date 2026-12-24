@@ -89,15 +89,15 @@ async def test_single_approval_and_pinned_address(sites, fixture_client, monkeyp
         approved.append(target)
         return target
 
-    async def record_address(gateway, method, raw_url):
+    async def record_address(gateway, method, raw_url, *args, **kwargs):
         addresses.append(gateway.target.address)
-        return await fetch(gateway, method, raw_url)
+        return await fetch(gateway, method, raw_url, *args, **kwargs)
 
     monkeypatch.setattr(Policy, "approve", record_approval)
     monkeypatch.setattr(network.Network, "fetch", record_address)
     body = {**request_for(site), "max_depth": 4, "max_pages": 20}
     response = await fixture_client.post(CRAWL, json=body)
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert len(approved) == 1
     assert len(addresses) == len(site.hits) == 8
     assert all(address is approved[0].address for address in addresses)

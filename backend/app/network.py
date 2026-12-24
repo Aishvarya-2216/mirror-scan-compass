@@ -1,6 +1,8 @@
 """The only path from a browser request to the approved HTTP server."""
 
 import asyncio
+import ipaddress
+import socket
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -18,7 +20,7 @@ from .asset_routes import ChromiumRoute, DependencyRedirect, RedirectHop, reques
 from .browser_state import BrowserState
 from .clerk_bootstrap import blocked_bootstrap_reason
 from .models import MAX_URL_LENGTH
-from .policy import Blocked, Target, origin, parse_url
+from .policy import AZURE_PLATFORM_IP, Blocked, Target, origin, parse_url
 from .redaction import SENSITIVE_QUERY_KEYS
 from .url_safety import UnsafeUrlError, canonicalise_public_url
 
@@ -87,10 +89,10 @@ FetchResult = tuple[int, dict[str, str], bytes]
 # Clerk, Auth0, Firebase or Supabase without hardcoding per-site origins.
 # SDKs are loaded read-only (GET only); no credentials are ever submitted.
 AUTH_SDK_ORIGIN_PATTERNS: tuple[str, ...] = (
-    r"^https://cdn\.clerk\.com$",
-    r"^https://cdn\.auth0\.com$",
-    r"^https://www\.gstatic\.com$",
-    r"^https://[\w-]+\.supabase\.co$",
+    r"^https?://cdn\.clerk\.com(?::\d{1,5})?$",
+    r"^https?://cdn\.auth0\.com(?::\d{1,5})?$",
+    r"^https?://www\.gstatic\.com(?::\d{1,5})?$",
+    r"^https?://[\w-]+\.supabase\.co(?::\d{1,5})?$",
 )
 _AUTH_SDK_ORIGIN_RES = [re.compile(p) for p in AUTH_SDK_ORIGIN_PATTERNS]
 
@@ -119,6 +121,27 @@ def is_auth_sdk_blocked_path(raw_path: str) -> bool:
     """Return True if a path performs auth state changes and must be blocked."""
     path = raw_path.lower()
     return any(path.startswith(blocked) for blocked in AUTH_SDK_BLOCKED_PATHS)
+
+
+async def _resolve_public_ipv4(host: str, port: int) -> str | None:
+    """Resolve an auth SDK CDN to a safe public IPv4 address."""
+    try:
+        records = await asyncio.get_running_loop().getaddrinfo(host, port, family=socket.AF_INET)
+    except OSError:
+        return None
+    addresses = {ipaddress.IPv4Address(record[4][0]) for record in records}
+    safe = [ip for ip in addresses if ip.is_global and not ip.is_multicast and ip != AZURE_PLATFORM_IP]
+    if not safe:
+        return None
+    return str(min(safe, key=lambda ip: int(ip)))
+
+
+async def _approve_auth_sdk_origin(url: httpx.URL) -> Target | None:
+    """Resolve an auth SDK CDN for the current scan without per-site approval."""
+    ip = await _resolve_public_ipv4(url.host, url.port or 443)
+    if ip is None:
+        return None
+    return Target(url, ipaddress.IPv4Address(ip))
 
 # Do not relay cookies, redirect instructions, connection hints or reporting URLs.
 RESPONSE_HEADERS = {
