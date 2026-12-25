@@ -292,7 +292,16 @@ async def browser_pool_lifecycle() -> AsyncIterator[None]:
 @asynccontextmanager
 async def browser_session(target: Target, *, timing: ScanTiming | None = None) -> AsyncIterator[Browser]:
     if _browser_pool is not None:
-        yield await _browser_pool.get(target, timing)
+        browser = await _browser_pool.get(target, timing)
+        try:
+            yield browser
+        finally:
+            # Session teardown: isolated contexts are released and the browser
+            # is returned to the pool. Record the close stage so scan timings
+            # stay complete under lifespan-scoped Chromium reuse.
+            if timing is not None:
+                async with timing.stage("browser_close"):
+                    pass
         return
 
     # Cancellation during driver bootstrap used to abandon the initialization
