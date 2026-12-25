@@ -1,6 +1,6 @@
 # MIRROR Production Readiness Verdict
 
-**Verdict: FAIL (not yet production-ready for unauthenticated Clerk-dependent live sites).** The scanner core is green on Linux: 150/150 controlled scans, 100% pass across concurrency levels 1/5/10/20/50, and 88.9% scan success on the non-Clerk public-practice cohort with 100% screenshot/accessibility coverage. The remaining FAIL is dominated by the intentional Clerk `POST /v1/dev_browser` policy (8/10 authorized-live scans are ExpenseAI/SenTinal/SplitSetGo and are policy-restricted by design with no Clerk configuration), plus two scanner-side gaps: the scanner's own heavy homepage exhausting its detector_signals budget (2 operation timeouts, incomplete root page), Lighthouse Performance/Accessibility below 95, and live-site memory P95 above 300 MiB (workload-dependent; controlled fixtures pass at 259.5 MiB).
+**Verdict: FAIL (not yet production-ready for unauthenticated Clerk-dependent live sites).** The scanner core is green on Linux: 150/150 controlled scans, 100% pass across concurrency levels 1/5/10/20/50, 88.9% scan success on the non-Clerk public-practice cohort with 100% screenshot/accessibility coverage, and the scanner's own homepage now passes independent validation (2/2 reps complete, 0 operation timeouts, root `detector_signals` ~3.6 s — the budget-exhaustion fix is confirmed). The remaining FAIL is dominated by the intentional Clerk `POST /v1/dev_browser` policy (8/10 authorized-live scans are ExpenseAI/SenTinal/SplitSetGo and are policy-restricted by design with no Clerk configuration), plus: Lighthouse Performance below 95 (65), live-site memory P95 above 300 MiB and public-practice latency P95 above 10 s (workload-dependent; controlled fixtures pass at 259.5 MiB / 6,557 ms). The scanner-side homepage gap that previously caused 2 operation timeouts is FIXED and validated.
 
 ## CI Status
 
@@ -53,8 +53,9 @@ Local results are constrained by Windows dev machine resources; Linux CI results
 | Browser process reuse | Reuse Chromium across scans without sharing page state | Implemented (commit `5ceecdb`); controlled shards reuse pool across 150 scans | **IMPLEMENTED** |
 | TypeScript & production build errors | 0 | `tsc --noEmit`: **0**; `bun run build`: **0**; `mypy --platform linux`: **0** | **PASS** |
 | Critical/high security vulnerabilities | 0 | CI `semgrep`/`trivy`/`gitleaks`/`pip-audit` pass on ubuntu-latest | **PASS (CI)** |
-| Lighthouse scores | >= 95 | Run `51783294674` (commit `4ad631d`, GitHub Pages demo): **Performance 69, Accessibility 92, Best Practices 96, SEO 100** | **PARTIAL** (Performance/Accessibility below 95; Best Practices/SEO pass) |
-| Concurrency load test (1/5/10/20/50) | Real concurrent scans and saved measurements | Run `51783294674` (commit `4ad631d`): level 1 **1/1** p95 494 ms; level 5 **5/5** p95 619 ms; level 10 **10/10** p95 1,264 ms; level 20 **20/20** p95 1,529 ms; level 50 **50/50** p95 2,746 ms. 0 failed | **PASS** (all levels, 0 failed) |
+| Lighthouse scores | >= 95 | Run `51783294674` (commit `4ad631d`): Performance 69, Accessibility 92, Best Practices 96, SEO 100. Re-measured on the optimized scanner (run `51818349366`, `15cff2a`): Performance 65, Accessibility 92, Best Practices 96, SEO 100 | **PARTIAL** (Performance/Accessibility below 95; the homepage frontend is unchanged so the scanner fix does not move Lighthouse; reaching 95 needs homepage frontend optimization) |
+| Independent homepage validation (non-Clerk) | 2/2 reps complete, 0 operation timeouts | Run `51819165601` (homepage-validation.yml, commit `c3a0946`/`1bca8b4`): **2/2 reps PASSED** — api 200, coverage complete, 4/4 pages settled, 0 operation timeouts, all screenshots/a11y; root `detector_signals` 3,623/3,610 ms (was TIMEOUT 4,313 ms) | **PASS** (scanner-side homepage gap fixed and validated) |
+| Concurrency load test (1/5/10/20/50) | Real concurrent scans and saved measurements | Run `51783294674` (commit `4ad631d`): level 1 1/1 p95 494 ms; 5/5 619 ms; 10/10 1,264 ms; 20/20 1,529 ms; 50/50 2,746 ms. Re-measured on optimized scanner (run `51818349366`, `15cff2a`): 1/1 571 ms; 5/5 781 ms; 10/10 851 ms; 20/20 1,495 ms; **50/50 2,365 ms** (under the 2,500 ms target; 0 failed) | **PASS** (all levels, 0 failed; level 50 now under target) |
 
 ## Summary Documents
 
@@ -192,9 +193,20 @@ Validated locally with a real Chromium (Playwright) on Windows; the authoritativ
 - `deploy/benchmark/homepage.json` — single non-Clerk URL (the scanner GitHub Pages homepage).
 - `.github/workflows/homepage-validation.yml` — builds an isolated Docker image with random validation creds, runs `live.py` on the homepage with 2 reps and asserts both reps: coverage complete, no incomplete pages, 0 operation timeouts, screenshots + a11y complete, all pages settled. This is the authoritative non-Clerk validation of the `detector_signals` fix (the sandbox cannot reach the SPA's third-party Clerk assets, so full live scanning must run in CI).
 
-### Not yet verified locally (requires CI/Linux)
-- Full live homepage scan through the production harness (sandbox blocks third-party Clerk/CDN assets; the homepage itself returns HTTP 200).
-- Lighthouse and production memory/latency/concurrency re-measurement after any homepage optimization (run via `lighthouse-concurrency.yml` / `production-benchmark.yml`).
+### Authoritative CI results (optimized scanner, commit `15cff2a`)
+
+#### Independent homepage validation — workflow run `51819165601` — PASSED (2m12s)
+The new `.github/workflows/homepage-validation.yml` (isolated Docker, random creds, `--owner-permission`, 2 reps + screenshots) scanned ONLY the non-Clerk homepage and asserted completion without the Clerk gates. Both repetitions pass:
+- rep 1: api 200, 17,929 ms, coverage complete, 4/4 pages settled, **0 operation timeouts**, all screenshots + a11y complete.
+- rep 2: api 200, 17,386 ms, coverage complete, 4/4 pages settled, **0 operation timeouts**, all screenshots + a11y complete.
+- Root page stages (per rep): render_readiness ~5,011/4,819 ms (page-inherent GSAP/Three.js/SplitText settle), page_metadata ~305 ms, screenshot ~299 ms, **detector_signals 3,623/3,610 ms (ok — previously TIMEOUT at 4,313 ms)**, accessibility ~2,075/2,176 ms. Routes 2-4 are fast (detector_signals 4-14 ms).
+This is the authoritative confirmation that the optimized `capture_signals` eliminates the homepage operation timeouts.
+
+#### Lighthouse + concurrency — run `51818349366` — SUCCESS (on `15cff2a`)
+- Lighthouse (GitHub Pages demo): Performance **65**, Accessibility 92, Best Practices 96, SEO 100. (Performance did not improve — the homepage frontend is unchanged; `capture_signals` is scanner-side and does not affect Lighthouse.)
+- Concurrency (0 failed, all levels): 1/1 p95 571 ms; 5/5 p95 781 ms; 10/10 p95 851 ms; 20/20 p95 1,495 ms; **50/50 p95 2,365 ms** (improved from 2,746 ms — the faster `capture_signals` reduces per-scan cost under load; now under the 2,500 ms target at level 50).
+
+Not yet verified locally (requires CI/Linux): production memory/latency re-measurement via `production-benchmark.yml` with the optimized scanner (public-practice P95 439.7 MiB / 12,663 ms were measured before this optimization); and Lighthouse >= 95 requires homepage frontend optimization (lazy init / code splitting / asset compression), which is separate from the scanner fix.
 
 ---
 
