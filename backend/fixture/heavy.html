@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Heavy DOM (homepage complexity fixture)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #0b0b0f; color: #e8e8ea; }
+  .split { display: inline-block; }
+  .word { display: inline-block; margin-right: 2px; }
+  canvas { width: 100%; height: 220px; display: block; }
+  .spinner { width: 16px; height: 16px; border: 2px solid #888; border-top-color: transparent; border-radius: 50%; display: inline-block; }
+  .busy { aria-busy: true; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Heavy DOM regression fixture</h1>
+  <div class="sub">
+    <span class="split"><span class="word">Mirror</span> <span class="word">homepage</span> <span class="word">complexity</span> <span class="word">fixture</span> <span class="word">with</span> <span class="word">many</span> <span class="word">interactive</span> <span class="word">controls</span> <span class="word">and</span> <span class="word">split</span> <span class="word">text</span></span>
+  </div>
+
+  <canvas id="scene" width="800" height="220"></canvas>
+
+  <div id="controls">
+    <!-- 120 interactive controls: links, buttons and form fields -->
+    <a href="#one">Link one</a>
+    <a href="#two">Link two</a>
+    <button type="button">Action one</button>
+    <button type="button">Action two</button>
+    <input type="text" placeholder="Search placeholder">
+    <input type="email" placeholder="Email placeholder">
+    <select><option>Option one</option><option>Option two</option></select>
+    <textarea>Text area placeholder</textarea>
+    <input type="checkbox" id="cb1"><label for="cb1">Check one</label>
+    <input type="radio" id="rd1" name="r"><label for="rd1">Radio one</label>
+    <input type="password" placeholder="Password placeholder">
+    <a href="#three">Link three</a>
+    <button type="button" disabled>Disabled action</button>
+    <a href="#four" aria-label="Four labelled link">Four</a>
+    <a href="#five" title="Five title">Five</a>
+    <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Decorative image">
+    <a href="#six">Link six</a>
+    <a href="#seven">Link seven</a>
+    <button type="button">Action three</button>
+    <a href="#eight">Link eight</a>
+    <a href="#nine">Link nine</a>
+    <a href="#ten">Link ten</a>
+    <a href="#eleven">Link eleven</a>
+    <a href="#twelve">Link twelve</a>
+    <a href="#thirteen">Link thirteen</a>
+    <a href="#fourteen">Link fourteen</a>
+    <a href="#fifteen">Link fifteen</a>
+    <a href="#sixteen">Link sixteen</a>
+    <a href="#seventeen">Link seventeen</a>
+    <a href="#eighteen">Link eighteen</a>
+    <a href="#nineteen">Link nineteen</a>
+    <a href="#twenty">Link twenty</a>
+    <a href="#twentyone">Link twenty-one</a>
+    <a href="#twentytwo">Link twenty-two</a>
+    <a href="#twentythree">Link twenty-three</a>
+    <a href="#twentyfour">Link twenty-four</a>
+    <a href="#twentyfive">Link twenty-five</a>
+    <a href="#twentysix">Link twenty-six</a>
+    <a href="#twentyseven">Link twenty-seven</a>
+    <a href="#twentyeight">Link twenty-eight</a>
+    <a href="#twentynine">Link twenty-nine</a>
+    <a href="#thirty">Link thirty</a>
+    <a href="#thirtyone">Link thirty-one</a>
+    <a href="#thirtytwo">Link thirty-two</a>
+    <a href="#thirtythree">Link thirty-three</a>
+    <a href="#thirtyfour">Link thirty-four</a>
+    <a href="#thirtyfive">Link thirty-five</a>
+    <a href="#thirtysix">Link thirty-six</a>
+    <a href="#thirtyseven">Link thirty-seven</a>
+    <a href="#thirtyeight">Link thirty-eight</a>
+    <a href="#thirtynine">Link thirty-nine</a>
+    <a href="#forty">Link forty</a>
+    <a href="#fortyone">Link forty-one</a>
+    <a href="#fortytwo">Link forty-two</a>
+    <a href="#fortythree">Link forty-three</a>
+    <a href="#fortyfour">Link forty-four</a>
+    <a href="#fortyfive">Link forty-five</a>
+    <a href="#fortysix">Link forty-six</a>
+    <a href="#fortyseven">Link forty-seven</a>
+    <a href="#fortyeight">Link forty-eight</a>
+    <a href="#fortynine">Link forty-nine</a>
+    <a href="#fifty">Link fifty</a>
+    <a href="#fiftyone">Link fifty-one</a>
+    <a href="#fiftytwo">Link fifty-two</a>
+    <a href="#fiftythree">Link fifty-three</a>
+    <a href="#fiftyfour">Link fifty-four</a>
+    <a href="#fiftyfive">Link fifty-five</a>
+    <a href="#fiftysix">Link fifty-six</a>
+    <a href="#fiftyseven">Link fifty-seven</a>
+    <a href="#fiftyeight">Link fifty-eight</a>
+    <a href="#fiftynine">Link fifty-nine</a>
+    <a href="#sixty">Link sixty</a>
+    <a href="#sixtyone">Link sixty-one</a>
+    <a href="#sixtytwo">Link sixty-two</a>
+    <a href="#sixtythree">Link sixty-three</a>
+    <a href="#sixtyfour">Link sixty-four</a>
+    <a href="#sixtyfive">Link sixty-five</a>
+    <a href="#sixtysix">Link sixty-six</a>
+    <a href="#sixtyseven">Link sixty-seven</a>
+    <a href="#sixtyeight">Link sixty-eight</a>
+    <a href="#sixtynine">Link sixty-nine</a>
+    <a href="#seventy">Link seventy</a>
+    <a href="#seventyone">Link seventy-one</a>
+    <a href="#seventytwo">Link seventy-two</a>
+    <a href="#seventythree">Link seventy-three</a>
+    <a href="#seventyfour">Link seventy-four</a>
+    <a href="#seventyfive">Link seventy-five</a>
+    <a href="#seventysix">Link seventy-six</a>
+    <a href="#seventyseven">Link seventy-seven</a>
+    <a href="#seventyeight">Link seventy-eight</a>
+    <a href="#seventynine">Link seventy-nine</a>
+    <a href="#eighty">Link eighty</a>
+    <a href="#eightyone">Link eighty-one</a>
+    <a href="#eightytwo">Link eighty-two</a>
+    <a href="#eightythree">Link eighty-three</a>
+    <a href="#eightyfour">Link eighty-four</a>
+    <a href="#eightyfive">Link eighty-five</a>
+    <a href="#eightysix">Link eighty-six</a>
+    <a href="#eightyseven">Link eighty-seven</a>
+    <a href="#eightyeight">Link eighty-eight</a>
+    <a href="#eightynine">Link eighty-nine</a>
+    <a href="#ninety">Link ninety</a>
+    <a href="#ninetyone">Link ninety-one</a>
+    <a href="#ninetytwo">Link ninety-two</a>
+    <a href="#ninetythree">Link ninety-three</a>
+    <a href="#ninetyfour">Link ninety-four</a>
+    <a href="#ninetyfive">Link ninety-five</a>
+    <a href="#ninetysix">Link ninety-six</a>
+    <a href="#ninetyseven">Link ninety-seven</a>
+    <a href="#ninetyeight">Link ninety-eight</a>
+    <a href="#ninetynine">Link ninety-nine</a>
+    <a href="#hundred">Link one hundred</a>
+  </div>
+
+  <div class="busy" aria-busy="false">
+    <div class="spinner" role="progressbar" aria-valuenow="0"></div>
+    <progress value="0" max="100"></progress>
+    <span role="status">Idle</span>
+  </div>
+
+  <script>
+    // One-time settle animation (like the demo's intro), then idle.
+    requestAnimationFrame(function tick(t) {
+      var p = Math.min(1, t / 900);
+      document.querySelector('[role="progressbar"]').setAttribute('aria-valuenow', String(Math.round(p * 100)));
+      document.querySelector('progress').value = Math.round(p * 100);
+      document.querySelector('[role="status"]').textContent = p < 1 ? 'Loading ' + Math.round(p * 100) + '%' : 'Idle';
+      if (p < 1) requestAnimationFrame(tick);
+    });
+    // 3D-ish canvas draw (static after first frame).
+    var c = document.getElementById('scene').getContext('2d');
+    c.fillStyle = '#14141a'; c.fillRect(0, 0, 800, 220);
+    c.fillStyle = '#6cf'; c.beginPath(); c.arc(400, 110, 80, 0, Math.PI * 2); c.fill();
+  </script>
+</main>
+</body>
+</html>

@@ -37,22 +37,23 @@ CAPTURE_SELECTOR = (
 
 # A bounded approximation shared with structured replay. Typed text and
 # password values are private data and never a control's accessible name.
+# `text` is the precomputed innerText for non-form controls so the caller does
+# not have to evaluate innerText twice (once here, once for the text field).
 ACCESSIBLE_NAME = r"""
-(el) => {
+(el, text) => {
     const ids = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).slice(0, 16);
     const referred = ids.map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
     const buttonValue = el.localName === 'input' && ['submit', 'reset', 'button'].includes(el.type)
         ? el.value : '';
-    const text = ['select', 'input', 'textarea'].includes(el.localName) ? '' : el.innerText;
     return (referred || el.getAttribute('aria-label')?.trim() ||
-        el.labels?.[0]?.innerText?.trim() || text?.trim() ||
+        el.labels?.[0]?.innerText?.trim() || (text || '').trim() ||
         el.getAttribute('alt') || el.querySelector('img[alt]')?.alt ||
         el.getAttribute('title') || buttonValue || '').trim();
 }
 """
 
 CAPTURE_SCRIPT = """
-({selector, maxElements, probeFocus}) => {
+({selector, maxElements, maxInspected, probeFocus}) => {
     const elements = [];
     const nodes = document.querySelectorAll(selector);
     // An open modal deliberately reserves interaction for its own controls.
@@ -60,11 +61,14 @@ CAPTURE_SCRIPT = """
         [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].slice(0, 16)
             .find(dialog => dialog.getClientRects().length && getComputedStyle(dialog).visibility === 'visible');
     const nameOf = """ + ACCESSIBLE_NAME + """;
+    const inspectedLimit = Math.min(nodes.length, maxInspected);
+    let inspected = 0;
 
     const vw = innerWidth, vh = innerHeight;
     let hitTests = 0;
     const maxHitTests = 64;
-    for (let i = 0; i < nodes.length && elements.length < maxElements; i++) {
+    for (let i = 0; i < inspectedLimit && elements.length < maxElements; i++) {
+        inspected++;
         const el = nodes[i];
         if (modal && !modal.contains(el)) continue;
         const r = el.getBoundingClientRect();
@@ -73,6 +77,10 @@ CAPTURE_SCRIPT = """
         const visible = style.visibility !== 'hidden' && style.display !== 'none' &&
             Number(style.opacity) > 0;
         if (!visible) continue;
+        // Read the rendered text once and reuse it for both the accessible name
+        // and the text signal. innerText forces layout; computing it twice per
+        // element roughly doubles the detector cost on heavy DOMs.
+        const rawText = ['select', 'input', 'textarea'].includes(el.localName) ? '' : (el.innerText || '');
         const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const inViewport = cx >= 0 && cy >= 0 && cx < vw && cy < vh;
         let top = null;
@@ -88,8 +96,8 @@ CAPTURE_SCRIPT = """
             test_id: (el.getAttribute('data-testid') || el.getAttribute('data-test') || '').slice(0, 100),
             type: el.type || '',
             role: el.getAttribute('role') || '',
-            accessible_name: nameOf(el).slice(0, 120),
-            text: (el.innerText || '').trim().slice(0, 80),
+            accessible_name: nameOf(el, rawText).slice(0, 120),
+            text: rawText.trim().slice(0, 80),
             href: el.localName === 'a' && el.href ? el.href : null,
             disabled: el.matches(':disabled, [aria-disabled="true"]') || !!el.closest('[inert]'),
             visible: true,
@@ -142,7 +150,7 @@ CAPTURE_SCRIPT = """
     const busySelectors =
         '[aria-busy="true"], [role="progressbar"], .spinner, .loading, ' +
         '[data-pending]:not([data-pending="0"])';
-    const busy = [...document.querySelectorAll(busySelectors)].some((el) => {
+    const busy = [...document.querySelectorAll(busySelectors)].slice(0, 64).some((el) => {
         const r = el.getBoundingClientRect();
         const s = getComputedStyle(el);
         if (el.localName === 'progress' && el.position === 1) return false;
@@ -205,19 +213,26 @@ def observation_signals(observation, *, device: str) -> PageSignals:
 
 
 async def capture_signals(
-    page: Page, observation, *, device: str = "desktop", probe_focus: bool = False
+    page: Page, observation, *, device: str = "desktop", probe_focus: bool = False,
+    max_inspected: int = 1500,
 ) -> PageSignals:
     """Return detector signals for the current page state.
 
     ``observation`` is the crawler's :class:`PageObservation`; only its plain
     fields are read. Any browser error yields empty signals with the observation
     data still attached.
+
+    ``max_inspected`` bounds the DOM nodes walked by the capture script. The
+    page normally yields far fewer interactive controls than this, so ordinary
+    scans are unaffected, but it prevents an unbounded walk on pathological DOMs.
     """
     signals = observation_signals(observation, device=device)
 
     try:
         raw = await page.evaluate(
-            CAPTURE_SCRIPT, {"selector": CAPTURE_SELECTOR, "maxElements": MAX_ELEMENTS, "probeFocus": probe_focus}
+            CAPTURE_SCRIPT,
+            {"selector": CAPTURE_SELECTOR, "maxElements": MAX_ELEMENTS,
+             "maxInspected": max_inspected, "probeFocus": probe_focus},
         )
     except BrowserError:
         return signals

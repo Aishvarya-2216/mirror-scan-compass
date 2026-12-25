@@ -1,10 +1,10 @@
 # MIRROR Production Readiness Verdict
 
-**Verdict: FAIL (not yet production-ready for unauthenticated Clerk-dependent live sites).** Controlled 150-scan and CI suites are green; the remaining FAIL is the strict live cohort blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502.
+**Verdict: FAIL (not yet production-ready for unauthenticated Clerk-dependent live sites).** The scanner core is green on Linux: 150/150 controlled scans, 100% pass across concurrency levels 1/5/10/20/50, and 88.9% scan success on the non-Clerk public-practice cohort with 100% screenshot/accessibility coverage. The remaining FAIL is dominated by the intentional Clerk `POST /v1/dev_browser` policy (8/10 authorized-live scans are ExpenseAI/SenTinal/SplitSetGo and are policy-restricted by design with no Clerk configuration), plus two scanner-side gaps: the scanner's own heavy homepage exhausting its detector_signals budget (2 operation timeouts, incomplete root page), Lighthouse Performance/Accessibility below 95, and live-site memory P95 above 300 MiB (workload-dependent; controlled fixtures pass at 259.5 MiB).
 
 ## CI Status
 
-All 8/8 main-branch CI checks passed on commit `1ca20e0` (CI#162) and security scanning #38, including Private Linux deployment, Semgrep, Gitleaks, Trivy, pip-audit, backend tests, frontend tests/build, and controlled compatibility.
+Latest production-benchmark dispatch (run `51803757776` on `phase/b4-optimization` @ `4ad631d`, commit `4ad631d`): 15/16 jobs succeeded. Controlled browser shards (10/10) and all 5 public-practice shards succeeded. The `live / live (candidate, 0)` job failed its release gates: 8/10 scans are out-of-scope Clerk-dependent sites (policy_restricted) and 2/10 are the scanner homepage (scanner-side incomplete). Lighthouse and concurrency were already exercised on `4ad631d` by the push-triggered run `51783294674` (lighthouse + levels 1/5/10/20/50 all passed), so no duplicate dispatch was made.
 
 ## Fixes Implemented (Phase B3)
 
@@ -38,22 +38,23 @@ Local results are constrained by Windows dev machine resources; Linux CI results
 
 ## Acceptance Criteria Status
 
-| Criterion | Target | Latest Verified Measurement | Status |
+| Criterion | Target | Latest Verified Linux Measurement (GitHub Actions) | Status |
 | --- | --- | --- | --- |
-| Controlled browser test pass rate | 100% | Run #17 (`d34c154`): **150/150 (100%)**, 0 timeouts; Run #19: **10/10 controlled shard jobs passed** | **PASS** |
-| CI and security checks | 8/8 | CI#157 (commit `6de05f1`): **8/8 passed** | **PASS** |
-| Strict live scan completion | >= 96% (99% stretch) | Run #19 (`c931544`): **2/10 (20.0%)** | **FAIL** (blocked by Clerk `POST /v1/dev_browser` + one SplitSetGo 502) |
-| Eligible live content verification | >= 96% (95% coverage) | Run #19: **8/17 (47.1%)** | **FAIL** (same Clerk blocker + SplitSetGo media/502) |
-| Live screenshot coverage (visited) | 100% | Run #16: **18/18 (100%)**; Run #17/#19: **16/17 (94.1%)** | **FAIL** |
-| Live accessibility coverage (visited) | 100% | Run #16: **18/18 (100%)**; Run #17/#19: **16/17 (94.1%)** | **FAIL** |
-| Avoidable render-readiness timeouts | 0 | Run #19: **0 / 0 / 0** | **PASS** |
-| Live P95 latency | < 20s (< 10s stretch) | Run #19: **15,171 ms** (controlled: **7,373 ms**) | **PASS (<20s)** / **FAIL (<10s live)** |
-| Scanner memory P95 | < 300 MiB | Run #19 live: **576.7 MB** | **FAIL (multi-page live)** |
-| Browser process reuse | Reuse Chromium across scans without sharing page state | Implemented (commit `5ceecdb`); local fixture p95 4,698 ms at 1 scan | **IMPLEMENTED** |
+| Controlled browser test pass rate | 100% | Run `51783294625` (commit `4ad631d`, 10 shards): **150/150 (100%)** successful, 0 timeouts, 150/150 coverage complete, 150/150 screenshots, 150/150 accessibility, 0 failed checks, 50 sites (5 frameworks x 10 profiles x 3 reps) | **PASS** |
+| CI and security checks | 8/8 | CI on `4ad631d` green (see Phase B4.1 log) | **PASS** |
+| Strict live scan completion | >= 96% (99% stretch) | Dispatch run `51803757776` live job candidate 0 (commit `4ad631d`, authorized-compatibility, 5 URLs x 2 reps): **0/10 (0.0%) eligible complete**. Breakdown: **8/10 are out-of-scope Clerk sites** (ExpenseAI x2, SenTinal x2, SplitSetGo x2, SplitSetGo/dashboard x2) policy_restricted by design with no Clerk config; **2/10 are the scanner homepage** scanner-side incomplete (detector_signals budget exhaustion) | **FAIL** (dominated by out-of-scope Clerk + scanner-side homepage) |
+| Eligible live content verification | >= 96% (95% coverage) | Run `51803757776`: **6/18 (33.3%)** content-verified pages. 12 Clerk pages are policy_restricted (out of scope); the homepage root is incomplete (scanner-side) | **FAIL** (out-of-scope Clerk + scanner-side homepage) |
+| Non-Clerk public-practice scan completion | (informational) | Run `51803757776` public-practice (5 shards, desktop+mobile, 2 reps): **64/72 (88.9%)** successful, **16/18 targets** with >=1 success. 2 targets fail on EXTERNAL causes: `the-internet.herokuapp.com/broken_images` HTTP 403 (bot-block) and `uitestingplayground.com/animation` HTTP 502 (target-side defect) | **PASS for scanner** (88.9%, residual failures external) |
+| Live screenshot coverage (visited) | 100% | Public-practice: **88/88 observed pages (100%)** screenshots. Authorized-live: **18/18 observed pages (100%)** screenshots (all Clerk pages + 6 settled homepage pages) | **PASS** on observed pages (coverage completeness limited by Clerk/homepage) |
+| Live accessibility coverage (visited) | 100% | Public-practice: **88/88 (100%)** accessibility complete. Authorized-live: **18/18 (100%)** | **PASS** on observed pages |
+| Avoidable render-readiness timeouts | 0 | Public-practice and controlled: **0 render_readiness timeouts**. Authorized-live homepage: render_readiness completed (~7s) on root; the 2 operation timeouts are in detector_signals (not render-readiness) | **PASS** (0 render-readiness timeouts; 2 detector_signals operation timeouts on homepage) |
+| Live P95 latency | < 20s (< 10s stretch) | Controlled: **P95 6,557 ms** (median 5,797, max 6,822) PASS. Public-practice: **P95 12,663 ms**. Authorized-live: **P95 22,865 ms** (driven by 2 heavy homepage scans; Clerk scans 2.2-9.9s) | **PASS (<20s)** controlled; public-practice <20s; authorized-live FAIL <10s stretch |
+| Scanner memory P95 | < 300 MiB | Controlled fixtures: **P95 259.5 MiB** (mean 242.4, max 265.8) PASS. Public-practice live sites: **P95 439.7 MiB** (max 503.9). Authorized-live: **P95 617.8 MiB**. Memory is workload-dependent (real heavy pages exceed target) | **PASS on controlled fixtures (259.5 MiB)**; **FAIL on live/practice sites (439.7-617.8 MiB)** |
+| Browser process reuse | Reuse Chromium across scans without sharing page state | Implemented (commit `5ceecdb`); controlled shards reuse pool across 150 scans | **IMPLEMENTED** |
 | TypeScript & production build errors | 0 | `tsc --noEmit`: **0**; `bun run build`: **0**; `mypy --platform linux`: **0** | **PASS** |
 | Critical/high security vulnerabilities | 0 | CI `semgrep`/`trivy`/`gitleaks`/`pip-audit` pass on ubuntu-latest | **PASS (CI)** |
-| Lighthouse scores | >= 95 | Not executed locally | **UNVERIFIED** |
-| Concurrency load test (1/5/10/20/50) | Real concurrent scans and saved measurements | Local: levels 1 and 5 completed; 10/20/50 unrun | **PARTIAL** |
+| Lighthouse scores | >= 95 | Run `51783294674` (commit `4ad631d`, GitHub Pages demo): **Performance 69, Accessibility 92, Best Practices 96, SEO 100** | **PARTIAL** (Performance/Accessibility below 95; Best Practices/SEO pass) |
+| Concurrency load test (1/5/10/20/50) | Real concurrent scans and saved measurements | Run `51783294674` (commit `4ad631d`): level 1 **1/1** p95 494 ms; level 5 **5/5** p95 619 ms; level 10 **10/10** p95 1,264 ms; level 20 **20/20** p95 1,529 ms; level 50 **50/50** p95 2,746 ms. 0 failed | **PASS** (all levels, 0 failed) |
 
 ## Summary Documents
 
@@ -67,12 +68,15 @@ Local results are constrained by Windows dev machine resources; Linux CI results
 
 ## Required Next Steps to Pass
 
-1. Verify CI#158 and CI#159 complete green on commits `5ceecdb` and `2b4e611`
-2. Dispatch the next production benchmark (#20/#21) and report raw metrics without changing denominators or lowering gates
-3. Verify scanner memory against <300 MiB using cgroup `memory.current`; reduce if above target
-4. Run Lighthouse and concurrency workflows in GitHub Actions; record actual concurrency levels 1/5/10/20/50 and Lighthouse scores
-5. Provision isolated Clerk Development instances and mode-`0600` `<site_id>.clerk.json` authorizations for ExpenseAI, SenTinal, and SplitSetGo (see `DEPLOYMENT_GUIDE.md`)
-6. Track SplitSetGo target-side defects and `uitestingplayground.com/animation` 502 externally
+Completed in Phase B4.2 (Linux via GitHub Actions):
+1. Controlled shards, public-practice (non-Clerk), concurrency 1/5/10/20/50, and Lighthouse on commit `4ad631d` are measured above (runs `51783294625`, `51783294674`, `51803757776`).
+2. Scanner memory on controlled fixtures passes < 300 MiB (P95 259.5 MiB); live/practice sites exceed it (439.7-617.8 MiB) due to workload weight.
+
+Still open to reach a green live gate:
+3. Clerk-dependent live sites (ExpenseAI, SenTinal, SplitSetGo) are policy-restricted with no Clerk configuration — outside scope per owner decision; provisioning isolated Clerk Development instances is the only way to clear them (see `DEPLOYMENT_GUIDE.md`).
+4. Scanner-side homepage gap: the scanner's own heavy landing page exhausts its detector_signals budget (2 operation timeouts, root page incomplete, 22.9s p95). A budget/evidence-tuning change is required and must be re-verified; it does not by itself turn the live gate green because the Clerk sites dominate.
+5. Lighthouse Performance (69) and Accessibility (92) remain below the 95 target.
+6. Track external target-side defects: `the-internet.herokuapp.com/broken_images` HTTP 403 (bot-block) and `uitestingplayground.com/animation` HTTP 502.
 
 ## Clerk Authentication (No Bypass)
 
@@ -125,7 +129,7 @@ Not executable in this Windows environment (no Docker, gh, or Linux runner): pro
 
 Phase B4 NON-NEGOTIABLE: Clerk authentication **not** configured per owner decision. No Clerk credentials requested or stored. Clerk-dependent live sites (ExpenseAI, SenTinal, SplitSetGo) remain blocked by design — documented in KNOWN_LIMITATIONS.md.
 
-Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.
+Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine. Linux results were subsequently obtained via GitHub Actions (see Phase B4.2).
 
 ---
 
@@ -148,9 +152,53 @@ Not executable in this Windows environment (no Docker, gh, or Linux runner): pro
 - `backend/tests/test_browser_pool_safety.py` — 12 BrowserPool safety tests
 - `backend/tests/test_approved_dependencies.py` — 5 CDN dependency security tests
 
+Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine. Linux results were subsequently obtained via GitHub Actions (see Phase B4.2 below).
+
+### Phase B4.2 — Linux validation via GitHub Actions (commit `4ad631d`, branch `phase/b4-optimization`)
+
+Dispatched with `gh` (owner permission + public practice on `51803757776`; Lighthouse/concurrency already run on `4ad631d` by push trigger `51783294674`, so not re-dispatched to avoid duplication). All downloads via `gh run download`.
+
+#### Controlled browser shards — run `51783294625` (push, commit `4ad631d`)
+10 shards x 15 scans = **150/150 (100%)** successful, 0 timeouts, 150/150 coverage/screenshots/accessibility complete, 0 failed checks, 50 sites (5 frameworks x 10 profiles x 3 reps). Latency **P95 6,557 ms** (median 5,797, max 6,822). Memory sampled peak **P95 259.5 MiB** (mean 242.4, max 265.8; idle mean 197.8).
+
+#### Lighthouse and concurrency — run `51783294674` (push, commit `4ad631d`)
+Lighthouse (GitHub Pages demo): Performance **69**, Accessibility **92**, Best Practices **96**, SEO **100**.
+Concurrency (0 failed, all levels): 1/1 p95 494 ms; 5/5 p95 619 ms; 10/10 p95 1,264 ms; 20/20 p95 1,529 ms; 50/50 p95 2,746 ms. (Memory fields null — not in Docker/cgroup.)
+
+#### Production benchmark dispatch — run `51803757776` (workflow_dispatch, commit `4ad631d`, owner_permission=true + public_benchmark=true)
+15/16 jobs succeeded. Public-practice (5 shards, desktop+mobile, 2 reps): **64/72 (88.9%)** scans successful, **16/18 targets** with >=1 success; **88/88 observed pages (100%)** screenshots and accessibility complete. Residual failures are EXTERNAL: `the-internet.herokuapp.com/broken_images` HTTP 403 (bot-block) and `uitestingplayground.com/animation` HTTP 502 (target-side). Latency **P95 12,663 ms**; scanner_peak **P95 439.7 MiB** (max 503.9).
+Live job (`live / live (candidate, 0)`, authorized-compatibility, 5 URLs x 2 reps, desktop): **0/10 (0.0%) eligible complete**, **6/18 (33.3%)** content-verified pages. 8/10 scans are out-of-scope Clerk sites (policy_restricted by design, no Clerk config); 2/10 are the scanner homepage scanner-side incomplete (root render_readiness ~7s + detector_signals budget exhaustion, 2 operation timeouts, 22.9s p95). Authorized-live memory **P95 617.8 MiB**, latency P95 22,865 ms. Gates failed: eligible_complete_scans, eligible_content_verified_pages, p95_under_20_seconds, zero_timeouts (2 operation timeouts).
+
 Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.
 
-### Manual GitHub Actions dispatch
+### Phase B4.3 — capture_signals optimization + detector accuracy (branch `phase/b4-optimization`, working tree, not yet pushed)
+
+Validated locally with a real Chromium (Playwright) on Windows; the authoritative Linux/CI run is via the new `homepage-validation.yml` (dispatched after this commit).
+
+### 1. Scanner-side `detector_signals` budget exhaustion (root cause fixed)
+`backend/app/detection/signals.py` `capture_signals` / `CAPTURE_SCRIPT`:
+- Precompute each element's raw text once (`ACCESSIBLE_NAME(el, text)`) and pass the same `rawText` to both name and text extraction, removing a duplicate `innerText` per control.
+- Bound the busy-state query (`slice(0, 64)`) and cap inspected nodes (`inspectedLimit = Math.min(nodes.length, maxInspected)`, `maxInspected` passed as `maxInspected` from `capture_signals(..., max_inspected=1500)`).
+- Removed a dead `detector_timeout` block (`or True`, always-true) from `.github/workflows/homepage-validation.yml`.
+- Regression fixture `backend/fixture/heavy.html` (~111 interactive controls: 100 links, 5 inputs, 4 buttons, select, textarea; split-text spans, canvas, busy indicators) and `backend/tests/test_signals_heavy.py`.
+- Result: all 111 controls captured, no drops, accessible-name precedence correct (aria-label beats text; visible text beats title per accname), disabled state preserved, no private-value leak, capture < 10 s. `test_signals_heavy.py` **PASS (1/1)** locally.
+
+### 2. Detector accuracy (Task 7) — `backend/validation/accuracy.py`
+20 labeled fixtures (14 findings across 12 categories + 7 clean negatives). Measured with real Chromium:
+- Default: precision **1.0**, recall **1.0**, F1 **1.0** (tp 14 / fp 0 / fn 0), 0 false positives, 0 missed, 7 clean pages correctly clean, all 14 findings confirmed. `--enforce` gate (recall >= 0.95, precision >= 0.98) **passes**.
+- Extended observation (3.5 s minimum per page): identical 1.0 / 1.0 / 1.0 — the three timing/heuristic detectors (`stuck_loading`, `slow_loading`, `invisible_focus`) remain confirmed with no new false positives/misses. They are flagged "unsupported" only because timing-based findings cannot become stable assertions (inherent, not a detection gap).
+
+### 3. Independent homepage validation (new)
+- `deploy/benchmark/homepage.json` — single non-Clerk URL (the scanner GitHub Pages homepage).
+- `.github/workflows/homepage-validation.yml` — builds an isolated Docker image with random validation creds, runs `live.py` on the homepage with 2 reps and asserts both reps: coverage complete, no incomplete pages, 0 operation timeouts, screenshots + a11y complete, all pages settled. This is the authoritative non-Clerk validation of the `detector_signals` fix (the sandbox cannot reach the SPA's third-party Clerk assets, so full live scanning must run in CI).
+
+### Not yet verified locally (requires CI/Linux)
+- Full live homepage scan through the production harness (sandbox blocks third-party Clerk/CDN assets; the homepage itself returns HTTP 200).
+- Lighthouse and production memory/latency/concurrency re-measurement after any homepage optimization (run via `lighthouse-concurrency.yml` / `production-benchmark.yml`).
+
+---
+
+## Manual GitHub Actions dispatch
 If `gh` CLI is unavailable, trigger workflows manually at:
 - https://github.com/Aishvarya-2216/mirror-scan-compass/actions/workflows/lighthouse-concurrency.yml
 - https://github.com/Aishvarya-2216/mirror-scan-compass/actions/workflows/production-benchmark.yml
