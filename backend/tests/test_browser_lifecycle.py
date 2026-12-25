@@ -152,7 +152,7 @@ async def test_cancelled_scan_closes_contexts(local_server):
 
         from app.scanner import _browser_pool
         if _browser_pool is not None:
-            browsers = list(_browser_pool._browsers.values())
+            browsers = [b for group in _browser_pool._browsers.values() for b in group]
             if browsers:
                 contexts = browsers[0].contexts
                 open_contexts = [c for c in contexts if not c.is_closed()]
