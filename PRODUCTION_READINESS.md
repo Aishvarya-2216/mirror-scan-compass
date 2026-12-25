@@ -4,7 +4,7 @@
 
 ## CI Status
 
-All 8/8 main-branch CI checks passed on commit `6de05f1` (CI#157), including Private Linux deployment, Semgrep, Gitleaks, Trivy, pip-audit, backend tests, frontend tests/build, and controlled compatibility.
+All 8/8 main-branch CI checks passed on commit `1ca20e0` (CI#162) and security scanning #38, including Private Linux deployment, Semgrep, Gitleaks, Trivy, pip-audit, backend tests, frontend tests/build, and controlled compatibility.
 
 ## Fixes Implemented (Phase B3)
 
@@ -12,7 +12,8 @@ All 8/8 main-branch CI checks passed on commit `6de05f1` (CI#157), including Pri
 |--------|-----|-------------|
 | `6de05f1` | Browser close timing recorded under browser pool reuse; fixes `KeyError: 'browser_close'` in signed-proxy deadline test |
 | `5ceecdb` | Pooled context cleanup via `close_session_contexts`; distinguishes pooled release from physical Chromium shutdown; 5 browser lifecycle regression tests |
-| `2b4e611` | Multi-browser pool with round-robin/least-loaded scan distribution; faster JPEG screenshot via CDP `capture_viewport` |
+| `2b4e611` | Multi-browser pool with least-loaded scan distribution; JPEG screenshot via CDP `capture_viewport` (later reverted to PNG) |
+| `1ca20e0` | Restore PNG screenshots; fix timeout test to exercise real CDP screenshot path; replace exclusive checkout with per-browser lease counters; add concurrent-cancellation isolation regression |
 
 ### Browser Lifecycle
 - `browser_close` timing stage now performs actual context cleanup (not a `pass`) under pool mode
@@ -82,3 +83,23 @@ Anonymous passive scans strictly block `POST /v1/dev_browser`. Authenticated sca
 - See `DEPLOYMENT_GUIDE.md` section "Optional Isolated Clerk Development Bootstrap" for exact steps
 
 No Clerk credentials, session cookies, or secret keys are stored in the repository or GitHub Actions secrets.
+
+---
+
+## Phase B3 Execution Log — commit ca20e0
+### Executed locally and verified
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Backend browser lifecycle | pytest backend/tests/test_browser_lifecycle.py | 5 passed |
+| Backend browser regressions | pytest backend/tests/test_browser.py | 8 passed (incl. PNG, CDP timeout, pool reuse) |
+| Benchmark regressions | pytest backend/tests/test_benchmark15_fixes.py backend/tests/test_benchmark14_fixes.py | 26 passed |
+| Benchmark readiness | pytest backend/tests/test_benchmark17_readiness.py backend/tests/test_benchmark18_fixes.py | 4 passed |
+| Frontend tests | 
+ode node_modules/vitest/vitest.mjs run | 157 passed / 17 files |
+| TypeScript | 
+ode node_modules/typescript/bin/tsc --noEmit | 0 errors |
+| Production frontend build | 
+ode node_modules/vite/bin/vite.js build | Succeeded |
+
+Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.
