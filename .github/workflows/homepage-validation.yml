@@ -43,6 +43,7 @@ jobs:
         run: |
           stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml)
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/scan.py' < deploy/benchmark/scan.py
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < deploy/benchmark/homepage.json
           "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence > "$RUNNER_TEMP/live.json"
           "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
