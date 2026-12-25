@@ -175,7 +175,7 @@ async def observe(
         ))
     )
     # Keep the single-page event listeners collecting through screenshot capture.
-    screenshot = None if crawl else await page.screenshot(type="png")
+    screenshot = None if crawl else await capture_viewport(page, jpeg=True, max_bytes=2 * 1024 * 1024, compact=True)
     network.target.check_request(page.url)
     report = PageObservation(
         # A script can update location through the History API. Keep the
@@ -243,29 +243,71 @@ class BrowserPool:
     The browser process itself stays alive across sessions for reuse, so
     ``browser_close`` under pool mode means "release session contexts back to
     the pool" rather than "shut down Chromium".
+
+    Multiple Chromium processes are kept per sandbox mode so concurrent scans
+    can render in parallel instead of serializing through a single browser.
     """
 
     def __init__(self) -> None:
         self._playwright: Playwright | None = None
-        self._browsers: dict[bool, Browser] = {}
+        self._browsers: dict[bool, list[Browser]] = {}
         self._contexts: dict[Browser, set[BrowserContext]] = {}
+        self._checked_out: set[Browser] = set()
         self._lock = asyncio.Lock()
         self._closed = False
+        self._max_browsers = max(1, min((os.cpu_count() or 2), 8))
 
     async def get(self, target: Target, timing: ScanTiming | None) -> Browser:
         sandbox = os.getenv("MIRROR_CLOUD") == "1" or not target.address.is_loopback
         async with self._lock:
             if self._closed:
                 raise RuntimeError("The browser pool is closed.")
-            browser = self._browsers.get(sandbox)
-            if browser is not None and browser.is_connected():
+            browsers = self._browsers.setdefault(sandbox, [])
+            # Prefer an idle, unchecked-out browser in this sandbox group.
+            for browser in browsers:
+                if (
+                    browser.is_connected()
+                    and browser not in self._checked_out
+                    and not self._contexts.get(browser)
+                ):
+                    self._checked_out.add(browser)
+                    return browser
+            # Create a new browser if under the concurrency limit.
+            if len(browsers) < self._max_browsers:
+                if self._playwright is None:
+                    self._playwright = await start_playwright(timing)
+                browser = await launch_browser(self._playwright, target, timing)
+                browsers.append(browser)
+                self._contexts.setdefault(browser, set())
+                self._checked_out.add(browser)
                 return browser
+            # Otherwise return the least-loaded connected browser not checked out.
+            available = [
+                b for b in browsers
+                if b.is_connected() and b not in self._checked_out
+            ]
+            if available:
+                chosen = min(available, key=lambda b: len(self._contexts.get(b, set())))
+                self._checked_out.add(chosen)
+                return chosen
+            # All browsers checked out; reuse the least-loaded one.
+            connected = [b for b in browsers if b.is_connected()]
+            if connected:
+                chosen = min(connected, key=lambda b: len(self._contexts.get(b, set())))
+                self._checked_out.add(chosen)
+                return chosen
+            # All browsers disconnected; launch a replacement.
             if self._playwright is None:
                 self._playwright = await start_playwright(timing)
             browser = await launch_browser(self._playwright, target, timing)
-            self._browsers[sandbox] = browser
+            browsers.append(browser)
             self._contexts.setdefault(browser, set())
+            self._checked_out.add(browser)
             return browser
+
+    async def release(self, browser: Browser) -> None:
+        async with self._lock:
+            self._checked_out.discard(browser)
 
     async def track_context(self, browser: Browser, context: BrowserContext) -> None:
         async with self._lock:
@@ -301,12 +343,13 @@ class BrowserPool:
     async def close(self) -> None:
         async with self._lock:
             self._closed = True
-            browsers, self._browsers = tuple(self._browsers.values()), {}
+            all_browsers = [b for group in self._browsers.values() for b in group]
+            self._browsers = {}
             playwright, self._playwright = self._playwright, None
         async with AsyncExitStack() as stack:
             if playwright is not None:
                 stack.push_async_callback(playwright.stop)
-            for browser in browsers:
+            for browser in all_browsers:
                 stack.push_async_callback(browser.close)
 
 
@@ -345,6 +388,7 @@ async def browser_session(target: Target, *, timing: ScanTiming | None = None) -
             if timing is not None:
                 async with timing.stage("browser_close"):
                     await _browser_pool.close_session_contexts(browser)
+            await _browser_pool.release(browser)
         return
 
     # Cancellation during driver bootstrap used to abandon the initialization
