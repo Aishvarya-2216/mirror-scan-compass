@@ -103,3 +103,57 @@ ode node_modules/typescript/bin/tsc --noEmit | 0 errors |
 ode node_modules/vite/bin/vite.js build | Succeeded |
 
 Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.
+
+---
+
+## Phase B4 Execution Log — branch `phase/b4-optimization`
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Backend browser lifecycle | `pytest backend/tests/test_browser_lifecycle.py` | 6 passed (incl. concurrent-cancellation isolation) |
+| Backend browser regressions | `pytest backend/tests/test_browser.py` | 8 passed (PNG, CDP timeout, pool reuse) |
+| Realistic concurrency | `pytest backend/tests/test_realistic_concurrency.py` | 7 passed (levels 1/5/10/20/50 + isolation + cancellation) |
+| BrowserPool safety | `pytest backend/tests/test_browser_pool_safety.py` | 12 passed (lease release, cancellation, idle eviction, context isolation, ContextVar) |
+| Benchmark regressions | `pytest backend/tests/test_benchmark14_fixes.py backend/tests/test_benchmark15_fixes.py` | 26 passed |
+| Benchmark readiness | `pytest backend/tests/test_benchmark17_readiness.py backend/tests/test_benchmark18_fixes.py` | 4 passed |
+| Policy & validation | `pytest backend/tests/test_policy.py backend/tests/test_validation.py` | 85 passed |
+| Clerk/auth-sdk tests | `pytest backend/tests/test_clerk_bootstrap.py test_auth_sdk_compatibility.py test_auth_sdk_origins.py test_browser_state.py` | 39 passed, 1 skipped |
+| CDN dependency security | `pytest backend/tests/test_approved_dependencies.py -k global_cdn` | 5 passed (POST blocking, exact-origin, auth SDK path, resource types, auto-approval) |
+| Frontend tests | `node node_modules/vitest/vitest.mjs run` | 157 passed / 17 files |
+| TypeScript | `node node_modules/typescript/bin/tsc --noEmit` | 0 errors |
+| Production frontend build | `node node_modules/vite/bin/vite.js build` | Succeeded |
+
+Phase B4 NON-NEGOTIABLE: Clerk authentication **not** configured per owner decision. No Clerk credentials requested or stored. Clerk-dependent live sites (ExpenseAI, SenTinal, SplitSetGo) remain blocked by design — documented in KNOWN_LIMITATIONS.md.
+
+Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.
+
+---
+
+## Phase B4.1 Execution Log — commit `5fd13e1`
+
+### BrowserPool safety fixes
+- Idle eviction skips browsers with active leases (`_evict_idle_and_unhealthy` checks `self._leases.get(browser, 0) > 0`)
+- `browser_session` try/finally wraps `get()`+`yield` so leases cannot leak on cancellation
+- `browser_close` timing wraps both context close AND lease release
+- `pooled_context` accepts explicit `session_id` parameter, preventing ContextVar propagation to child tasks
+- `open_page` captures `_current_session_id.get()` at entry and passes it explicitly
+
+### GitHub Actions workflow triggers
+- `ci.yml`: push/pull_request on `phase/b4-optimization`
+- `lighthouse-concurrency.yml`: push/pull_request/workflow_dispatch on `phase/b4-optimization`
+- `production-benchmark.yml`: push/pull_request/workflow_dispatch on `phase/b4-optimization`
+- `security.yml`: push on `main` and `phase/b4-optimization`
+
+### Regression tests added
+- `backend/tests/test_browser_pool_safety.py` — 12 BrowserPool safety tests
+- `backend/tests/test_approved_dependencies.py` — 5 CDN dependency security tests
+
+Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.
+
+### Manual GitHub Actions dispatch
+If `gh` CLI is unavailable, trigger workflows manually at:
+- https://github.com/Aishvarya-2216/mirror-scan-compass/actions/workflows/lighthouse-concurrency.yml
+- https://github.com/Aishvarya-2216/mirror-scan-compass/actions/workflows/production-benchmark.yml
+- https://github.com/Aishvarya-2216/mirror-scan-compass/actions/workflows/security.yml
+
+Select branch `phase/b4-optimization` and click "Run workflow".

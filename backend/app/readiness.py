@@ -213,8 +213,11 @@ async def observe_rendering(
     last_busy: float | None = None
     script_floor = min(REGRESSION_OBSERVATION_MS, max(0, window_ms - 750)) / 1000
     # Leave time for sampling and browser work after longer evidence observations.
-    evidence_floor = min(minimum_ms, max(0, window_ms - 750))
-    minimum_seconds = max(min(window_ms / 2000, 1.05), evidence_floor / 1000)
+    evidence_floor = min(minimum_ms, max(0, window_ms - 750)) / 1000
+    minimum_seconds = max(min(window_ms / 2000, 1.05), evidence_floor)
+    # Static pages (visible content, no loading, no scripts) settle quickly;
+    # give them a much shorter minimum observation window.
+    static_floor = min(0.35, minimum_seconds / 3)
     try:
         async with asyncio.timeout_at(asyncio.get_running_loop().time() + window_ms / 1000):
             while True:
@@ -308,12 +311,23 @@ async def observe_rendering(
                     if stable_since is None or previous_signature != sample["signature"]:
                         stable_since = now
                     quiet = now - max(stable_since, network.last_activity)
-                    # Preserve full 2.8s late-script observation on entry routes and
-                    # regression generation; settle already-loaded child routes once quiet.
+                    # Static pages (visible content, no scripts, no loading)
+                    # settle in a fraction of a second; SPAs keep the full
+                    # script observation floor for late hydration.
+                    is_static = (
+                        not sample["executable_scripts"]
+                        and not sample["fontsPending"]
+                        and not sample["loading"]
+                    )
                     needs_script_floor = sample["executable_scripts"] and (
                         regression_observation or (status_code < 400 and not is_child_route)
                     )
-                    startup_floor = max(minimum_seconds, script_floor) if needs_script_floor else minimum_seconds
+                    if is_static:
+                        startup_floor = static_floor
+                    elif needs_script_floor:
+                        startup_floor = max(minimum_seconds, script_floor)
+                    else:
+                        startup_floor = minimum_seconds
                     if quiet >= QUIET_SECONDS and (now - started) >= startup_floor:
                         quiet_ms = round(quiet * 1000)
                         background_activity_stopped = bool(

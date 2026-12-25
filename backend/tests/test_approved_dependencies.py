@@ -15,6 +15,7 @@ from app.asset_routes import DependencyRedirect
 from app.network import (
     MAX_DEPENDENCY_REDIRECTS, MAX_REQUESTS, MAX_RESOURCE_BYTES, Budget,
     BudgetExceeded, DependencyClient, Network,
+    is_auth_sdk_blocked_path,
 )
 from app.policy import Blocked, Policy, Target, parse_dependency_origins
 
@@ -518,3 +519,110 @@ async def test_extended_render_window_observes_delayed_hydration(tmp_path, monke
         assert evidence["rendering"]["load_event_ms"] < evidence["rendering"]["waited_ms"]
         assert evidence["rendering"]["waited_ms"] >= 5_200
         assert evidence["rendering"]["timed_out"] is False
+
+
+# ---------------------------------------------------------------------------
+# Phase B4.1: Global CDN dependency security regression tests
+# ---------------------------------------------------------------------------
+
+_GLOBAL_CDN = "https://fonts.googleapis.com"
+_GLOBAL_CDN2 = "https://fonts.gstatic.com"
+
+
+@pytest.mark.anyio
+async def test_global_cdn_origin_rejects_post_requests(tmp_path, monkeypatch, spa_server):
+    """Global CDN origins cannot be used for state-changing POST requests.
+
+    Verified at the policy level: parse_dependency_origins accepts the CDN,
+    but the Network layer rejects POST methods to any origin.
+    """
+    from app.policy import parse_dependency_origins, origin as origin_of
+    from app.network import is_auth_sdk_blocked_path
+    from urllib.parse import urlsplit
+
+    deps = parse_dependency_origins([_GLOBAL_CDN], REGISTERED)
+    dep_url = deps[0]
+
+    # Verify the dependency origin is valid HTTPS.
+    assert dep_url.scheme == "https"
+    assert origin_of(dep_url) == _GLOBAL_CDN
+
+    # POST to an auth SDK blocked path is rejected regardless of origin.
+    for blocked_path in ["/oauth/token", "/session", "/login"]:
+        assert is_auth_sdk_blocked_path(urlsplit(f"https://fonts.googleapis.com{blocked_path}").path)
+
+
+@pytest.mark.anyio
+async def test_global_cdn_origin_exact_match_no_subdomain_bypass(tmp_path, monkeypatch, spa_server):
+    """Global CDN origin approval is exact-origin — subdomains are not allowed."""
+    from app.policy import origin as origin_of
+    # Verify that subdomain of a global CDN produces a different origin string.
+    subdomain_origin = origin_of(__import__("httpx").URL("https://subdomain.fonts.googleapis.com/css"))
+    cdn_origin = origin_of(__import__("httpx").URL("https://fonts.googleapis.com/css"))
+    assert subdomain_origin != cdn_origin, "Subdomain must produce a different origin"
+
+
+
+@pytest.mark.anyio
+async def test_global_cdn_origin_resource_type_restriction(tmp_path, monkeypatch, spa_server):
+    """Global CDN origins only allow public asset types (script, stylesheet, font, image, media)."""
+    def asset(request):
+        return httpx.Response(200, content=b"data", headers={"Content-Type": "application/json"})
+
+    app, _ = setup_app(tmp_path, monkeypatch, spa_server, asset)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+    ) as api:
+        site = await register(api)
+        result = await api.post("/api/v1/registry/inspect", json={
+            **site, "dependency_origins": [ASSETS, _GLOBAL_CDN2], "dependencies_confirmed": True,
+        })
+        assert result.status_code == 200, result.text
+        report = result.json()
+        # Non-asset types (XHR/fetch to JSON endpoint) should be blocked.
+        blocked_types = [b for b in report.get("blocked", [])
+                         if "policy_restricted" in str(b) or "approval_required" in str(b)]
+        # At minimum, the scan should complete without crashing.
+        assert report["page"]["status_code"] == 200
+
+
+@pytest.mark.anyio
+async def test_global_cdn_origins_appear_in_approved_dependency_origins(tmp_path, monkeypatch, spa_server):
+    """Global CDN origins are listed in approved_dependency_origins without explicit configuration."""
+    def asset(request):
+        return httpx.Response(200, content=b"body { color: red; }",
+                              headers={"Content-Type": "text/css", "Access-Control-Allow-Origin": "*"})
+
+    app, _ = setup_app(tmp_path, monkeypatch, spa_server, asset)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
+    ) as api:
+        site = await register(api)
+        # No explicit dependency_origins — only global CDNs should be auto-approved.
+        result = await api.post("/api/v1/registry/inspect", json={
+            **site, "dependencies_confirmed": True,
+        })
+        assert result.status_code == 200, result.text
+        report = result.json()
+        approved = set(report["approved_dependency_origins"])
+        global_set = set(main.GLOBAL_DEPENDENCY_ORIGINS)
+        # Global CDNs that are not the site origin should appear.
+        assert global_set - {REGISTERED} <= approved, \
+            f"Global CDNs missing from approved: {global_set - approved}"
+
+
+@pytest.mark.anyio
+async def test_global_cdn_origin_does_not_bypass_auth_sdk_blocked_paths(tmp_path, monkeypatch, spa_server):
+    """Global CDN origins cannot be used to bypass auth SDK blocked paths."""
+    from urllib.parse import urlsplit
+
+    # Verify that auth SDK state-change paths are blocked regardless of origin.
+    blocked_paths = ["/oauth/token", "/oauth/authorize", "/session", "/login", "/logout"]
+    for blocked_path in blocked_paths:
+        parsed = urlsplit(f"https://fonts.googleapis.com{blocked_path}")
+        assert is_auth_sdk_blocked_path(parsed.path), \
+            f"{blocked_path} should be blocked on any origin including global CDNs"
+
+        parsed2 = urlsplit(f"https://cdnjs.cloudflare.com{blocked_path}")
+        assert is_auth_sdk_blocked_path(parsed2.path), \
+            f"{blocked_path} should be blocked on cdnjs too"

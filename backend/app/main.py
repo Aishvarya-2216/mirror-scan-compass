@@ -70,7 +70,10 @@ from .verification import VerificationMethod
 # Well-known public static asset origins that are safe to approve for every
 # scan without consuming the caller's per-scan origin allowance. They are
 # validated exactly like any other dependency (HTTPS, exact origin, public
-# IPv4, not an auth SDK origin, no state-changing paths).
+# IPv4, not an auth SDK origin, no state-changing paths). These are well-known
+# public static-asset CDNs used by a large fraction of public websites; they
+# serve read-only fonts, stylesheets, scripts and images and carry no
+# authentication or state-changing surface.
 GLOBAL_DEPENDENCY_ORIGINS = (
     "https://fonts.googleapis.com",
     "https://fonts.gstatic.com",
