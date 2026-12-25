@@ -333,7 +333,11 @@ class BrowserPool:
         self._idle_ttl_seconds = idle_ttl_seconds if idle_ttl_seconds is not None else _default_idle_ttl_seconds()
 
     async def _evict_idle_and_unhealthy(self, sandbox: bool) -> None:
-        """Close idle browsers past their TTL and disconnected browsers."""
+        """Close idle browsers past their TTL and disconnected browsers.
+
+        Never evict a browser that still has active leases — concurrent scans
+        may be sharing it.
+        """
         now = monotonic()
         browsers = self._browsers.setdefault(sandbox, [])
         survivors: list[Browser] = []
@@ -350,6 +354,10 @@ class BrowserPool:
                 self._contexts.pop(browser, None)
                 self._leases.pop(browser, None)
                 self._last_released.pop(browser, None)
+                continue
+            # Never evict a browser with active leases.
+            if self._leases.get(browser, 0) > 0:
+                survivors.append(browser)
                 continue
             last = self._last_released.get(browser)
             if last is not None and (now - last) >= self._idle_ttl_seconds:
@@ -538,20 +546,26 @@ async def browser_session(target: Target, *, timing: ScanTiming | None = None) -
     token = _current_session_id.set(session_id)
     try:
         if _browser_pool is not None:
-            browser = await _browser_pool.get(target, timing)
+            browser = None
             try:
+                browser = await _browser_pool.get(target, timing)
                 yield browser
             finally:
-                # Session teardown under pooled Chromium: close only this
-                # session's contexts (never a concurrent scan's contexts
-                # sharing the same browser), then release the browser back to
-                # the pool. The Chromium process itself stays alive for reuse;
-                # only session contexts are closed here. This is distinct from
-                # physical browser shutdown in the non-pool path below.
-                if timing is not None:
-                    async with timing.stage("browser_close"):
+                if browser is not None:
+                    # Session teardown under pooled Chromium: close only this
+                    # session's contexts (never a concurrent scan's contexts
+                    # sharing the same browser), then release the lease back to
+                    # the pool. This runs even on cancellation so leases cannot
+                    # leak. The Chromium process itself stays alive for reuse;
+                    # only session contexts are closed here — distinct from
+                    # physical browser shutdown in the non-pool path below.
+                    if timing is not None:
+                        async with timing.stage("browser_close"):
+                            await _browser_pool.close_session_contexts(browser, session_id=session_id)
+                            await _browser_pool.release(browser)
+                    else:
                         await _browser_pool.close_session_contexts(browser, session_id=session_id)
-                await _browser_pool.release(browser)
+                        await _browser_pool.release(browser)
             return
 
         # Cancellation during driver bootstrap used to abandon the
@@ -617,20 +631,27 @@ async def page_resources(timing: ScanTiming | None) -> AsyncIterator[AsyncExitSt
 
 
 @asynccontextmanager
-async def pooled_context(browser: Browser, context: BrowserContext) -> AsyncIterator[BrowserContext]:
+async def pooled_context(
+    browser: Browser, context: BrowserContext, session_id: str | None = None
+) -> AsyncIterator[BrowserContext]:
     """Track a browser context with the lifespan pool for leak detection.
 
     The context is registered when created and untracked once it is safely
     owned by the page stack (which closes it on teardown). Stragglers from
     cancelled or failed scans are closed by ``BrowserPool.close_session_contexts``.
+
+    ``session_id`` is captured explicitly rather than read from ContextVar so
+    that child tasks spawned with ``asyncio.create_task`` cannot accidentally
+    inherit the wrong session ownership.
     """
-    if _browser_pool is not None:
-        await _browser_pool.track_context(browser, context)
+    sid = session_id or _current_session_id.get()
+    if _browser_pool is not None and sid is not None:
+        await _browser_pool.track_context(browser, context, sid)
     try:
         yield context
     finally:
-        if _browser_pool is not None:
-            await _browser_pool.untrack_context(browser, context)
+        if _browser_pool is not None and sid is not None:
+            await _browser_pool.untrack_context(browser, context, sid)
 
 
 @asynccontextmanager
@@ -641,6 +662,9 @@ async def open_page(
     browser_state: BrowserState | None = None, document_timeout: float = 5.0,
 ) -> AsyncIterator[tuple[Page, Network]]:
     """Isolate cookies, storage and route handlers on every visit."""
+    # Capture the session id explicitly so child tasks cannot inherit the
+    # wrong ContextVar value for context ownership tracking.
+    session_id = _current_session_id.get()
     device = device or ("mobile" if mobile else "desktop")
     proxy_url = os.getenv("MIRROR_EGRESS_PROXY_URL", "").strip() or None
     async with page_resources(timing) as stack:
@@ -660,7 +684,7 @@ async def open_page(
                 is_mobile=device != "desktop",
                 has_touch=device != "desktop",
             )
-            async with pooled_context(browser, context) as ctx:
+            async with pooled_context(browser, context, session_id=session_id) as ctx:
                 await stack.enter_async_context(ctx)
                 network = Network(
                     target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,

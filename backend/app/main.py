@@ -77,9 +77,6 @@ from .verification import VerificationMethod
 GLOBAL_DEPENDENCY_ORIGINS = (
     "https://fonts.googleapis.com",
     "https://fonts.gstatic.com",
-    "https://cdnjs.cloudflare.com",
-    "https://cdn.jsdelivr.net",
-    "https://code.jquery.com",
 )
 
 SCAN_TIMEOUT_SECONDS = 15

@@ -15,6 +15,10 @@ on:
         description: Optional exact public-practice URL for a focused check
         type: string
         default: ''
+  push:
+    branches: [phase/b4-optimization]
+  pull_request:
+    branches: [phase/b4-optimization]
 
 permissions:
   contents: read
