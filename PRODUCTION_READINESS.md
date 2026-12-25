@@ -103,3 +103,24 @@ ode node_modules/typescript/bin/tsc --noEmit | 0 errors |
 ode node_modules/vite/bin/vite.js build | Succeeded |
 
 Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.
+
+---
+
+## Phase B4 Execution Log — branch `phase/b4-optimization`
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Backend browser lifecycle | `pytest backend/tests/test_browser_lifecycle.py` | 6 passed (incl. concurrent-cancellation isolation) |
+| Backend browser regressions | `pytest backend/tests/test_browser.py` | 8 passed (PNG, CDP timeout, pool reuse) |
+| Realistic concurrency | `pytest backend/tests/test_realistic_concurrency.py` | 7 passed (levels 1/5/10/20/50 + isolation + cancellation) |
+| Benchmark regressions | `pytest backend/tests/test_benchmark14_fixes.py backend/tests/test_benchmark15_fixes.py` | 26 passed |
+| Benchmark readiness | `pytest backend/tests/test_benchmark17_readiness.py backend/tests/test_benchmark18_fixes.py` | 4 passed |
+| Policy & validation | `pytest backend/tests/test_policy.py backend/tests/test_validation.py` | 85 passed |
+| Clerk/auth-sdk tests | `pytest backend/tests/test_clerk_bootstrap.py test_auth_sdk_compatibility.py test_auth_sdk_origins.py test_browser_state.py` | 39 passed, 1 skipped |
+| Frontend tests | `node node_modules/vitest/vitest.mjs run` | 157 passed / 17 files |
+| TypeScript | `node node_modules/typescript/bin/tsc --noEmit` | 0 errors |
+| Production frontend build | `node node_modules/vite/bin/vite.js build` | Succeeded |
+
+Phase B4 NON-NEGOTIABLE: Clerk authentication **not** configured per owner decision. No Clerk credentials requested or stored. Clerk-dependent live sites (ExpenseAI, SenTinal, SplitSetGo) remain blocked by design — documented in KNOWN_LIMITATIONS.md.
+
+Not executable in this Windows environment (no Docker, gh, or Linux runner): production container benchmark, cgroup memory P95, live/public authorized cohorts, Linux concurrency levels 10/20/50, and Lighthouse audits. These require the GitHub Actions or Linux deployment and must be reported from that run, not from this machine.

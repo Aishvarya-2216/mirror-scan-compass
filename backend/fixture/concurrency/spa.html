@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concurrency fixture · spa</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: #0b0c10; color: #c5c6c7; }
+  nav { display: flex; gap: 1rem; margin-bottom: 1rem; }
+  a { color: #66fcf1; text-decoration: none; padding: 0.4rem 0.8rem; border: 1px solid #1f2833; border-radius: 4px; }
+  a:hover { background: #1f2833; }
+  .route { display: none; padding: 1rem; border: 1px solid #1f2833; border-radius: 8px; background: #12141e; }
+  .route.active { display: block; }
+  img { max-width: 200px; border-radius: 4px; background: #1f2833; }
+  h2 { margin-top: 0; }
+</style>
+<nav>
+  <a href="#/" data-route="home">Home</a>
+  <a href="#/gallery" data-route="gallery">Gallery</a>
+  <a href="#/about" data-route="about">About</a>
+</nav>
+<div id="router">
+  <section id="route-home" class="route active">
+    <h2>Home</h2>
+    <p>Welcome to the single-page application. This route renders client-side content via hash routing.</p>
+    <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='120'%3E%3Crect width='200' height='120' fill='%231f2833'/%3E%3Ctext x='50' y='70' fill='%2366fcf1' font-family='sans-serif' font-size='16'%3EHome%3C/text%3E%3C/svg%3E" alt="Home illustration">
+  </section>
+  <section id="route-gallery" class="route">
+    <h2>Gallery</h2>
+    <p>Image gallery with accessible descriptions.</p>
+    <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='120'%3E%3Crect width='200' height='120' fill='%231f2833'/%3E%3Ctext x='60' y='70' fill='%2366fcf1' font-family='sans-serif' font-size='16'%3EImage 1%3C/text%3E%3C/svg%3E" alt="Gallery item one">
+    <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='120'%3E%3Crect width='200' height='120' fill='%231f2833'/%3E%3Ctext x='60' y='70' fill='%2366fcf1' font-family='sans-serif' font-size='16'%3EImage 2%3C/text%3E%3C/svg%3E" alt="Gallery item two">
+  </section>
+  <section id="route-about" class="route">
+    <h2>About</h2>
+    <p>Accessible about page with proper heading structure and landmark roles.</p>
+  </section>
+</div>
+<script>
+(function () {
+  var routes = document.querySelectorAll('.route');
+  var links = document.querySelectorAll('nav a');
+  var router = document.getElementById('router');
+  function show(routeName) {
+    routes.forEach(function (r) { r.classList.remove('active'); r.setAttribute('aria-hidden', 'true'); });
+    var target = document.getElementById('route-' + routeName);
+    if (target) {
+      target.classList.add('active');
+      target.removeAttribute('aria-hidden');
+    }
+    links.forEach(function (a) {
+      if (a.getAttribute('data-route') === routeName) a.classList.add('active');
+      else a.classList.remove('active');
+    });
+  }
+  links.forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      history.pushState(null, '', a.getAttribute('href'));
+      show(a.getAttribute('data-route'));
+    });
+  });
+  window.addEventListener('popstate', function () {
+    var hash = location.hash.replace('#/', '') || 'home';
+    show(hash);
+  });
+  show(location.hash.replace('#/', '') || 'home');
+})();
+</script>
