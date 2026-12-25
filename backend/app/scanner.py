@@ -13,6 +13,7 @@ import httpx
 from anyio import CancelScope
 from playwright.async_api import (
     Browser,
+    BrowserContext,
     CDPSession,
     Page,
     Playwright,
@@ -236,11 +237,18 @@ async def launch_browser(
 
 
 class BrowserPool:
-    """Reuse Chromium processes while keeping browser contexts isolated."""
+    """Reuse Chromium processes while keeping browser contexts isolated.
+
+    Contexts are created per page/session and closed when that session ends.
+    The browser process itself stays alive across sessions for reuse, so
+    ``browser_close`` under pool mode means "release session contexts back to
+    the pool" rather than "shut down Chromium".
+    """
 
     def __init__(self) -> None:
         self._playwright: Playwright | None = None
         self._browsers: dict[bool, Browser] = {}
+        self._contexts: dict[Browser, set[BrowserContext]] = {}
         self._lock = asyncio.Lock()
         self._closed = False
 
@@ -256,7 +264,39 @@ class BrowserPool:
                 self._playwright = await start_playwright(timing)
             browser = await launch_browser(self._playwright, target, timing)
             self._browsers[sandbox] = browser
+            self._contexts.setdefault(browser, set())
             return browser
+
+    async def track_context(self, browser: Browser, context: BrowserContext) -> None:
+        async with self._lock:
+            self._contexts.setdefault(browser, set()).add(context)
+
+    async def untrack_context(self, browser: Browser, context: BrowserContext) -> None:
+        async with self._lock:
+            contexts = self._contexts.get(browser)
+            if contexts is not None:
+                contexts.discard(context)
+                if not contexts:
+                    self._contexts.pop(browser, None)
+
+    async def close_session_contexts(self, browser: Browser) -> int:
+        """Close any contexts still open for this browser (leak safety net).
+
+        Returns the number of contexts actually closed. Normal session contexts
+        are already closed by ``page_resources``; this only catches stragglers
+        from cancelled or failed scans.
+        """
+        async with self._lock:
+            contexts = set(self._contexts.get(browser, ()))
+        closed = 0
+        for context in contexts:
+            try:
+                if not context.is_closed():
+                    await context.close()
+                    closed += 1
+            except Exception:
+                pass
+        return closed
 
     async def close(self) -> None:
         async with self._lock:
@@ -296,12 +336,15 @@ async def browser_session(target: Target, *, timing: ScanTiming | None = None) -
         try:
             yield browser
         finally:
-            # Session teardown: isolated contexts are released and the browser
-            # is returned to the pool. Record the close stage so scan timings
-            # stay complete under lifespan-scoped Chromium reuse.
+            # Session teardown under pooled Chromium: close any contexts still
+            # open for this browser (leak safety net from cancelled/failed
+            # scans), then release the browser back to the pool. The Chromium
+            # process itself stays alive for reuse; only session contexts are
+            # closed here. This is distinct from physical browser shutdown in
+            # the non-pool path below.
             if timing is not None:
                 async with timing.stage("browser_close"):
-                    pass
+                    await _browser_pool.close_session_contexts(browser)
         return
 
     # Cancellation during driver bootstrap used to abandon the initialization
@@ -363,6 +406,23 @@ async def page_resources(timing: ScanTiming | None) -> AsyncIterator[AsyncExitSt
 
 
 @asynccontextmanager
+async def pooled_context(browser: Browser, context: BrowserContext) -> AsyncIterator[BrowserContext]:
+    """Track a browser context with the lifespan pool for leak detection.
+
+    The context is registered when created and untracked once it is safely
+    owned by the page stack (which closes it on teardown). Stragglers from
+    cancelled or failed scans are closed by ``BrowserPool.close_session_contexts``.
+    """
+    if _browser_pool is not None:
+        await _browser_pool.track_context(browser, context)
+    try:
+        yield context
+    finally:
+        if _browser_pool is not None:
+            await _browser_pool.untrack_context(browser, context)
+
+
+@asynccontextmanager
 async def open_page(
     browser: Browser, target: Target, budget: Budget, *, mobile: bool = False,
     dependencies: tuple[Target, ...] = (), observe_dependencies: bool = False,
@@ -381,31 +441,33 @@ async def open_page(
             await stack.enter_async_context(scoped.client)
             approved[origin(dependency.url)] = scoped
         async with timing.stage("browser_context", limit=5) if timing else nullcontext():
-            context = await stack.enter_async_context(await browser.new_context(
+            context = await browser.new_context(
                 offline=True,
                 service_workers="block",
                 accept_downloads=False,
                 viewport=VIEWPORTS[device],
                 is_mobile=device != "desktop",
                 has_touch=device != "desktop",
-            ))
-            network = Network(
-                target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
-                observe_dependencies=observe_dependencies, primary_scope=primary,
-                browser_state=browser_state, document_timeout=document_timeout,
             )
-            stack.push_async_callback(network.close)
-            navigation_timeout = max(10_000, int(document_timeout * 1000))
-            context.set_default_timeout(navigation_timeout)
-            context.set_default_navigation_timeout(navigation_timeout)
-            context.set_default_timeout(10_000)
-            await context.route_web_socket("**/*", network.block_websocket)
-            if approved:
-                page = await context.new_page()
-                await intercept_chromium(await context.new_cdp_session(page), network.handle)
-            else:
-                await context.route("**/*", network.handle)
-                page = await context.new_page()
+            async with pooled_context(browser, context) as ctx:
+                await stack.enter_async_context(ctx)
+                network = Network(
+                    target, primary.client, budget, via_proxy=primary.via_proxy, dependencies=approved,
+                    observe_dependencies=observe_dependencies, primary_scope=primary,
+                    browser_state=browser_state, document_timeout=document_timeout,
+                )
+                stack.push_async_callback(network.close)
+                navigation_timeout = max(10_000, int(document_timeout * 1000))
+                ctx.set_default_timeout(navigation_timeout)
+                ctx.set_default_navigation_timeout(navigation_timeout)
+                ctx.set_default_timeout(10_000)
+                await ctx.route_web_socket("**/*", network.block_websocket)
+                if approved:
+                    page = await ctx.new_page()
+                    await intercept_chromium(await ctx.new_cdp_session(page), network.handle)
+                else:
+                    await ctx.route("**/*", network.handle)
+                    page = await ctx.new_page()
         yield page, network
 
 
