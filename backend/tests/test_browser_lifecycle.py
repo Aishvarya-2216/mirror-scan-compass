@@ -25,7 +25,14 @@ def local_server():
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/cookie":
+            if self.path == "/slow":
+                import time
+                time.sleep(5)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<html><body>Slow</body></html>")
+            elif self.path == "/cookie":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Set-Cookie", "session=first-visit; Path=/")
@@ -125,6 +132,45 @@ async def test_browser_close_timing_recorded(local_server):
         stages = {e.stage: e.outcome for e in timing.entries}
         assert "browser_close" in stages, f"browser_close timing missing: {stages}"
         assert stages["browser_close"] == "ok", f"browser_close not ok: {stages}"
+
+
+@pytest.mark.anyio
+async def test_cancelled_scan_does_not_affect_concurrent_scan(local_server):
+    """Cancelling one shared-browser lease must not close the other scan."""
+    port = local_server.rsplit(":", 1)[-1]
+    base = f"http://127.0.0.1:{port}"
+
+    async with browser_pool_lifecycle():
+        async def slow_scan():
+            async with browser_session(make_target(base, "/slow"), timing=None) as browser:
+                async with open_page(browser, make_target(base, "/slow"), Budget()) as (page, _network):
+                    await page.goto(f"{base}/slow", timeout=10000)
+                return browser
+
+        async def fast_scan():
+            async with browser_session(make_target(base), timing=None) as browser:
+                async with open_page(browser, make_target(base), Budget()) as (page, _network):
+                    await page.goto(f"{base}/")
+                return browser
+
+        fast_task = asyncio.create_task(fast_scan())
+        await asyncio.sleep(0.5)
+        slow_task = asyncio.create_task(slow_scan())
+        await asyncio.sleep(0.5)
+        slow_task.cancel()
+        try:
+            await slow_task
+        except asyncio.CancelledError:
+            pass
+        fast_browser = await fast_task
+        assert fast_browser.is_connected(), "Cancelled scan closed the shared browser"
+        async with open_page(fast_browser, make_target(base), Budget()) as (page, _network):
+            await page.goto(f"{base}/read")
+            assert await page.title() == ""
+
+        from app.scanner import _browser_pool
+        browsers = [b for group in _browser_pool._browsers.values() for b in group]
+        assert any(b.is_connected() for b in browsers)
 
 
 @pytest.mark.anyio

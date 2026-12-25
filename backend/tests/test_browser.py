@@ -104,7 +104,7 @@ async def test_timeout_closes_real_browser_and_releases_slot(
 
     with monkeypatch.context() as patch:
         patch.setattr(main, "SCAN_TIMEOUT_SECONDS", 10)
-        patch.setattr(Page, "screenshot", stalled_screenshot)
+        patch.setattr(scanner, "capture_viewport", stalled_screenshot)
         response = await scan(fixture_client, sites[0].origin)
     assert response.status_code == 504
     assert pages[0].is_closed()

@@ -175,7 +175,7 @@ async def observe(
         ))
     )
     # Keep the single-page event listeners collecting through screenshot capture.
-    screenshot = None if crawl else await capture_viewport(page, jpeg=True, max_bytes=2 * 1024 * 1024, compact=True)
+    screenshot = None if crawl else await capture_viewport(page, jpeg=False, max_bytes=2 * 1024 * 1024, compact=False)
     network.target.check_request(page.url)
     report = PageObservation(
         # A script can update location through the History API. Keep the
@@ -252,7 +252,10 @@ class BrowserPool:
         self._playwright: Playwright | None = None
         self._browsers: dict[bool, list[Browser]] = {}
         self._contexts: dict[Browser, set[BrowserContext]] = {}
-        self._checked_out: set[Browser] = set()
+        # Active leases per browser. A browser process may be shared by
+        # concurrent scans; each scan owns its own contexts and releases its
+        # lease exactly once on teardown.
+        self._leases: dict[Browser, int] = {}
         self._lock = asyncio.Lock()
         self._closed = False
         self._max_browsers = max(1, min((os.cpu_count() or 2), 8))
@@ -265,12 +268,8 @@ class BrowserPool:
             browsers = self._browsers.setdefault(sandbox, [])
             # Prefer an idle, unchecked-out browser in this sandbox group.
             for browser in browsers:
-                if (
-                    browser.is_connected()
-                    and browser not in self._checked_out
-                    and not self._contexts.get(browser)
-                ):
-                    self._checked_out.add(browser)
+                if browser.is_connected() and not self._contexts.get(browser):
+                    self._leases[browser] = self._leases.get(browser, 0) + 1
                     return browser
             # Create a new browser if under the concurrency limit.
             if len(browsers) < self._max_browsers:
@@ -279,22 +278,25 @@ class BrowserPool:
                 browser = await launch_browser(self._playwright, target, timing)
                 browsers.append(browser)
                 self._contexts.setdefault(browser, set())
-                self._checked_out.add(browser)
+                self._leases[browser] = 1
                 return browser
             # Otherwise return the least-loaded connected browser not checked out.
-            available = [
-                b for b in browsers
-                if b.is_connected() and b not in self._checked_out
-            ]
+            available = [b for b in browsers if b.is_connected()]
             if available:
-                chosen = min(available, key=lambda b: len(self._contexts.get(b, set())))
-                self._checked_out.add(chosen)
+                chosen = min(
+                    available,
+                    key=lambda b: (self._leases.get(b, 0), len(self._contexts.get(b, set()))),
+                )
+                self._leases[chosen] = self._leases.get(chosen, 0) + 1
                 return chosen
             # All browsers checked out; reuse the least-loaded one.
             connected = [b for b in browsers if b.is_connected()]
             if connected:
-                chosen = min(connected, key=lambda b: len(self._contexts.get(b, set())))
-                self._checked_out.add(chosen)
+                chosen = min(
+                    connected,
+                    key=lambda b: (self._leases.get(b, 0), len(self._contexts.get(b, set()))),
+                )
+                self._leases[chosen] = self._leases.get(chosen, 0) + 1
                 return chosen
             # All browsers disconnected; launch a replacement.
             if self._playwright is None:
@@ -302,12 +304,16 @@ class BrowserPool:
             browser = await launch_browser(self._playwright, target, timing)
             browsers.append(browser)
             self._contexts.setdefault(browser, set())
-            self._checked_out.add(browser)
+            self._leases[browser] = 1
             return browser
 
     async def release(self, browser: Browser) -> None:
         async with self._lock:
-            self._checked_out.discard(browser)
+            count = self._leases.get(browser, 0)
+            if count > 1:
+                self._leases[browser] = count - 1
+            else:
+                self._leases.pop(browser, None)
 
     async def track_context(self, browser: Browser, context: BrowserContext) -> None:
         async with self._lock:
