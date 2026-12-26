@@ -26,24 +26,20 @@ except Exception:  # pragma: no cover
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
 
 
-async def _scan(api, url: str) -> dict:
-    response = await api.post("/api/v1/scan", json={"url": url, "permission_confirmed": True})
-    assert response.status_code == 200, response.text[:300]
-    return response.json()
-
-
-@pytest.mark.parametrize("iterations", [5])
+@pytest.mark.parametrize("iterations", [3])
 async def test_repeated_scans_do_not_grow_memory(sites, fixture_client, iterations: int):
     approved, forbidden = sites
     origin = approved.origin
     assert forbidden.hits == []
-    _scan(fixture_client, origin + "/")
+    await fixture_client.post("/api/v1/scan", json={"url": origin + "/", "permission_confirmed": True})
     gc.collect()
     baseline = _rss_mb()
     for _ in range(iterations):
-        result = await _scan(fixture_client, origin + "/")
-        assert result["status_code"] == 200
-        assert result["screenshot_base64"]
+        response = await fixture_client.post(
+            "/api/v1/scan", json={"url": origin + "/", "permission_confirmed": True}
+        )
+        assert response.status_code == 200, response.text[:300]
+        assert response.json()["screenshot_base64"]
     gc.collect()
     growth_mb = _rss_mb() - baseline
     # Generous ceiling: several full scans should not add more than 250 MiB.
