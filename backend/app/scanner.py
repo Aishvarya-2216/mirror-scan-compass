@@ -239,9 +239,13 @@ async def observe(
     failures = report.failed_requests
     if screenshot is None:
         return report
+    # Free the raw frame before base64 encoding so the large buffer is not
+    # retained alongside the encoded evidence for the duration of serialization.
+    encoded = base64.b64encode(screenshot).decode("ascii")
+    del screenshot
     return ScanResult(
         **report.model_dump(),
-        screenshot_base64=base64.b64encode(screenshot).decode("ascii"),
+        screenshot_base64=encoded,
     )
 
 

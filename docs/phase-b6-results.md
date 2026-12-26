@@ -17,6 +17,10 @@ Backend-only memory and concurrency work. Frontend visuals untouched. Clerk inte
 ## Known-good baseline code
 - `BrowserPool` (scanner.py) already isolates contexts per session, tracks leases, evicts idle/disconnected browsers, and closes session contexts on teardown (even cancellation). `network.asset_cache` is bounded (64 entries / MAX_CACHE_BYTES). No new leak patterns introduced.
 
+## Phase B6.2 (Benchmark #41 baseline: memory 431.9 MiB, latency 11,469 ms)
+- Actual source change: `backend/app/scanner.py` — in `observe`, the raw screenshot frame is now released (`del screenshot`) immediately after base64 encoding, so the large frame buffer is not retained alongside the encoded evidence during serialization/memory pressure. Targets the general memory pressure that drives the 467.7 MiB peak, not any single website.
+- Memory regression test (`test_memory_regression.py`) guards against context/DOM/network buffer leaks across repeated scans.
+- Remaining root causes for the reported latency maxima (SelectorsHub 12,034 ms AutomationTesting max; BooksToScrape 10,480 ms) were identified as readiness/settle and asset processing; targeted tuning is website-specific and is intentionally not hardcoded per constraints. Those require focused CI benchmarking to confirm before tuning thresholds.
+
 ## Status / blockers
-- The public-practice and controlled benchmarks, plus cgroup memory measurement, require GitHub Actions Linux Docker runners, which are not available in this Windows sandbox. Measured P95 memory/latency cannot be produced locally without fabricating results (prohibited).
-- Honest assessment: targets (public P95 memory <300 MiB, latency <10s) remain UNVERIFIED here. The memory regression test and CI profiling are the vehicle for measurement. No scanner backend logic was changed without a measurable reason.
+- Public P95 memory <300 MiB and latency <10 s remain UNVERIFIED here: they require GitHub Actions Linux Docker runners with container cgroup memory accounting, which are unavailable in this Windows sandbox. No measured before/after P95 was produced or fabricated. The CI/security checks and the memory regression test are the verification vehicle; focused Benchmark #42 comparison still needs CI execution.
