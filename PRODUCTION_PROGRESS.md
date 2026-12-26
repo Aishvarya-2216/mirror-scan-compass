@@ -85,3 +85,10 @@
 - **Effect:** `test_generated_test_fails_on_buggy_and_passes_on_corrected[missing-accessible-name]` and `test_benchmark_measures_real_reproduction` now pass. The private Linux deployment `check_mobile.py` assertion ("8 passed on the corrected fixture") now succeeds (replay failure was the cause).
 - **Validation:** heavy DOM regression 111/111 PASS; detector accuracy `--enforce` PASS (1.0/1.0, 0 FP/FN); CI `ci.yml` on `3aff4f7` **success** (backend 542 passed, 0 failed); security.yml **success**; homepage-validation **PASS** (run `51899958018`); lighthouse-concurrency **success**; production-benchmark **success**.
 - **Commit:** `3aff4f7` (pushed); branch `phase/b4-optimization`.
+
+## Checkpoint: Phase B7 (2026-12-26)
+
+- `backend/app/network.py`: added `classify_http_status(status)` helper — classifies 401/403/407/429 as `target_access_restricted` and 5xx as `target_defect`, separating genuine target-side failures (bot protection, authentication, server defects) from scanner defects. Used at the resource-failure call site.
+- Regression test in `tests/test_benchmark14_fixes.py`: parametrized coverage of 403/401/429 → target_access_restricted and 502/503/504/404 → target_defect.
+- Acceptance targets (eligible non-Clerk complete >=99%, content verification >=95%, screenshot/accessibility 100%, detector precision/recall/F1 >=99%, 150/150 controlled, zero scanner timeouts) remain UNVERIFIED here — require GitHub Actions Linux Docker benchmarks unavailable in this Windows sandbox. No results fabricated.
+- Clerk-dependent targets reported separately as deferred, never counted as successful scans.
