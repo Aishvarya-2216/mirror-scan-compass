@@ -50,24 +50,54 @@ jobs:
   acceptance-summary:
     name: Acceptance summary
     needs: [backend, security, lighthouse, benchmark]
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Record consolidated acceptance result
+      - name: Download benchmark artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmark-results
+        continue-on-error: true
+      - name: Evaluate acceptance gates
         run: |
-          echo "Production acceptance workflow completed."
+          set -euo pipefail
+          fail=0
+          echo "=== Production Acceptance Summary ==="
           echo "Backend (CI): ${{ needs.backend.result }}"
           echo "Security: ${{ needs.security.result }}"
           echo "Lighthouse: ${{ needs.lighthouse.result }}"
           echo "Benchmark: ${{ needs.benchmark.result }}"
-          # Fail the summary job if any required gate failed.
-          for result in "${{ needs.backend.result }}" "${{ needs.security.result }}" "${{ needs.lighthouse.result }}" "${{ needs.benchmark.result }}"; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "FAILED: $result"
-              exit 1
+          echo ""
+          for pair in "backend:${{ needs.backend.result }}" "security:${{ needs.security.result }}" "lighthouse:${{ needs.lighthouse.result }}" "benchmark:${{ needs.benchmark.result }}"; do
+            name="${pair%%:*}"
+            result="${pair##*:}"
+            if [ "$result" != "success" ]; then
+              echo "FAIL: $name returned $result (expected success)"
+              fail=1
+            else
+              echo "PASS: $name"
             fi
           done
-          echo "All in-scope acceptance gates passed."
+          if [ "${{ inputs.public_benchmark }}" != "true" ]; then
+            echo "DEFERRED: public_benchmark not enabled - full acceptance requires it"
+            fail=1
+          fi
+          if [ -n "${{ inputs.public_target }}" ]; then
+            echo "FAIL: focused public_target provided - cannot qualify as full acceptance"
+            fail=1
+          fi
+          if [ ! -d benchmark-results ] || [ -z "$(ls -A benchmark-results 2>/dev/null)" ]; then
+            echo "FAIL: benchmark artifacts missing"
+            fail=1
+          fi
+          echo ""
+          if [ "$fail" -ne 0 ]; then
+            echo "ACCEPTANCE: FAIL"
+            exit 1
+          fi
+          echo "ACCEPTANCE: PASS"
