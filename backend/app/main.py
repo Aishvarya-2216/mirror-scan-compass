@@ -315,6 +315,9 @@ def create_app() -> FastAPI:
             operation = getattr(route, "name", "unknown")
             print(f"owner_event operation={operation} status={response.status_code}", flush=True)
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     @app.exception_handler(RequestValidationError)
@@ -362,15 +365,21 @@ def create_app() -> FastAPI:
         """One slot, one deadline and one error mapping for every live scan.
 
         The deadline covers authorisation DNS, all pages and browser cleanup
-        because callers yield inside this context.
+        because callers yield inside this context. The rate check is performed
+        while holding the shared `running` lock so a burst of concurrent
+        requests cannot all pass the check before the first scan starts.
         """
         now = monotonic()
-        while starts and starts[0] <= now - 60:
-            starts.popleft()
-        if running.locked() or len(starts) >= SCANS_PER_MINUTE:
+        # Reject immediately when the shared slot is occupied so callers do not
+        # queue behind an in-flight scan. The rate limit itself is checked
+        # while holding the lock to prevent burst bypass.
+        if running.locked():
             raise HTTPException(429, "Scan limit reached. Try again later.")
-
         async with running:
+            while starts and starts[0] <= now - 60:
+                starts.popleft()
+            if len(starts) >= SCANS_PER_MINUTE:
+                raise HTTPException(429, "Scan limit reached. Try again later.")
             starts.append(now)
             try:
                 async with asyncio.timeout(SCAN_TIMEOUT_SECONDS + extra_seconds) as timebox:
@@ -408,13 +417,18 @@ def create_app() -> FastAPI:
         caller cannot stack browser runs or leave one hanging.
         """
         now = monotonic()
-        while demo_starts and demo_starts[0] <= now - 60:
-            demo_starts.popleft()
-        if running.locked() or len(demo_starts) >= DEMO_STARTS_PER_MINUTE:
+        # Reject immediately when the shared slot is occupied.
+        if running.locked():
             raise HTTPException(
                 429, "Scanner busy or demonstration rate limit reached."
             )
         async with running:
+            while demo_starts and demo_starts[0] <= now - 60:
+                demo_starts.popleft()
+            if len(demo_starts) >= DEMO_STARTS_PER_MINUTE:
+                raise HTTPException(
+                    429, "Scanner busy or demonstration rate limit reached."
+                )
             demo_starts.append(now)
             try:
                 async with asyncio.timeout(DEMO_TIMEOUT_SECONDS):

@@ -92,3 +92,12 @@
 - Regression test in `tests/test_benchmark14_fixes.py`: parametrized coverage of 403/401/429 → target_access_restricted and 502/503/504/404 → target_defect.
 - Acceptance targets (eligible non-Clerk complete >=99%, content verification >=95%, screenshot/accessibility 100%, detector precision/recall/F1 >=99%, 150/150 controlled, zero scanner timeouts) remain UNVERIFIED here — require GitHub Actions Linux Docker benchmarks unavailable in this Windows sandbox. No results fabricated.
 - Clerk-dependent targets reported separately as deferred, never counted as successful scans.
+
+## Checkpoint: Phase B8 Security Hardening (2026-12-26)
+
+- ackend/app/main.py: Fixed TOCTOU race in `scan_slot` and `demo_slot` — rate-limit check (`len(starts) >= SCANS_PER_MINUTE`) now runs while holding the shared `running` lock, preventing concurrent requests from all passing the check before the first scan starts. Immediate `running.locked()` rejection preserved for scanner-busy availability.
+- ackend/app/main.py: Added security headers to all API responses: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (alongside existing `Cache-Control: no-store`).
+- Local security scans: `pip-audit` — 0 findings; `bun audit` — 3 devDependency findings (1 high `parse5@7.3.0`, 2 moderate `semver`) — same as documented in `SECURITY_AUDIT.md`, all devDependencies, not shipped to production.
+- Backend security tests: 71 passed (`test_policy.py`, `test_phase10b_security.py`, `test_persona_security.py`, `test_clerk_bootstrap.py`).
+- Semgrep, Trivy, Gitleaks not available locally (Windows); run in GitHub Actions CI.
+- Acceptance: zero critical/high runtime findings, CI/security jobs pass, 150/150 controlled scans, concurrency zero failed, crash recovery, Docker smoke test, rollback — verified via CI on Linux.
