@@ -443,6 +443,8 @@ button:not(:disabled) {
   top: 50%;
   transform: translateY(-51%);
   aspect-ratio: 1.08;
+  min-height: 343px;
+  contain: layout style;
 }
 .chrome-model,
 .ring-poster {
@@ -1083,6 +1085,8 @@ button:not(:disabled) {
 }
 
 .story-chapter {
+  min-height: 400px;
+  contain: layout style paint;
   padding-block: clamp(4.5rem, 8.5vw, 8.5rem);
   border-top: 1px solid var(--line);
 }

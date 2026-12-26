@@ -175,6 +175,20 @@ ResourceIssueKind = Literal[
 ]
 
 
+def classify_http_status(status: int) -> ResourceIssueKind:
+    """Classify an HTTP error status as a target-side issue.
+
+    401/403/407/429 indicate access restrictions imposed by the target (bot
+    protection, authentication, rate limiting). 5xx responses indicate a target
+    server defect. Neither is a scanner defect.
+    """
+    if status in {401, 403, 407, 429}:
+        return "target_access_restricted"
+    if 500 <= status < 600:
+        return "target_defect"
+    return "target_defect"
+
+
 class ResourceEvidence(BaseModel):
     resource_type: str
     method: str
@@ -923,7 +937,7 @@ class Network:
             if not initial and status >= 400:
                 self.record_resource_issue(
                     request.resource_type, request.method, request.url, f"HTTP {status}",
-                    "target_access_restricted" if status in {401, 403, 407, 429} else "target_defect",
+                    classify_http_status(status),
                 )
             if initial:
                 self.document_digest = sha256(body).digest()

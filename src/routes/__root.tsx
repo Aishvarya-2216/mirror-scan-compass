@@ -107,6 +107,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       {
         rel: "preload",
+        href: "/ring.jpg",
+        as: "image",
+        fetchPriority: "high",
+      },
+      {
+        rel: "preload",
         href: assetUrl("fonts/geist.woff2"),
         as: "font",
         type: "font/woff2",

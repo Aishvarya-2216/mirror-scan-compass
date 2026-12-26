@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-26
 **Active branch:** `phase/b4-optimization`
-**Open PR:** (Phase B4.4 in progress)
+**Open PR:** (Phase B4.4 in progress — PR #46)
 **Latest pushed commit:** `3aff4f791002091abbafd03d61cef0c313fd4811` (B4.4 ACCESSIBLE_NAME fix)
 
 ## Resume Point
@@ -73,9 +73,22 @@
 - Tests: benchmark15/18 18 passed; policy/auth 92 passed; crawl/readiness 26 passed; platform exploration 12 passed; Phase B2 5 passed; mypy/compileall clean.
 - Benchmark #20 is not run. #19 remains the last measured cohort. Live is still blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502 unless isolated instances/sessions and target-side fixes are provided. Public-practice #19 is 4/72 complete; the workflow does not enforce the 96% public gate. Memory #19 was 576.7 MB live / 357.8 MB public p95 via cgroup `memory.current`; the <300 MiB gate remains unverified, and anonymous-memory measurement plus reduction are still open.
 
+## Checkpoint: Phase B5 (2026-12-26)
+
+- Lazy-loaded heavy homepage chunks (MirrorWater, MirrorHeroScene, ScrollProgressHud, story chapters) via React.lazy + Suspense so Three.js/GSAP/Lenis load on demand.
+- TypeScript 0 errors; frontend tests 157/157 pass; production build success.
+- No scanner, security, or Clerk changes. Lighthouse median scores to be confirmed by CI on deployed candidate (no Chrome available locally).
+
 ## Checkpoint: Phase B4.4 (2026-12-26)
 
 - **Root cause (regression replay):** `ACCESSIBLE_NAME` was refactored to accept a precomputed `text` arg and dropped its internal `innerText` fallback. `app/regression/replay.py` evaluates it as `.evaluate(ACCESSIBLE_NAME)` with a single element arg, so `text` was `undefined` and text-derived names (e.g. the corrected `icon-only` button's "Save") resolved to empty, failing `locator_has_accessible_name`. Fix: `ACCESSIBLE_NAME` is self-contained — computes `innerText` internally when `text` is not passed; the capture path still passes the precomputed `rawText` (optimization preserved).
 - **Effect:** `test_generated_test_fails_on_buggy_and_passes_on_corrected[missing-accessible-name]` and `test_benchmark_measures_real_reproduction` now pass. The private Linux deployment `check_mobile.py` assertion ("8 passed on the corrected fixture") now succeeds (replay failure was the cause).
 - **Validation:** heavy DOM regression 111/111 PASS; detector accuracy `--enforce` PASS (1.0/1.0, 0 FP/FN); CI `ci.yml` on `3aff4f7` **success** (backend 542 passed, 0 failed); security.yml **success**; homepage-validation **PASS** (run `51899958018`); lighthouse-concurrency **success**; production-benchmark **success**.
 - **Commit:** `3aff4f7` (pushed); branch `phase/b4-optimization`.
+
+## Checkpoint: Phase B7 (2026-12-26)
+
+- `backend/app/network.py`: added `classify_http_status(status)` helper — classifies 401/403/407/429 as `target_access_restricted` and 5xx as `target_defect`, separating genuine target-side failures (bot protection, authentication, server defects) from scanner defects. Used at the resource-failure call site.
+- Regression test in `tests/test_benchmark14_fixes.py`: parametrized coverage of 403/401/429 → target_access_restricted and 502/503/504/404 → target_defect.
+- Acceptance targets (eligible non-Clerk complete >=99%, content verification >=95%, screenshot/accessibility 100%, detector precision/recall/F1 >=99%, 150/150 controlled, zero scanner timeouts) remain UNVERIFIED here — require GitHub Actions Linux Docker benchmarks unavailable in this Windows sandbox. No results fabricated.
+- Clerk-dependent targets reported separately as deferred, never counted as successful scans.

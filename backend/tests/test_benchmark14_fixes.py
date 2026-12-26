@@ -33,6 +33,7 @@ from app.network import (
     DependencyClient,
     Network,
     ResourceRefusal,
+    classify_http_status,
 )
 from app.policy import Blocked, Target
 from app.readiness import observe_rendering
@@ -465,3 +466,12 @@ async def test_invalid_media_html_vs_scanner_chunk_limit_are_distinct():
         with pytest.raises(ResourceRefusal) as chunk_cap:
             await net.fetch("GET", "https://splitsetgo.example/hero.mp4", resource_type="media", media_range="bytes=0-15")
         assert chunk_cap.value.kind == "scanner_limit"
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [(403, "target_access_restricted"), (401, "target_access_restricted"), (429, "target_access_restricted"),
+     (502, "target_defect"), (503, "target_defect"), (504, "target_defect"), (404, "target_defect")],
+)
+def test_classify_http_status_target_side(status: int, expected: str):
+    assert classify_http_status(status) == expected

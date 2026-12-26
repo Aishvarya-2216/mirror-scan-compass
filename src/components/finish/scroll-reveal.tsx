@@ -35,7 +35,7 @@ function splitChildrenToWords(node: ReactNode, keyPrefix = "w"): ReactNode {
       if (!part) return null;
       if (/^\s+$/.test(part)) return part;
       return (
-        <span className="rb-word" key={`${keyPrefix}-${idx}`}>
+        <span className="rb-word" key={`${keyPrefix}-${idx}`} aria-hidden="true">
           {part}
         </span>
       );
@@ -141,7 +141,8 @@ export function ScrollReveal({
 
   return (
     <div ref={containerRef} className={`rb-scroll-reveal ${containerClassName}`}>
-      <div className={`rb-scroll-reveal-text ${textClassName}`}>{splitContent}</div>
+      <span className="sr-only">{children}</span>
+      <div className={`rb-scroll-reveal-text ${textClassName}`} aria-hidden="true">{splitContent}</div>
     </div>
   );
 }

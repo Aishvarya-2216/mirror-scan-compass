@@ -1,21 +1,32 @@
+import { lazy, Suspense } from "react";
 import { useState, useRef, useEffect } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Globe2, Menu, Play, Plus, ShieldCheck, X } from "lucide-react";
 
 import { Brand } from "@/components/mirror-ui";
-import { MirrorWater } from "@/components/finish/water";
-import { MirrorHeroScene } from "@/components/finish/hero-scene";
+const MirrorWater = lazy(() => import("@/components/finish/water").then((m) => ({ default: m.MirrorWater })));
+const MirrorHeroScene = lazy(() =>
+  import("@/components/finish/hero-scene").then((m) => ({ default: m.MirrorHeroScene })),
+);
 import type { RingScrollState } from "@/components/finish/ring";
 import { MirrorMetalButton } from "@/components/finish/metal";
 import { MirrorGlassNavbar } from "@/components/finish/glass";
 import { ScrollReveal } from "@/components/finish/scroll-reveal";
-import {
-  BrowserStackChapter,
-  Metallic404Chapter,
-  RegressionEditorChapter,
-  ScanPortalFinale,
-  ScrollProgressHud,
-} from "@/components/finish/story-chapters";
+const BrowserStackChapter = lazy(() =>
+  import("@/components/finish/story-chapters").then((m) => ({ default: m.BrowserStackChapter })),
+);
+const Metallic404Chapter = lazy(() =>
+  import("@/components/finish/story-chapters").then((m) => ({ default: m.Metallic404Chapter })),
+);
+const RegressionEditorChapter = lazy(() =>
+  import("@/components/finish/story-chapters").then((m) => ({ default: m.RegressionEditorChapter })),
+);
+const ScanPortalFinale = lazy(() =>
+  import("@/components/finish/story-chapters").then((m) => ({ default: m.ScanPortalFinale })),
+);
+const ScrollProgressHud = lazy(() =>
+  import("@/components/finish/story-chapters").then((m) => ({ default: m.ScrollProgressHud })),
+);
 import { rememberDraft } from "@/lib/scan-validation";
 import { assetUrl } from "@/lib/asset";
 
@@ -242,8 +253,12 @@ function LandingPage() {
 
   return (
     <div className="home" ref={root}>
-      <MirrorWater />
-      <ScrollProgressHud />
+      <Suspense fallback={null}>
+        <MirrorWater />
+      </Suspense>
+      <Suspense fallback={null}>
+          <ScrollProgressHud />
+        </Suspense>
       <SiteHeader />
       <main>
         <section className="hero" data-chapter="01">
@@ -293,7 +308,9 @@ function LandingPage() {
                 </span>
               </div>
             </div>
+            <Suspense fallback={null}>
             <MirrorHeroScene scrollState={ringScrollState} />
+          </Suspense>
           </div>
         </section>
 
@@ -311,9 +328,15 @@ function LandingPage() {
           </div>
         </section>
 
+        <Suspense fallback={null}>
         <BrowserStackChapter />
+      </Suspense>
+        <Suspense fallback={null}>
         <Metallic404Chapter />
+      </Suspense>
+        <Suspense fallback={null}>
         <RegressionEditorChapter />
+      </Suspense>
 
         <section className="how home-wrap" id="how-it-works">
           <div>
@@ -352,7 +375,9 @@ function LandingPage() {
       <div className="home-wrap painted-mark" aria-hidden="true">
         <img src={assetUrl("mirror-paint.webp")} alt="" loading="lazy" width="1884" height="267" />
       </div>
+      <Suspense fallback={null}>
       <ScanPortalFinale />
+    </Suspense>
       <footer className="home-wrap home-footer">
         <Brand />
         <span>© 2026 MIRROR</span>
