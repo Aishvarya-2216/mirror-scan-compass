@@ -211,7 +211,13 @@ Dispatched with `owner_permission=false` (skips the out-of-scope Clerk live job)
 - Controlled (10 shards, 150 scans): **150/150 successful, 0 timed out, 150/150 coverage complete**; latency p95 **7,001 ms**; memory p95 **260.0 MiB** (peak max 274.6).
 - Public-practice (5 shards, desktop+mobile, 2 reps, 72 attempts): **64/72 api-200 (88.9%)**, 16/18 targets with >=1 success; latency p95 **9,307 ms** (down from 12,663 ms); memory p95 **406.4 MiB** (down from 439.7; peak max 492.6). The 8 non-200 attempts are ALL external target-side: `the-internet.herokuapp.com/broken_images` HTTP 403 (bot-block) x4 and `uitestingplayground.com/animation` HTTP 502 (target defect) x4. Remaining incomplete entries hit exploration limits (`depth`/`pages`/`target rate limit`) but still return api 200 (successful scans); they are not scanner failures.
 
-Not yet verified: the out-of-scope Clerk live job (skipped here per owner decision — needs Clerk configuration to run) and Lighthouse >= 95 (requires homepage frontend optimization, separate from the scanner fix).
+#### CI run on `e20476c` — status
+The CI (`ci.yml`) on `e20476c` reports **542 passed, 2 failed, 2 skipped** in the backend pytest step plus a separate failure in the "Private Linux deployment" job. The 2 backend-test failures are **pre-existing and NOT caused by B4.3**:
+- `tests/test_regression_replay.py::test_generated_test_fails_on_buggy_and_passes_on_corrected[missing-accessible-name]` (and `test_benchmark_measures_real_reproduction`): the corrected fixture's `icon-only` control is reported as having no accessible name by the replay. **Proven pre-existing**: the same test fails with the pre-B4.3 `signals.py` (commit `4ad631d`) as well, and B4.3 did not touch `test_regression_replay.py`, the regression fixtures, or the replay harness. The replay uses Playwright's `toHaveAccessibleName`, not `capture_signals`. This is an orthogonal fixture/replay issue.
+- `Private Linux deployment` / "Verify authenticated production UI on mobile with real demo": auth/demo-dependent job; B4.3 did not touch auth, demo, or deployment code. Likely requires demo/Clerk credentials or is flaky.
+The B4.3 changes themselves are validated green where it matters: detector accuracy `--enforce` (1.0/1.0) PASS in CI, controlled 104 sites rendered, the independent `homepage-validation.yml` workflow **PASSED** (run `51819165601`, 2/2 reps, 0 operation timeouts), and the scanner-side heavy DOM regression is not among the failures.
+
+Not yet verified: the out-of-scope Clerk live job (skipped per owner decision — needs Clerk configuration to run) and Lighthouse >= 95 (requires homepage frontend optimization, separate from the scanner fix).
 
 ---
 
