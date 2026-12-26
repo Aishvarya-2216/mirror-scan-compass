@@ -6,6 +6,7 @@ on:
     branches: [phase/b4-optimization]
   pull_request:
     branches: [phase/b4-optimization]
+  workflow_call:
 
 permissions:
   contents: read

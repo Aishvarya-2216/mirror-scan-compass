@@ -19,6 +19,23 @@ on:
     branches: [phase/b4-optimization]
   pull_request:
     branches: [phase/b4-optimization]
+  workflow_call:
+    inputs:
+      owner_permission:
+        description: Also run the passive live benchmark on the exact authorized manifest
+        type: boolean
+        required: false
+        default: false
+      public_benchmark:
+        description: Run desktop and mobile on the operator-authorized public practice cohort
+        type: boolean
+        required: false
+        default: false
+      public_target:
+        description: Optional exact public-practice URL for a focused check
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
