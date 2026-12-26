@@ -48,20 +48,6 @@ _PERSISTENT_TRANSPORT_RE = re.compile(
 _PERSISTENT_QUERY_RE = re.compile(r"(?:^|&)(?:transport=(?:polling|websocket)|eio=\d)", re.IGNORECASE)
 
 
-def classify_http_status(status: int) -> str:
-    """Classify an HTTP error status as a target-side issue.
-
-    401/403/407/429 indicate access restrictions imposed by the target (bot
-    protection, authentication, rate limiting). 5xx responses indicate a target
-    server defect. Neither is a scanner defect.
-    """
-    if status in {401, 403, 407, 429}:
-        return "target_access_restricted"
-    if 500 <= status < 600:
-        return "target_defect"
-    return "target_defect"
-
-
 def is_persistent_transport(resource_type: str | None, raw_url: str) -> bool:
     """Identify streaming/long-poll transports that stay open beyond page readiness."""
     rtype = (resource_type or "").lower()
@@ -187,6 +173,20 @@ ResourceIssueKind = Literal[
     "approval_required", "policy_restricted", "scanner_limit", "target_defect",
     "target_access_restricted", "transport_failure", "non_passive_method",
 ]
+
+
+def classify_http_status(status: int) -> ResourceIssueKind:
+    """Classify an HTTP error status as a target-side issue.
+
+    401/403/407/429 indicate access restrictions imposed by the target (bot
+    protection, authentication, rate limiting). 5xx responses indicate a target
+    server defect. Neither is a scanner defect.
+    """
+    if status in {401, 403, 407, 429}:
+        return "target_access_restricted"
+    if 500 <= status < 600:
+        return "target_defect"
+    return "target_defect"
 
 
 class ResourceEvidence(BaseModel):
