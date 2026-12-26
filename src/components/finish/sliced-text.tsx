@@ -74,7 +74,7 @@ export function SlicedText({ text, slices = 5, className = "" }: SlicedTextProps
   }, [slices]);
 
   return (
-    <div ref={rootRef} className={`sliced-text ${className}`} aria-label={text}>
+    <div ref={rootRef} className={`sliced-text ${className}`} role="img" aria-label={text}>
       <span className="sliced-base" aria-hidden="true">
         {text}
       </span>

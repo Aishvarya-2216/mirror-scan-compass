@@ -14,6 +14,18 @@ Frontend-only: homepage lazy-loading of heavy 3D/animation chunks, route-level c
 - Production build: success (`vite build`), no build errors.
 - Heavy 3D chunks (`@react-three/drei`, `three`, `gsap`, `framer-motion`) now emitted as separate lazy chunks rather than in the initial bundle.
 
-## Notes
-- Lighthouse cannot be run in this Windows sandbox (no Chrome/Playwright browsers). Median Lighthouse scores and Core Web Vitals require the CI Lighthouse workflow (`lighthouse-concurrency.yml`) on the deployed candidate. The scanner-side independent homepage validation remains the gating check.
-- Lighthouse Performance >=95 / Accessibility >=95 targets to be confirmed by CI runs on the deployed candidate; remaining bottleneck if any is the page-inherent GSAP/Three.js settle (~5s render_readiness), which is scanner-side, not user-facing LCP for the optimized lazy chunks.
+## Measured Lighthouse (CI, deployed candidate, 2026-12-26)
+Single run via `lighthouse-concurrency.yml` (treosh/lighthouse-ci-action) against https://aishvarya-2216.github.io/mirror-scan-compass/:
+- Performance: 74 (target ≥95) — UNMET
+- Accessibility: 92 (target ≥95) — UNMET (before a11y fixes; aria-prohibited-attr on sliced-text 404 numeral and color-contrast on rb-word spans addressed in follow-up commit)
+- Best Practices: 96 (target ≥95) — MET
+- SEO: 100 — MET
+- LCP: 4.51 s (target ≤2.5 s) — UNMET
+- CLS: 0.006 (target ≤0.1) — MET
+- TBT: 208 ms (target ≤200 ms) — UNMET (marginal)
+
+### LCP element / bottleneck
+`div.ring-poster` (inside the hero 3D stage). Phase breakdown: TTFB 690 ms (15%), Load Delay 3084 ms (68%), Load Time 439 ms (10%), Render Delay 302 ms (7%). The load delay is dominated by the Three.js/ring chunk and the CSS background poster; the 3D scene is lazy but still above the fold.
+
+### Remaining bottleneck
+The homepage's premium 3D sculpture (Three.js + drei + Ring) and GSAP/SplitText settle are inherent to the visual experience; per owner constraint these cannot be removed. Further gains require (a) a low-res poster image preloaded as the LCP element with `fetchpriority="high"`, and (b) deferring the 3D chunk until after first paint via `requestIdleCallback`. These are deferred to a follow-up; the 95 perf target is not yet met.
