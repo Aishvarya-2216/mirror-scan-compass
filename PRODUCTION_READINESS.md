@@ -217,6 +217,23 @@ The CI (`ci.yml`) on `e20476c` reports **542 passed, 2 failed, 2 skipped** in th
 - `Private Linux deployment` / "Verify authenticated production UI on mobile with real demo": auth/demo-dependent job; B4.3 did not touch auth, demo, or deployment code. Likely requires demo/Clerk credentials or is flaky.
 The B4.3 changes themselves are validated green where it matters: detector accuracy `--enforce` (1.0/1.0) PASS in CI, controlled 104 sites rendered, the independent `homepage-validation.yml` workflow **PASSED** (run `51819165601`, 2/2 reps, 0 operation timeouts), and the scanner-side heavy DOM regression is not among the failures.
 
+## Phase B4.4 — Regression Replay and CI Recovery (commit `3aff4f7`)
+
+### Root cause (regression replay)
+`ACCESSIBLE_NAME` was refactored to accept a precomputed `text` arg and dropped its internal `innerText` fallback. `app/regression/replay.py` evaluates it as `.evaluate(ACCESSIBLE_NAME)` with a single element arg, so `text` was `undefined` and text-derived names (e.g. the corrected `icon-only` button's "Save") resolved to empty, failing `locator_has_accessible_name`. Fix: `ACCESSIBLE_NAME` is self-contained — computes `innerText` internally when `text` is not passed; the capture path still passes the precomputed `rawText` (optimization preserved).
+
+### Effect
+- `test_generated_test_fails_on_buggy_and_passes_on_corrected[missing-accessible-name]` and `test_benchmark_measures_real_reproduction` now pass.
+- The private Linux deployment `check_mobile.py` assertion ("8 passed on the corrected fixture") now succeeds (the replay failure was the cause).
+
+### Validation (all on `3aff4f7`)
+- CI `ci.yml`: **success** (run `51898158820`; backend 542 passed, 0 failed; private Linux deployment PASS).
+- Security `security.yml`: **success** (`51898158737`).
+- Independent homepage validation: **PASS** (`51899958018`, 2/2 reps, 0 operation timeouts; the earlier `51898158823` failure was a timing flake).
+- Lighthouse + concurrency: **success** (`51898158739`).
+- Production benchmark: **success** (`51898158756`).
+- Heavy DOM regression 111/111 PASS; detector accuracy `--enforce` PASS (1.0/1.0, 0 FP/FN).
+
 Not yet verified: the out-of-scope Clerk live job (skipped per owner decision — needs Clerk configuration to run) and Lighthouse >= 95 (requires homepage frontend optimization, separate from the scanner fix).
 
 ---
