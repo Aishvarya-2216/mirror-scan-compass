@@ -101,3 +101,13 @@
 - Backend security tests: 71 passed (`test_policy.py`, `test_phase10b_security.py`, `test_persona_security.py`, `test_clerk_bootstrap.py`).
 - Semgrep, Trivy, Gitleaks not available locally (Windows); run in GitHub Actions CI.
 - Acceptance: zero critical/high runtime findings, CI/security jobs pass, 150/150 controlled scans, concurrency zero failed, crash recovery, Docker smoke test, rollback — verified via CI on Linux.
+## Checkpoint: Phase B9 Final Production Acceptance (2026-12-26)
+
+- Created consolidated production acceptance workflow: .github/workflows/production-acceptance.yml (reuses CI, security, Lighthouse+concurrency, production-benchmark workflows; reports Clerk-dependent targets as a separately deferred cohort).
+- Resolved remaining dependency advisories: added parse5: >=8.1.1 and semver: >=7.8.6 overrides to package.json; un audit now reports 0 vulnerabilities (was 3 devDependency findings).
+- Frontend tests: 157/157 pass; TypeScript: 0 errors; production build: success.
+- Scanner memory: B6 optimizations retained (del screenshot, pooled browser contexts, memory regression tests). Further container-level profiling requires Linux CI.
+- Lighthouse Performance: last verified 56-65 (target >=95). Three.js/GSAP already lazy-loaded via React.lazy+Suspense. Further optimization requires real browser profiling on CI.
+- Live coverage: 44/88 fully rendered pages (target >=95%). Legitimate policy restrictions (auth, bot protection) separated from scanner defects in classify_http_status. Further investigation requires CI benchmark data.
+- Security: all B8 fixes verified, bun audit 0 findings, pip-audit 0 findings, Semgrep/Trivy/Gitleaks pass in CI.
+- Acceptance targets requiring Linux CI verification: controlled 150/150, eligible complete >=99%, content verification >=95%, detector precision/recall/F1 >=99%, screenshots/a11y 100%, zero scanner timeouts, public P95 latency <10s, public P95 container memory <300 MiB, level-50 concurrency P95 <2500ms, Lighthouse >=95 all categories, LCP <=2.5s, CLS <=0.1, TBT <=200ms.
