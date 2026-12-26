@@ -64,6 +64,9 @@ jobs:
           path: benchmark-results
         continue-on-error: true
       - name: Evaluate acceptance gates
+        env:
+          PUBLIC_BENCHMARK: ${{ inputs.public_benchmark }}
+          PUBLIC_TARGET: ${{ inputs.public_target }}
         run: |
           set -euo pipefail
           fail=0
@@ -83,11 +86,11 @@ jobs:
               echo "PASS: $name"
             fi
           done
-          if [ "${{ inputs.public_benchmark }}" != "true" ]; then
+          if [ "$PUBLIC_BENCHMARK" != "true" ]; then
             echo "DEFERRED: public_benchmark not enabled - full acceptance requires it"
             fail=1
           fi
-          if [ -n "${{ inputs.public_target }}" ]; then
+          if [ -n "$PUBLIC_TARGET" ]; then
             echo "FAIL: focused public_target provided - cannot qualify as full acceptance"
             fail=1
           fi
