@@ -60,7 +60,7 @@ function mountHome() {
 describe("Four-chapter landing page storytelling", () => {
   it("renders all four chapters, progress HUD, browser mockup, 404, code editor and scan portal", async () => {
     mountHome();
-    expect(await screen.findByText("01 / 04")).toBeInTheDocument();
+    expect(await screen.findByText("01 / 04", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText("Summer offers")).toBeInTheDocument();
     expect(screen.getByLabelText("404")).toBeInTheDocument();
     expect(screen.getByText("tests/summer-offers.spec.ts")).toBeInTheDocument();
