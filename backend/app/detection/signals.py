@@ -41,12 +41,15 @@ CAPTURE_SELECTOR = (
 # not have to evaluate innerText twice (once here, once for the text field).
 ACCESSIBLE_NAME = r"""
 (el, text) => {
+    const rawText = (text === undefined || text === null)
+        ? (['select', 'input', 'textarea'].includes(el.localName) ? '' : el.innerText)
+        : text;
     const ids = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).slice(0, 16);
     const referred = ids.map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
     const buttonValue = el.localName === 'input' && ['submit', 'reset', 'button'].includes(el.type)
         ? el.value : '';
     return (referred || el.getAttribute('aria-label')?.trim() ||
-        el.labels?.[0]?.innerText?.trim() || (text || '').trim() ||
+        el.labels?.[0]?.innerText?.trim() || (rawText || '').trim() ||
         el.getAttribute('alt') || el.querySelector('img[alt]')?.alt ||
         el.getAttribute('title') || buttonValue || '').trim();
 }
