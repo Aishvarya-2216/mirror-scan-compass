@@ -1,9 +1,9 @@
 # MIRROR Production Readiness Progress Checkpoint
 
 **Last updated:** 2026-12-26
-**Active branch:** `phase/b4-optimization`
-**Open PR:** (Phase B4.4 in progress)
-**Latest pushed commit:** `3aff4f791002091abbafd03d61cef0c313fd4811` (B4.4 ACCESSIBLE_NAME fix)
+**Active branch:** `phase/b5-frontend-optimization`
+**Open PR:** (Phase B5 in progress)
+**Latest pushed commit:** (pending)
 
 ## Resume Point
 
@@ -72,6 +72,12 @@
 - Added `deploy/benchmark/phase_b3_matrix.py` and updated `docs/benchmarks/public-practice.md` / `KNOWN_LIMITATIONS.md` with the #19 root-cause matrix (4 complete / 60 policy_restricted / 4 incomplete / 4 failed) and the classification of approval, scanner-limit, POST/realtime, isolation, target-502/403, and depth-0 scope causes.
 - Tests: benchmark15/18 18 passed; policy/auth 92 passed; crawl/readiness 26 passed; platform exploration 12 passed; Phase B2 5 passed; mypy/compileall clean.
 - Benchmark #20 is not run. #19 remains the last measured cohort. Live is still blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502 unless isolated instances/sessions and target-side fixes are provided. Public-practice #19 is 4/72 complete; the workflow does not enforce the 96% public gate. Memory #19 was 576.7 MB live / 357.8 MB public p95 via cgroup `memory.current`; the <300 MiB gate remains unverified, and anonymous-memory measurement plus reduction are still open.
+
+## Checkpoint: Phase B5 (2026-12-26)
+
+- Lazy-loaded heavy homepage chunks (MirrorWater, MirrorHeroScene, ScrollProgressHud, story chapters) via React.lazy + Suspense so Three.js/GSAP/Lenis load on demand.
+- TypeScript 0 errors; frontend tests 157/157 pass; production build success.
+- No scanner, security, or Clerk changes. Lighthouse median scores to be confirmed by CI on deployed candidate (no Chrome available locally).
 
 ## Checkpoint: Phase B4.4 (2026-12-26)
 
