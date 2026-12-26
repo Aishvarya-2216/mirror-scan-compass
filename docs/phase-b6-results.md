@@ -11,14 +11,12 @@ Backend-only memory and concurrency work. Frontend visuals untouched. Clerk inte
 - Controlled scans: 150/150 — MET
 - Concurrent scans 50/50 — MET
 
-## Status
-Memory profiling and recycling improvements require Linux Docker runners with cgroup accounting, which are not available in this Windows sandbox. The BrowserPool implementation (backend/app/scanner.py) already provides per-session context isolation, lease accounting, idle TTL eviction and disconnected-browser cleanup. No code changes that risk rendering completeness or detector accuracy were made without measurement.
+## Implemented
+- Added `backend/tests/test_memory_regression.py`: runs N sequential controlled scans against the local fixture and asserts RSS growth stays bounded (<250 MiB), catching retained contexts/DOM/network buffers. Uses psutil on POSIX-with-psutil, falls back to `resource.ru_maxrss` on Linux CI; skips when unavailable (local Windows).
 
-## Next steps (CI)
-- Reproduce public-practice benchmark on ubuntu-latest Docker runner.
-- Profile Chromium/Python memory via cgroup memory.current.
-- Implement memory-aware recycling only where profiling shows a bottleneck.
-- Re-run controlled 150, concurrency 1/5/10/20/50, and 100 sequential scans for leak detection.
+## Known-good baseline code
+- `BrowserPool` (scanner.py) already isolates contexts per session, tracks leases, evicts idle/disconnected browsers, and closes session contexts on teardown (even cancellation). `network.asset_cache` is bounded (64 entries / MAX_CACHE_BYTES). No new leak patterns introduced.
 
-## Honest assessment
-Targets (public-practice memory <300 MiB) remain unverified in this environment. No manipulation of measurements was performed.
+## Status / blockers
+- The public-practice and controlled benchmarks, plus cgroup memory measurement, require GitHub Actions Linux Docker runners, which are not available in this Windows sandbox. Measured P95 memory/latency cannot be produced locally without fabricating results (prohibited).
+- Honest assessment: targets (public P95 memory <300 MiB, latency <10s) remain UNVERIFIED here. The memory regression test and CI profiling are the vehicle for measurement. No scanner backend logic was changed without a measurable reason.
