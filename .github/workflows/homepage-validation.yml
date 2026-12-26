@@ -1,0 +1,120 @@
+name: Homepage validation
+
+# Independent scanner-side validation of the MIRROR demo homepage. This job
+# scans ONLY the non-Clerk homepage and asserts that both repetitions complete
+# with verified content, screenshots and accessibility and zero detector_signals
+# operation timeouts. It deliberately does not run the Clerk-dependent release
+# gates, so a homepage scanner-side fix can be verified in isolation.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [phase/b4-optimization]
+    paths:
+      - "backend/app/detection/signals.py"
+      - "backend/fixture/heavy.html"
+      - "backend/tests/test_signals_heavy.py"
+      - "deploy/benchmark/homepage.json"
+      - ".github/workflows/homepage-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  homepage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Start the isolated Docker release
+        run: |
+          umask 077
+          {
+            printf 'MIRROR_OWNER=validation\n'
+            for key in MIRROR_PASSWORD_HASH MIRROR_GATEWAY_KEY MIRROR_SERVICE_TOKEN; do
+              printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
+            done
+          } > "$RUNNER_TEMP/validation.env"
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml build web scanner
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml up -d --wait --wait-timeout 150 --pull never --no-build
+      - name: Scan the homepage (2 repetitions, screenshots + accessibility)
+        run: |
+          stack=(docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml)
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/scan.py' < deploy/benchmark/scan.py
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/suite.py' < deploy/benchmark/suite.py
+          "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < deploy/benchmark/homepage.json
+          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence > "$RUNNER_TEMP/live.json"
+          "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
+      - name: Assert homepage completion and evidence (no Clerk gates)
+        run: |
+          python3 - "$RUNNER_TEMP/live.json" <<'SMOKE'
+          import json
+          import sys
+
+          attempts = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert len(attempts) >= 2, f"expected 2 homepage repetitions, got {len(attempts)}"
+
+          failures = []
+          for attempt in attempts:
+              target = attempt.get("target", "")
+              if "aishvarya-2216.github.io/mirror-scan-compass" not in target:
+                  continue
+              obs = attempt.get("observation") or {}
+              pages = obs.get("pages") or []
+              coverage = obs.get("coverage") or {}
+              timings = obs.get("timings") or []
+              op_timeouts = sum(1 for s in timings if s.get("outcome") == "timeout")
+              incomplete_pages = [
+                  p.get("url", "") for p in pages
+                  if (p.get("rendering") or {}).get("disposition") == "incomplete"
+              ]
+              ok = (
+                  attempt.get("api_status") == 200
+                  and bool(pages)
+                  and coverage.get("complete") is True
+                  and not incomplete_pages
+                  and op_timeouts == 0
+                  and all(p.get("screenshot_captured") for p in pages)
+                  and all(p.get("accessibility") == "complete" for p in pages)
+                  and all((p.get("rendering") or {}).get("status") == "settled" for p in pages)
+              )
+              if not ok:
+                  failures.append({
+                      "target": target,
+                      "repetition": attempt.get("repetition"),
+                      "api_status": attempt.get("api_status"),
+                      "coverage_complete": coverage.get("complete"),
+                      "settled_pages": coverage.get("settled_pages"),
+                      "visited_pages": coverage.get("visited_pages"),
+                      "operation_timeouts": op_timeouts,
+                      "incomplete_pages": incomplete_pages,
+                      "duration_ms": attempt.get("duration_ms"),
+                  })
+
+          if failures:
+              print("HOMEPAGE VALIDATION FAILED")
+              print(json.dumps(failures, indent=2))
+              raise SystemExit(1)
+          print(f"Homepage validation passed: {len(attempts)}/{len(attempts)} repetitions complete with content, screenshots and accessibility, 0 operation timeouts.")
+          SMOKE
+      - name: Preserve sanitized scan stage timings
+        if: always()
+        run: |
+          docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml \
+            logs --no-color --no-log-prefix scanner 2>/dev/null | \
+            sed -n '/^dynamic_scan_timing {/p' > "$RUNNER_TEMP/scan-timings.log"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: always()
+        with:
+          name: homepage-validation
+          path: |
+            ${{ runner.temp }}/live.json
+            ${{ runner.temp }}/screenshots.tar.gz
+            ${{ runner.temp }}/scan-timings.log
+          retention-days: 7
+          if-no-files-found: warn
+      - if: always()
+        run: docker compose --env-file "$RUNNER_TEMP/validation.env" -f compose.yaml -f deploy/egress-proxy.yaml down -v

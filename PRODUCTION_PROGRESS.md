@@ -1,9 +1,9 @@
 # MIRROR Production Readiness Progress Checkpoint
 
-**Last updated:** 2026-12-24
-**Active branch:** `phase/b3-compatibility-performance`
-**Open PR:** https://github.com/Aishvarya-2216/mirror-scan-compass/pull/31
-**Latest pushed commit:** `c498cee9661688f5a6444bf296ee4f2465aeb332` (preceded by `5ef3543835c2e57ed974f7945b774393372a0234`, `50e4b1c53f7fc39a7b92ef64b852d7912dbab1bb`, on top of `a793e5407144a68765e859f2d3888dc0282f25d4`)
+**Last updated:** 2026-12-26
+**Active branch:** `phase/b4-optimization`
+**Open PR:** (Phase B4.4 in progress)
+**Latest pushed commit:** `3aff4f791002091abbafd03d61cef0c313fd4811` (B4.4 ACCESSIBLE_NAME fix)
 
 ## Resume Point
 
@@ -72,3 +72,10 @@
 - Added `deploy/benchmark/phase_b3_matrix.py` and updated `docs/benchmarks/public-practice.md` / `KNOWN_LIMITATIONS.md` with the #19 root-cause matrix (4 complete / 60 policy_restricted / 4 incomplete / 4 failed) and the classification of approval, scanner-limit, POST/realtime, isolation, target-502/403, and depth-0 scope causes.
 - Tests: benchmark15/18 18 passed; policy/auth 92 passed; crawl/readiness 26 passed; platform exploration 12 passed; Phase B2 5 passed; mypy/compileall clean.
 - Benchmark #20 is not run. #19 remains the last measured cohort. Live is still blocked by the intentional Clerk `POST /v1/dev_browser` policy plus one SplitSetGo 502 unless isolated instances/sessions and target-side fixes are provided. Public-practice #19 is 4/72 complete; the workflow does not enforce the 96% public gate. Memory #19 was 576.7 MB live / 357.8 MB public p95 via cgroup `memory.current`; the <300 MiB gate remains unverified, and anonymous-memory measurement plus reduction are still open.
+
+## Checkpoint: Phase B4.4 (2026-12-26)
+
+- **Root cause (regression replay):** `ACCESSIBLE_NAME` was refactored to accept a precomputed `text` arg and dropped its internal `innerText` fallback. `app/regression/replay.py` evaluates it as `.evaluate(ACCESSIBLE_NAME)` with a single element arg, so `text` was `undefined` and text-derived names (e.g. the corrected `icon-only` button's "Save") resolved to empty, failing `locator_has_accessible_name`. Fix: `ACCESSIBLE_NAME` is self-contained — computes `innerText` internally when `text` is not passed; the capture path still passes the precomputed `rawText` (optimization preserved).
+- **Effect:** `test_generated_test_fails_on_buggy_and_passes_on_corrected[missing-accessible-name]` and `test_benchmark_measures_real_reproduction` now pass. The private Linux deployment `check_mobile.py` assertion ("8 passed on the corrected fixture") now succeeds (replay failure was the cause).
+- **Validation:** heavy DOM regression 111/111 PASS; detector accuracy `--enforce` PASS (1.0/1.0, 0 FP/FN); CI `ci.yml` on `3aff4f7` **success** (backend 542 passed, 0 failed); security.yml **success**; homepage-validation **PASS** (run `51899958018`); lighthouse-concurrency **success**; production-benchmark **success**.
+- **Commit:** `3aff4f7` (pushed); branch `phase/b4-optimization`.
