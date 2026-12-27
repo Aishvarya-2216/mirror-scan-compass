@@ -73,6 +73,7 @@ jobs:
       # artifacts when the repository has more than 100 total artifacts).
       - name: Download controlled shard artifacts
         run: |
+          mkdir -p artifacts
           for shard in 0 1 2 3 4 5 6 7 8 9; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
               --jq '.artifacts[] | select(.name == "production-shard-'"${shard}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
@@ -92,6 +93,7 @@ jobs:
       # --- Download public practice artifacts (public-practice-0..4) ---
       - name: Download public practice artifacts
         run: |
+          mkdir -p artifacts
           for shard in 0 1 2 3 4; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
               --jq '.artifacts[] | select(.name == "public-practice-'"${shard}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
@@ -111,6 +113,7 @@ jobs:
       # --- Download concurrency artifacts (concurrency-1,5,10,25,50) ---
       - name: Download concurrency artifacts
         run: |
+          mkdir -p artifacts
           for level in 1 5 10 25 50; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
               --jq '.artifacts[] | select(.name == "concurrency-'"${level}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
