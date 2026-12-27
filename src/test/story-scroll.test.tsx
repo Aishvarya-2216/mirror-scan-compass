@@ -68,7 +68,7 @@ describe("Four-chapter landing page storytelling", () => {
     expect(screen.getByRole("button", { name: "Launch scan" })).toBeInTheDocument();
   });
 
-  it("preserves serif emphasis inside ScrollReveal word splitting", () => {
+  it("preserves serif emphasis inside ScrollReveal without word splitting", () => {
     const { container } = render(
       <ScrollReveal>
         <h2>
@@ -79,7 +79,8 @@ describe("Four-chapter landing page storytelling", () => {
     const em = container.querySelector("em");
     expect(em).not.toBeNull();
     expect(em?.textContent).toBe("dead end");
-    expect(container.querySelectorAll(".rb-word").length).toBeGreaterThanOrEqual(5);
+    // Word splitting removed for performance - children render directly
+    expect(container.querySelectorAll(".rb-word").length).toBe(0);
   });
 
   it("renders SlicedText with clipped horizontal layers", () => {
@@ -87,7 +88,7 @@ describe("Four-chapter landing page storytelling", () => {
     expect(container.querySelectorAll(".sliced-layer")).toHaveLength(5);
   });
 
-  it("skips Lenis and ScrollTrigger setup when prefers-reduced-motion is reduce", () => {
+  it("skips editorial motion setup when prefers-reduced-motion is reduce", () => {
     vi.spyOn(window, "matchMedia").mockReturnValue({
       ...window.matchMedia(""),
       matches: true,

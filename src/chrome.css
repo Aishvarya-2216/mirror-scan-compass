@@ -1087,6 +1087,8 @@ button:not(:disabled) {
 .story-chapter {
   min-height: 400px;
   contain: layout style paint;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 600px;
   padding-block: clamp(4.5rem, 8.5vw, 8.5rem);
   border-top: 1px solid var(--line);
 }
