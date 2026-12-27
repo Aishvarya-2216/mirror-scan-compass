@@ -1,8 +1,5 @@
 import {
-  cloneElement,
-  isValidElement,
   useEffect,
-  useMemo,
   useRef,
   type ReactNode,
 } from "react";
@@ -29,28 +26,6 @@ interface ScrollRevealProps {
  * Preserves inline serif emphasis (<em>) and line breaks (<br />) while
  * splitting text nodes into word spans for GSAP ScrollTrigger scrub reveals.
  */
-function splitChildrenToWords(node: ReactNode, keyPrefix = "w"): ReactNode {
-  if (typeof node === "string") {
-    return node.split(/(\s+)/).map((part, idx) => {
-      if (!part) return null;
-      if (/^\s+$/.test(part)) return part;
-      return (
-        <span className="rb-word" key={`${keyPrefix}-${idx}`} aria-hidden="true">
-          {part}
-        </span>
-      );
-    });
-  }
-  if (Array.isArray(node)) {
-    return node.map((child, idx) => splitChildrenToWords(child, `${keyPrefix}-${idx}`));
-  }
-  if (isValidElement<{ children?: ReactNode }>(node)) {
-    if (node.type === "br") return node;
-    return cloneElement(node, { key: `${keyPrefix}-el` }, splitChildrenToWords(node.props.children, `${keyPrefix}-c`));
-  }
-  return node;
-}
-
 export function ScrollReveal({
   children,
   scrollContainerRef,
@@ -64,8 +39,6 @@ export function ScrollReveal({
   wordAnimationEnd = "bottom 65%",
 }: ScrollRevealProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-
-  const splitContent = useMemo(() => splitChildrenToWords(children), [children]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -90,16 +63,16 @@ export function ScrollReveal({
         },
       );
 
-      const wordElements = el.querySelectorAll<HTMLElement>(".rb-word");
-      if (wordElements.length === 0) return;
-
+      // Animate the container as a whole instead of splitting into words.
+      // Word splitting created N DOM nodes and per-word blur/opacity
+      // animations that blocked the main thread and caused CLS.
       gsap.fromTo(
-        wordElements,
-        { opacity: baseOpacity, willChange: "opacity, filter" },
+        el,
+        { opacity: baseOpacity, filter: `blur(${blurStrength}px)` },
         {
           ease: "none",
           opacity: 1,
-          stagger: 0.05,
+          filter: "blur(0px)",
           scrollTrigger: {
             ...triggerBase,
             start: "top 90%",
@@ -108,24 +81,6 @@ export function ScrollReveal({
           },
         },
       );
-
-      if (enableBlur) {
-        gsap.fromTo(
-          wordElements,
-          { filter: `blur(${blurStrength}px)` },
-          {
-            ease: "none",
-            filter: "blur(0px)",
-            stagger: 0.05,
-            scrollTrigger: {
-              ...triggerBase,
-              start: "top 90%",
-              end: wordAnimationEnd,
-              scrub: true,
-            },
-          },
-        );
-      }
     }, el);
 
     return () => ctx.revert();
@@ -142,7 +97,7 @@ export function ScrollReveal({
   return (
     <div ref={containerRef} className={`rb-scroll-reveal ${containerClassName}`}>
       <span className="sr-only">{children}</span>
-      <div className={`rb-scroll-reveal-text ${textClassName}`} aria-hidden="true">{splitContent}</div>
+      <div className={`rb-scroll-reveal-text ${textClassName}`} aria-hidden="true">{children}</div>
     </div>
   );
 }

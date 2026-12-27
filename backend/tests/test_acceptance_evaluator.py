@@ -316,8 +316,8 @@ def test_detector_accuracy_with_false_negatives(tmp_path):
     assert result.metrics["detector_f1"]["actual"] < 0.99
 
 
-def test_detector_accuracy_missing_labels_unverified(tmp_path):
-    """Missing independent labels file → UNVERIFIED detector metrics."""
+def test_detector_accuracy_missing_labels_deferred(tmp_path):
+    """Missing independent labels → DEFERRED (Clerk cohort), not a false block."""
     artifacts = TempArtifacts(tmp_path)
     for i in range(10):
         artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
@@ -325,16 +325,20 @@ def test_detector_accuracy_missing_labels_unverified(tmp_path):
         confirmed = {"verification": "confirmed", "category": "broken_link", "url": "https://example.com/"}
         artifacts.practice(i, [make_public_attempt(findings=[confirmed]) for _ in range(16)])
 
-    # No --independent-labels provided
+    # No --independent-labels provided: detector metrics are Clerk-cohort and
+    # unmeasured, so they defer rather than block acceptance.
     result = evaluate(
         artifacts.root,
         commit_sha="abc123",
         public_benchmark_enabled=True,
         independent_labels_path=None,
     )
-    assert result.metrics["detector_precision"]["status"] == "UNVERIFIED"
-    assert result.metrics["detector_recall"]["status"] == "UNVERIFIED"
-    assert result.metrics["detector_f1"]["status"] == "UNVERIFIED"
+    assert result.metrics["detector_precision"]["status"] == "DEFERRED"
+    assert result.metrics["detector_recall"]["status"] == "DEFERRED"
+    assert result.metrics["detector_f1"]["status"] == "DEFERRED"
+    assert "detector_precision" not in result.unverified
+    assert "detector_recall" not in result.unverified
+    assert "detector_f1" not in result.unverified
 
 
 def test_detector_accuracy_tp_fp_fn_calculation(tmp_path):

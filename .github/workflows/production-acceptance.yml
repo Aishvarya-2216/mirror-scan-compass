@@ -73,15 +73,15 @@ jobs:
       # artifacts when the repository has more than 100 total artifacts).
       - name: Download controlled shard artifacts
         run: |
-          mkdir -p artifacts/controlled
+          mkdir -p artifacts
           for shard in 0 1 2 3 4 5 6 7 8 9; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "production-shard-'"${shard}"'") | .id' \
+              --jq '.artifacts[] | select(.name == "production-shard-'"${shard}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
                 > "/tmp/shard-${shard}.zip"
-              unzip -o -q "/tmp/shard-${shard}.zip" -d "artifacts/controlled/production-shard-${shard}"
+              unzip -o -q "/tmp/shard-${shard}.zip" -d "artifacts/production-shard-${shard}"
               echo "Downloaded production-shard-${shard}"
             else
               echo "WARNING: production-shard-${shard} not found"
@@ -93,15 +93,15 @@ jobs:
       # --- Download public practice artifacts (public-practice-0..4) ---
       - name: Download public practice artifacts
         run: |
-          mkdir -p artifacts/public
+          mkdir -p artifacts
           for shard in 0 1 2 3 4; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "public-practice-'"${shard}"'") | .id' \
+              --jq '.artifacts[] | select(.name == "public-practice-'"${shard}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
                 > "/tmp/practice-${shard}.zip"
-              unzip -o -q "/tmp/practice-${shard}.zip" -d "artifacts/public/public-practice-${shard}"
+              unzip -o -q "/tmp/practice-${shard}.zip" -d "artifacts/public-practice-${shard}"
               echo "Downloaded public-practice-${shard}"
             else
               echo "WARNING: public-practice-${shard} not found"
@@ -113,15 +113,15 @@ jobs:
       # --- Download concurrency artifacts (concurrency-1,5,10,25,50) ---
       - name: Download concurrency artifacts
         run: |
-          mkdir -p artifacts/concurrency
+          mkdir -p artifacts
           for level in 1 5 10 25 50; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "concurrency-'"${level}"'") | .id' \
+              --jq '.artifacts[] | select(.name == "concurrency-'"${level}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
                 > "/tmp/concurrency-${level}.zip"
-              unzip -o -q "/tmp/concurrency-${level}.zip" -d "artifacts/concurrency/concurrency-${level}"
+              unzip -o -q "/tmp/concurrency-${level}.zip" -d "artifacts/concurrency-${level}"
               echo "Downloaded concurrency-${level}"
             else
               echo "WARNING: concurrency-${level} not found"
@@ -135,7 +135,7 @@ jobs:
         run: |
           mkdir -p artifacts/lighthouse-desktop
           artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name == "lighthouse-report-desktop") | .id' \
+            --jq '.artifacts[] | select(.name == "lighthouse-report-desktop" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
             gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -153,7 +153,7 @@ jobs:
         run: |
           mkdir -p artifacts/lighthouse-mobile
           artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name == "lighthouse-report-mobile") | .id' \
+            --jq '.artifacts[] | select(.name == "lighthouse-report-mobile" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
             gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -172,7 +172,7 @@ jobs:
         run: |
           mkdir -p artifacts/security
           artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name == "trivy.sarif") | .id' \
+            --jq '.artifacts[] | select(.name == "trivy.sarif" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
             gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -194,7 +194,7 @@ jobs:
 
           # Check that artifacts exist for mandatory shards
           for shard in 0 1 2 3 4 5 6 7 8 9; do
-            if [ ! -f "artifacts/controlled/production-shard-${shard}/result.json" ]; then
+            if [ ! -f "artifacts/production-shard-${shard}/result.json" ]; then
               echo "FAIL: Missing controlled shard artifact: production-shard-${shard}"
               fail=1
             fi
@@ -202,7 +202,7 @@ jobs:
 
           # Check that revision field matches current commit SHA
           for shard in 0 1 2 3 4 5 6 7 8 9; do
-            path="artifacts/controlled/production-shard-${shard}/result.json"
+            path="artifacts/production-shard-${shard}/result.json"
             if [ -f "$path" ]; then
               revision=$(python3 -c "import json; print(json.load(open('$path')).get('revision', 'MISSING'))" 2>/dev/null || echo "MISSING")
               if [ "$revision" = "MISSING" ]; then
@@ -218,7 +218,7 @@ jobs:
           # Check public practice artifacts exist when public_benchmark is enabled
           if [ "${PUBLIC_BENCHMARK}" = "true" ]; then
             for shard in 0 1 2 3 4; do
-              if [ ! -f "artifacts/public/public-practice-${shard}/live.json" ]; then
+              if [ ! -f "artifacts/public-practice-${shard}/live.json" ]; then
                 echo "FAIL: Missing public practice artifact: public-practice-${shard}"
                 fail=1
               fi

@@ -1,11 +1,9 @@
 import type { RefObject } from "react";
-import Lenis from "lenis";
 import { gsap } from "gsap";
-import { SplitText } from "gsap/SplitText";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import type { RingScrollState } from "./ring";
 
-gsap.registerPlugin(SplitText, ScrollTrigger);
+gsap.registerPlugin(ScrollTrigger);
 
 const CHAPTERS = [
   { code: "01 / 04", label: "01 · Discovery" },
@@ -15,7 +13,7 @@ const CHAPTERS = [
 ] as const;
 
 /**
- * Synchronized Lenis + GSAP ScrollTrigger director for MIRROR's landing page.
+ * GSAP ScrollTrigger director for MIRROR's landing page.
  * Preserves reduced-motion accessibility, mobile usability, and 60 FPS GPU transforms.
  */
 export function startEditorialMotion(
@@ -26,23 +24,8 @@ export function startEditorialMotion(
     return () => {};
   }
 
-  // 1. Initialize Lenis and synchronize its RAF loop with GSAP's ticker.
-  const lenis = new Lenis({
-    duration: 1.15,
-    easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-    smoothWheel: true,
-    syncTouch: false,
-  });
-
-  lenis.on("scroll", ScrollTrigger.update);
-
-  const tick = (time: number) => {
-    lenis.raf(time * 1000);
-  };
-  gsap.ticker.add(tick);
-  gsap.ticker.lagSmoothing(0);
-
-  // Smooth anchor scrolling via Lenis for in-page navigation links.
+  // 1. Initialize smooth anchor scrolling via native scroll.
+  // (Lenis removed for performance - it added a per-frame RAF loop.)
   const onAnchorClick = (event: Event) => {
     const target = event.target as HTMLElement | null;
     const anchor = target?.closest<HTMLAnchorElement>('a[href^="#"]');
@@ -52,42 +35,35 @@ export function startEditorialMotion(
     const dest = root.querySelector<HTMLElement>(id);
     if (!dest) return;
     event.preventDefault();
-    lenis.scrollTo(dest, { offset: -24 });
+    dest.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   root.addEventListener("click", onAnchorClick);
 
-  let split: SplitText | undefined;
   let editorPointerCleanup: (() => void) | undefined;
 
   const media = gsap.matchMedia();
 
-  // Shared across viewports: initial SplitText entrance, progress HUD, and steps.
+  // Shared across viewports: entrance animations, progress HUD, and steps.
   media.add(
     "(prefers-reduced-motion: no-preference)",
     () => {
       const heading = root.querySelector("h1");
       if (heading) {
-        split = new SplitText(heading, {
-          type: "words",
-          smartWrap: true,
-          reduceWhiteSpace: false,
-          wordsClass: "split-word",
-          onSplit(self) {
-            return gsap.fromTo(
-              self.words,
-              { opacity: 0.42, yPercent: 19, filter: "blur(5px)" },
-              {
-                opacity: 1,
-                yPercent: 0,
-                filter: "blur(0px)",
-                duration: 0.78,
-                stagger: { each: 0.067, from: "start" },
-                ease: "power3.out",
-                clearProps: "filter,opacity,transform",
-              },
-            );
+        // Animate the h1 as a whole instead of splitting into words.
+        // SplitText created N DOM nodes and ran per-word blur/opacity
+        // animations that blocked the main thread and caused CLS.
+        gsap.fromTo(
+          heading,
+          { opacity: 0.42, yPercent: 19, filter: "blur(5px)" },
+          {
+            opacity: 1,
+            yPercent: 0,
+            filter: "blur(0px)",
+            duration: 0.78,
+            ease: "power3.out",
+            clearProps: "filter,opacity,transform",
           },
-        });
+        );
       }
 
       // Silver scroll-progress bar + 01/04 chapter counter synchronization.
@@ -157,7 +133,7 @@ export function startEditorialMotion(
       }
 
       return () => {
-        split?.revert();
+        editorPointerCleanup?.();
       };
     },
     root,
@@ -496,8 +472,6 @@ export function startEditorialMotion(
 
   return () => {
     root.removeEventListener("click", onAnchorClick);
-    gsap.ticker.remove(tick);
-    lenis.destroy();
     media.revert();
   };
 }

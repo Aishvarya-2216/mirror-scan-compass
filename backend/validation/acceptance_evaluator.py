@@ -261,12 +261,19 @@ class AcceptanceResult:
         unit: str,
         evidence: bool,
         clerk_deferred: bool = False,
+        defer_when_missing: bool = False,
     ) -> None:
         passed = _compare(actual, required, operator) if evidence else False
         status: str
         if not evidence:
-            status = "UNVERIFIED"
-            self.unverified.append(name)
+            if clerk_deferred and defer_when_missing:
+                # Clerk-cohort metric whose optional evidence (e.g. independent
+                # detector labels) is simply absent: defer rather than block.
+                status = "DEFERRED"
+                self.deferred.append(name)
+            else:
+                status = "UNVERIFIED"
+                self.unverified.append(name)
         elif clerk_deferred:
             status = "DEFERRED"
             self.deferred.append(name)
@@ -798,6 +805,7 @@ def evaluate(
             THRESHOLDS["detector_precision"]["unit"],
             evidence and len(labels) > 0,
             clerk_deferred=True,
+            defer_when_missing=True,
         )
         result.record(
             "detector_recall",
@@ -807,6 +815,7 @@ def evaluate(
             THRESHOLDS["detector_recall"]["unit"],
             evidence and len(labels) > 0,
             clerk_deferred=True,
+            defer_when_missing=True,
         )
         result.record(
             "detector_f1",
@@ -816,6 +825,7 @@ def evaluate(
             THRESHOLDS["detector_f1"]["unit"],
             evidence and len(labels) > 0,
             clerk_deferred=True,
+            defer_when_missing=True,
         )
         result.record(
             "screenshot_coverage",
@@ -1022,8 +1032,13 @@ def format_report(result: AcceptanceResult) -> str:
             actual_str = f"{actual:.1f} MiB"
             required_str = f"{required:.0f} MiB"
         elif unit == "score":
-            actual_str = f"{actual:.0f}" if actual is not None else "n/a"
-            required_str = f"{required:.0f}"
+            if actual is None:
+                actual_str = "n/a"
+            else:
+                # Show up to 2 decimals, strip trailing zeros (CLS needs decimals,
+                # Lighthouse category scores are integers like 96)
+                actual_str = f"{actual:.2f}".rstrip("0").rstrip(".")
+            required_str = f"{required:.2f}".rstrip("0").rstrip(".")
         elif unit == "count":
             actual_str = f"{int(actual)}" if actual is not None else "n/a"
             required_str = f"{required}"
