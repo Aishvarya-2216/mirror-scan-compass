@@ -76,7 +76,7 @@ jobs:
           mkdir -p artifacts/controlled
           for shard in 0 1 2 3 4 5 6 7 8 9; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "production-shard-'"${shard}"'") | .id' \
+              --jq '.artifacts[] | select(.name == "production-shard-'"${shard}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -96,7 +96,7 @@ jobs:
           mkdir -p artifacts/public
           for shard in 0 1 2 3 4; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "public-practice-'"${shard}"'") | .id' \
+              --jq '.artifacts[] | select(.name == "public-practice-'"${shard}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -116,7 +116,7 @@ jobs:
           mkdir -p artifacts/concurrency
           for level in 1 5 10 25 50; do
             artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "concurrency-'"${level}"'") | .id' \
+              --jq '.artifacts[] | select(.name == "concurrency-'"${level}"'" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -135,7 +135,7 @@ jobs:
         run: |
           mkdir -p artifacts/lighthouse-desktop
           artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name == "lighthouse-report-desktop") | .id' \
+            --jq '.artifacts[] | select(.name == "lighthouse-report-desktop" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
             gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -153,7 +153,7 @@ jobs:
         run: |
           mkdir -p artifacts/lighthouse-mobile
           artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name == "lighthouse-report-mobile") | .id' \
+            --jq '.artifacts[] | select(.name == "lighthouse-report-mobile" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
             gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -172,7 +172,7 @@ jobs:
         run: |
           mkdir -p artifacts/security
           artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name == "trivy.sarif") | .id' \
+            --jq '.artifacts[] | select(.name == "trivy.sarif" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
             gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
