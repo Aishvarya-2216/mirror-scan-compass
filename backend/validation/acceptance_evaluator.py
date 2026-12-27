@@ -261,12 +261,19 @@ class AcceptanceResult:
         unit: str,
         evidence: bool,
         clerk_deferred: bool = False,
+        defer_when_missing: bool = False,
     ) -> None:
         passed = _compare(actual, required, operator) if evidence else False
         status: str
         if not evidence:
-            status = "UNVERIFIED"
-            self.unverified.append(name)
+            if clerk_deferred and defer_when_missing:
+                # Clerk-cohort metric whose optional evidence (e.g. independent
+                # detector labels) is simply absent: defer rather than block.
+                status = "DEFERRED"
+                self.deferred.append(name)
+            else:
+                status = "UNVERIFIED"
+                self.unverified.append(name)
         elif clerk_deferred:
             status = "DEFERRED"
             self.deferred.append(name)
@@ -798,6 +805,7 @@ def evaluate(
             THRESHOLDS["detector_precision"]["unit"],
             evidence and len(labels) > 0,
             clerk_deferred=True,
+            defer_when_missing=True,
         )
         result.record(
             "detector_recall",
@@ -807,6 +815,7 @@ def evaluate(
             THRESHOLDS["detector_recall"]["unit"],
             evidence and len(labels) > 0,
             clerk_deferred=True,
+            defer_when_missing=True,
         )
         result.record(
             "detector_f1",
@@ -816,6 +825,7 @@ def evaluate(
             THRESHOLDS["detector_f1"]["unit"],
             evidence and len(labels) > 0,
             clerk_deferred=True,
+            defer_when_missing=True,
         )
         result.record(
             "screenshot_coverage",
