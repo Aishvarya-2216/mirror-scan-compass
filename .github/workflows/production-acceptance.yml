@@ -243,13 +243,16 @@ jobs:
           PUBLIC_BENCHMARK: ${{ inputs.public_benchmark }}
 
       # --- Evaluate acceptance gates ---
+      # Use set -o pipefail without -e so that even if the evaluator exits
+      # non-zero, the report is printed to the log for diagnosis.
+      # The explicit exit 1 at the end still fails the job when needed.
       - name: Evaluate acceptance gates
         env:
           PUBLIC_BENCHMARK: ${{ inputs.public_benchmark }}
           PUBLIC_TARGET: ${{ inputs.public_target }}
           COMMIT_SHA: ${{ env.COMMIT_SHA }}
         run: |
-          set -euo pipefail
+          set -o pipefail
           echo "=== Production Acceptance Summary ==="
           echo "Backend (CI): ${{ needs.backend.result }}"
           echo "Security: ${{ needs.security.result }}"
@@ -293,7 +296,10 @@ jobs:
             --public-benchmark \
             --output acceptance-report.txt
           eval_exit=$?
-          cat acceptance-report.txt
+          echo ""
+          echo "--- acceptance-report.txt ---"
+          cat acceptance-report.txt || echo "(report file missing)"
+          echo "--- end acceptance-report.txt ---"
           echo ""
 
           if [ $eval_exit -ne 0 ]; then
