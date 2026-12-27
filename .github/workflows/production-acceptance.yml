@@ -19,6 +19,7 @@ on:
 permissions:
   contents: read
   actions: read
+  security-events: write
 
 concurrency:
   group: production-acceptance-${{ github.ref }}
@@ -73,7 +74,8 @@ jobs:
           mkdir -p artifacts/controlled
           for shard in 0 1 2 3 4 5 6 7 8 9; do
             gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
-              --jq '.artifacts[] | select(.name == "production-shard-${shard}") | .id' \
+              --arg shard "${shard}" \
+              --jq '.artifacts[] | select(.name == ("production-shard-" + $shard)) | .id' \
               | while read -r id; do
                   if [ -n "$id" ]; then
                     gh api "repos/${{ github.repository }}/actions/artifacts/${id}/zip" \
@@ -94,7 +96,8 @@ jobs:
           mkdir -p artifacts/public
           for shard in 0 1 2 3 4; do
             gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
-              --jq '.artifacts[] | select(.name == "public-practice-${shard}") | .id' \
+              --arg shard "${shard}" \
+              --jq '.artifacts[] | select(.name == ("public-practice-" + $shard)) | .id' \
               | while read -r id; do
                   if [ -n "$id" ]; then
                     gh api "repos/${{ github.repository }}/actions/artifacts/${id}/zip" \
@@ -115,7 +118,8 @@ jobs:
           mkdir -p artifacts/concurrency
           for level in 1 5 10 25 50; do
             gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
-              --jq '.artifacts[] | select(.name == "concurrency-${level}") | .id' \
+              --arg level "${level}" \
+              --jq '.artifacts[] | select(.name == ("concurrency-" + $level)) | .id' \
               | while read -r id; do
                   if [ -n "$id" ]; then
                     gh api "repos/${{ github.repository }}/actions/artifacts/${id}/zip" \
