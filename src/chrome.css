@@ -51,7 +51,7 @@ button:not(:disabled) {
   content: "";
   position: absolute;
   inset: 0;
-  background: url("/prism.jpg") 57% 45% / cover;
+  background: url("/prism.webp") 57% 45% / cover;
   mask: url("/mirror.svg") center / contain no-repeat;
   filter: grayscale(1);
   mix-blend-mode: screen;
@@ -455,7 +455,7 @@ button:not(:disabled) {
   touch-action: pan-y;
 }
 .ring-poster {
-  background: url("/ring.jpg") center / cover no-repeat;
+  background: url("/ring.webp") center / cover no-repeat;
   filter: grayscale(1);
   mask-image: radial-gradient(ellipse 50% 50%, black 85%, transparent 100%);
   mix-blend-mode: screen;

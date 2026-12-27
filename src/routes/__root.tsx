@@ -107,7 +107,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       {
         rel: "preload",
-        href: "/ring.jpg",
+        href: "/ring.webp",
         as: "image",
         fetchPriority: "high",
       },
