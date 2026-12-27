@@ -45,6 +45,11 @@ jobs:
       - uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc
         with:
           sarif_file: trivy.sarif
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: trivy.sarif
+          path: trivy.sarif
+          if-no-files-found: error
 
   gitleaks:
     name: Gitleaks
