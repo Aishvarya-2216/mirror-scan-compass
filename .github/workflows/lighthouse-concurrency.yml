@@ -13,17 +13,24 @@ permissions:
 
 jobs:
   lighthouse:
+    name: Lighthouse ${{ matrix.device }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [desktop, mobile]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Run Lighthouse audit
+      - name: Run Lighthouse ${{ matrix.device }} audit
         uses: treosh/lighthouse-ci-action@3e7e23fb74242897f95c0ba9cabad3d0227b9b18 # v12
         with:
           urls: |
             https://aishvarya-2216.github.io/mirror-scan-compass/
           uploadArtifacts: true
           temporaryPublicStorage: true
+          preset: ${{ matrix.device }}
+          artifactName: lighthouse-report-${{ matrix.device }}
 
   load-test:
     name: Chromium concurrency ${{ matrix.level }}

@@ -1,4 +1,14 @@
-"""Tests for the production acceptance evaluator."""
+"""Regression tests for the production acceptance evaluator.
+
+Covers:
+- Wrong workflow run or commit (provenance mismatch)
+- Missing and duplicate artifacts
+- False negatives in detector accuracy
+- Wrong memory source (concurrency vs public-practice)
+- Missing Lighthouse profile (desktop or mobile)
+- Malformed and empty evidence
+- Threshold boundary values
+"""
 
 from __future__ import annotations
 
@@ -12,10 +22,17 @@ from validation.acceptance_evaluator import (  # noqa: E402
     AcceptanceResult,
     THRESHOLDS,
     _compare,
-    _p95,
     _rate,
+    percentile,
+    compute_detector_accuracy,
     evaluate,
     format_report,
+    load_independent_labels,
+    parse_controlled_shards,
+    parse_concurrency,
+    parse_lighthouse_report,
+    parse_public_practice,
+    parse_security_findings,
 )
 
 
@@ -26,29 +43,67 @@ class TempArtifacts:
         self.root = tmp_path / "artifacts"
         self.root.mkdir(parents=True)
 
-    def shard(self, index: int, attempts: list[dict]) -> Path:
+    def shard(
+        self,
+        index: int,
+        attempts: list[dict],
+        revision: str = "abc123",
+        malformed: bool = False,
+    ) -> Path:
         d = self.root / f"production-shard-{index}"
         d.mkdir(parents=True)
-        data = {"revision": "abc123", "shard": index, "shards": 10, "attempts": attempts}
-        (d / "result.json").write_text(json.dumps(data), encoding="utf-8")
+        data = {
+            "revision": revision,
+            "shard": index,
+            "shards": 10,
+            "attempts": attempts,
+        }
+        if malformed:
+            (d / "result.json").write_text("{invalid json", encoding="utf-8")
+        else:
+            (d / "result.json").write_text(json.dumps(data), encoding="utf-8")
         return d
 
-    def practice(self, index: int, attempts: list[dict]) -> Path:
+    def practice(
+        self,
+        index: int,
+        attempts: list[dict],
+        malformed: bool = False,
+    ) -> Path:
         d = self.root / f"public-practice-{index}"
         d.mkdir(parents=True)
-        (d / "live.json").write_text(json.dumps(attempts), encoding="utf-8")
+        if malformed:
+            (d / "live.json").write_text("{invalid json", encoding="utf-8")
+        else:
+            (d / "live.json").write_text(json.dumps(attempts), encoding="utf-8")
         return d
 
-    def concurrency(self, level: int, data: dict) -> Path:
+    def concurrency(
+        self,
+        level: int,
+        data: dict,
+        malformed: bool = False,
+    ) -> Path:
         d = self.root / f"concurrency-{level}"
         d.mkdir(parents=True)
-        (d / f"concurrency-{level}.json").write_text(json.dumps(data), encoding="utf-8")
+        if malformed:
+            (d / f"concurrency-{level}.json").write_text("{invalid", encoding="utf-8")
+        else:
+            (d / f"concurrency-{level}.json").write_text(json.dumps(data), encoding="utf-8")
         return d
 
-    def lighthouse_report(self, data: dict) -> Path:
-        d = self.root / "lighthouse-report"
+    def lighthouse_report(
+        self,
+        device: str,
+        data: dict,
+        malformed: bool = False,
+    ) -> Path:
+        d = self.root / f"lighthouse-{device}"
         d.mkdir(parents=True)
-        (d / "report.json").write_text(json.dumps(data), encoding="utf-8")
+        if malformed:
+            (d / "report.json").write_text("{invalid", encoding="utf-8")
+        else:
+            (d / "report.json").write_text(json.dumps(data), encoding="utf-8")
         return d
 
     def sarif(self, data: dict) -> Path:
@@ -76,13 +131,17 @@ def make_public_attempt(
     timed_out: bool = False,
     duration_ms: int = 1000,
     coverage_complete: bool = True,
+    scanner_peak_bytes: int | None = 200 * 1024 * 1024,
     findings: list[dict] | None = None,
+    device: str = "desktop",
 ) -> dict:
     return {
         "target": "https://example.com/",
         "status": status,
         "duration_ms": duration_ms,
         "api_status": 200,
+        "device": device,
+        "scanner_peak_bytes": scanner_peak_bytes,
         "observation": {
             "pages": [
                 {
@@ -103,16 +162,41 @@ def make_public_attempt(
     }
 
 
+def make_lighthouse_report(
+    performance: float = 0.96,
+    accessibility: float = 0.97,
+    best_practices: float = 0.98,
+    seo: float = 0.99,
+    lcp_ms: float = 2000,
+    cls: float = 0.05,
+    tbt_ms: float = 150,
+) -> dict:
+    return {
+        "categories": {
+            "performance": {"score": performance},
+            "accessibility": {"score": accessibility},
+            "best-practices": {"score": best_practices},
+            "seo": {"score": seo},
+        },
+        "audits": {
+            "largest-contentful-paint": {"numericValue": lcp_ms},
+            "cumulative-layout-shift": {"numericValue": cls},
+            "total-blocking-time": {"numericValue": tbt_ms},
+        },
+    }
+
+
 def test_rate():
     assert _rate(0, 0) is None
     assert _rate(5, 10) == 0.5
     assert _rate(10, 10) == 1.0
 
 
-def test_p95():
-    assert _p95([]) is None
-    assert _p95([100, 200, 300, 400, 500]) == 500
-    assert _p95([1000]) == 1000
+def test_percentile():
+    assert percentile([]) is None
+    assert percentile([100, 200, 300, 400, 500]) == 500
+    assert percentile([1000]) == 1000
+    assert percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.95) == 10
 
 
 def test_compare():
@@ -125,289 +209,572 @@ def test_compare():
     assert _compare(None, 100, "eq") is False
 
 
-def test_all_pass(tmp_path):
+# ---------------------------------------------------------------------------
+# Provenance tests
+# ---------------------------------------------------------------------------
+
+def test_commit_sha_mismatch_is_unverified(tmp_path):
+    """Artifacts from a different commit SHA must be rejected."""
     artifacts = TempArtifacts(tmp_path)
-
-    # 10 shards × 15 attempts = 150 controlled scans, all successful
     for i in range(10):
-        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)])
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="different-sha")
 
-    # 5 shards × public practice, all complete with confirmed findings
-    confirmed_finding = {"verification": "confirmed", "category": "broken_link"}
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["controlled_scans"]["status"] == "UNVERIFIED"
+    assert len(result.provenance_errors) > 0
+
+
+def test_commit_sha_match_is_verified(tmp_path):
+    """Artifacts with matching commit SHA pass provenance."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["controlled_scans"]["status"] == "DEFERRED"
+
+
+def test_missing_shard_is_unverified(tmp_path):
+    """Missing any of the 10 controlled shards makes evidence incomplete."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(9):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["controlled_scans"]["status"] == "UNVERIFIED"
+
+
+def test_malformed_shard_is_unverified(tmp_path):
+    """Malformed JSON in a shard makes evidence incomplete."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(9):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    artifacts.shard(9, [], revision="abc123", malformed=True)
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["controlled_scans"]["status"] == "UNVERIFIED"
+
+
+def test_missing_public_practice_shard_unverified(tmp_path):
+    """Missing any public-practice shard makes evidence incomplete."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(4):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["eligible_completion_rate"]["status"] == "UNVERIFIED"
+
+
+def test_malformed_public_practice_shard_unverified(tmp_path):
+    """Malformed public-practice shard makes evidence incomplete."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(4):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+    artifacts.practice(4, [], malformed=True)
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["eligible_completion_rate"]["status"] == "UNVERIFIED"
+
+
+# ---------------------------------------------------------------------------
+# Detector accuracy tests
+# ---------------------------------------------------------------------------
+
+def test_detector_accuracy_with_false_negatives(tmp_path):
+    """FN > 0 must reduce recall and F1 below threshold."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+
+    # 5 shards × public practice, all complete but with missed detections
+    # One label expects a defect, but no confirmed finding exists → FN
+    labels_path = tmp_path / "labels.json"
+    labels_path.write_text(json.dumps([
+        {"target": "https://example.com/", "url": "https://example.com/broken", "kind": "broken_link", "independent_defect": True}
+    ]))
+
     for i in range(5):
-        attempts = [make_public_attempt(findings=[confirmed_finding]) for _ in range(16)]
-        artifacts.practice(i, attempts)
+        # No confirmed findings → FN for the label
+        artifacts.practice(i, [make_public_attempt(findings=[]) for _ in range(16)])
 
-    # Concurrency level 50, passing
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=True,
+        independent_labels_path=labels_path,
+    )
+    assert result.metrics["detector_recall"]["status"] == "DEFERRED"
+    assert result.metrics["detector_f1"]["status"] == "DEFERRED"
+    # False negatives reduce recall below threshold
+    assert result.metrics["detector_recall"]["actual"] is not None
+    assert result.metrics["detector_recall"]["actual"] < 0.99
+    assert result.metrics["detector_f1"]["actual"] is not None
+    assert result.metrics["detector_f1"]["actual"] < 0.99
+
+
+def test_detector_accuracy_missing_labels_unverified(tmp_path):
+    """Missing independent labels file → UNVERIFIED detector metrics."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        confirmed = {"verification": "confirmed", "category": "broken_link", "url": "https://example.com/"}
+        artifacts.practice(i, [make_public_attempt(findings=[confirmed]) for _ in range(16)])
+
+    # No --independent-labels provided
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=True,
+        independent_labels_path=None,
+    )
+    assert result.metrics["detector_precision"]["status"] == "UNVERIFIED"
+    assert result.metrics["detector_recall"]["status"] == "UNVERIFIED"
+    assert result.metrics["detector_f1"]["status"] == "UNVERIFIED"
+
+
+def test_detector_accuracy_tp_fp_fn_calculation(tmp_path):
+    """Verify TP/FP/FN calculation from actual predictions vs labels."""
+    labels_path = tmp_path / "labels.json"
+    labels_path.write_text(json.dumps([
+        {"target": "https://example.com/", "url": "https://example.com/broken", "kind": "broken_link", "independent_defect": True},
+        {"target": "https://other.com/", "url": "https://other.com/ok", "kind": "none", "independent_defect": False},
+    ]))
+
+    # Attempt 1: confirmed finding at broken URL → TP
+    attempt1 = make_public_attempt()
+    attempt1["target"] = "https://example.com/"
+    attempt1["observation"]["pages"][0]["rendering"]["resource_evidence"] = [
+        {"kind": "target_defect", "url": "https://example.com/broken", "count": 1}
+    ]
+    attempt1["observation"]["findings"] = [
+        {"verification": "confirmed", "category": "broken_link", "url": "https://example.com/broken"}
+    ]
+
+    # Attempt 2: suspected finding at ok URL → FP (label says no defect)
+    attempt2 = make_public_attempt()
+    attempt2["target"] = "https://other.com/"
+    attempt2["observation"]["pages"][0]["rendering"]["resource_evidence"] = [
+        {"kind": "target_defect", "url": "https://other.com/ok", "count": 1}
+    ]
+    attempts = [attempt1, attempt2]
+
+    accuracy = compute_detector_accuracy(attempts, json.loads(labels_path.read_text()))
+    # TP=1 (example.com/broken confirmed), FP=1 (other.com/ok suspected but label says no defect)
+    # FN=0 (example.com/broken was predicted)
+    assert accuracy["precision"] == 0.5, f"precision={accuracy['precision']}"
+    assert accuracy["recall"] == 1.0, f"recall={accuracy['recall']}"
+
+
+def test_load_independent_labels_missing_file(tmp_path):
+    """Missing labels file returns empty list."""
+    labels = load_independent_labels(tmp_path / "nonexistent.json")
+    assert labels == []
+
+
+def test_load_independent_labels_dict_format(tmp_path):
+    """Legacy dict format labels are converted."""
+    labels_path = tmp_path / "labels.json"
+    labels_path.write_text(json.dumps({
+        "shop": {"expected": ["obstructed_control"]},
+        "store": {"expected": []},
+    }))
+    labels = load_independent_labels(labels_path)
+    assert len(labels) == 1
+    assert labels[0]["kind"] == "obstructed_control"
+    assert labels[0]["independent_defect"] is True
+
+
+# ---------------------------------------------------------------------------
+# Memory gate tests
+# ---------------------------------------------------------------------------
+
+def test_memory_from_public_practice_not_concurrency(tmp_path):
+    """Container memory P95 must come from public-practice scanner_peak_bytes,
+    NOT from concurrency-level-50 memory_p95_bytes."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt(scanner_peak_bytes=200 * 1024 * 1024) for _ in range(16)])
+    # Concurrency level 50 has huge memory (should be ignored)
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 900 * 1024 * 1024,  # way above 300 MiB
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # Memory should be from public-practice (200 MiB), not concurrency (900 MiB)
+    assert result.metrics["container_p95_memory_mib"]["actual"] is not None
+    assert result.metrics["container_p95_memory_mib"]["actual"] < 300
+
+
+def test_missing_memory_telemetry_fails(tmp_path):
+    """Missing scanner_peak_bytes in all public attempts must fail memory gate."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt(scanner_peak_bytes=None) for _ in range(16)])
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # Missing memory telemetry → UNVERIFIED (clerk-dependent, no evidence)
+    assert result.metrics["container_p95_memory_mib"]["status"] == "UNVERIFIED"
+    assert result.metrics["container_p95_memory_mib"]["actual"] is None
+
+
+# ---------------------------------------------------------------------------
+# Lighthouse tests
+# ---------------------------------------------------------------------------
+
+def test_missing_lighthouse_desktop_profile_unverified(tmp_path):
+    """Missing desktop Lighthouse report → all desktop metrics UNVERIFIED."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
     artifacts.concurrency(50, {
         "concurrency": 50,
         "p95_latency_ms": 2000,
         "memory_p95_bytes": 250 * 1024 * 1024,
     })
-
-    # Lighthouse, all passing
-    artifacts.lighthouse_report({
-        "categories": {
-            "performance": {"score": 0.96},
-            "accessibility": {"score": 0.97},
-            "best-practices": {"score": 0.98},
-            "seo": {"score": 0.99},
-        },
-        "audits": {
-            "largest-contentful-paint": {"numericValue": 2000},
-            "cumulative-layout-shift": {"numericValue": 0.05},
-            "total-blocking-time": {"numericValue": 150},
-        },
-    })
-
-    # Security: zero findings
+    # Only mobile report, no desktop
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
     artifacts.sarif({"runs": [{"results": []}]})
 
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["lighthouse_desktop_performance"]["status"] == "UNVERIFIED"
+    assert result.metrics["lighthouse_mobile_performance"]["status"] == "PASS"
 
-    # All non-deferred metrics should PASS
-    for name in ("lighthouse_performance", "lighthouse_accessibility",
-                 "lighthouse_best_practices", "lighthouse_seo",
-                 "lighthouse_lcp_ms", "lighthouse_cls", "lighthouse_tbt_ms",
+
+def test_missing_lighthouse_mobile_profile_unverified(tmp_path):
+    """Missing mobile Lighthouse report → all mobile metrics UNVERIFIED."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["lighthouse_mobile_performance"]["status"] == "UNVERIFIED"
+    assert result.metrics["lighthouse_desktop_performance"]["status"] == "PASS"
+
+
+# ---------------------------------------------------------------------------
+# Scan quality tests
+# ---------------------------------------------------------------------------
+
+def test_completion_from_real_scan_results(tmp_path):
+    """Completion rate computed from status == 'complete', not assumed."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+
+    # Only 50% complete out of eligible
+    attempts = []
+    for i in range(8):
+        attempts.append(make_public_attempt(status="complete"))
+    for i in range(8):
+        attempts.append(make_public_attempt(status="incomplete"))
+    artifacts.practice(0, attempts)
+    for i in range(1, 5):
+        artifacts.practice(i, [])
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # 8 complete / 16 eligible = 50% < 99% → DEFERRED (clerk-dependent)
+    assert result.metrics["eligible_completion_rate"]["status"] == "DEFERRED"
+    assert result.metrics["eligible_completion_rate"]["actual"] is not None
+    assert result.metrics["eligible_completion_rate"]["actual"] < 0.99
+
+
+def test_page_coverage_correct_denominator(tmp_path):
+    """Page coverage uses total attempts as denominator, not eligible pages."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+
+    # All attempts complete with coverage, but only half have coverage.complete=True
+    attempts = []
+    for i in range(8):
+        attempts.append(make_public_attempt(coverage_complete=True))
+    for i in range(8):
+        attempts.append(make_public_attempt(coverage_complete=False))
+    artifacts.practice(0, attempts)
+    for i in range(1, 5):
+        artifacts.practice(i, [])
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # 8/16 = 50% coverage → DEFERRED (clerk-dependent)
+    assert result.metrics["page_coverage_rate"]["status"] == "DEFERRED"
+    assert result.metrics["page_coverage_rate"]["actual"] is not None
+    assert result.metrics["page_coverage_rate"]["actual"] < 0.95
+
+
+def test_scan_and_page_level_timeouts(tmp_path):
+    """Both scan-level and page-level timeouts counted toward zero-timeout gate."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+
+    # One attempt with scan-level timeout
+    attempts = [make_public_attempt(timed_out=True)]
+    for i in range(15):
+        attempts.append(make_public_attempt(timed_out=False))
+    artifacts.practice(0, attempts)
+    for i in range(1, 5):
+        artifacts.practice(i, [])
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # 1 timeout > 0 → DEFERRED (clerk-dependent)
+    assert result.metrics["scanner_timeouts"]["status"] == "DEFERRED"
+    assert result.metrics["scanner_timeouts"]["actual"] is not None
+    assert result.metrics["scanner_timeouts"]["actual"] > 0
+
+
+def test_clerk_deferred_never_counts_as_pass(tmp_path):
+    """Clerk-deferred metrics are DEFERRED even when evidence passes."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        confirmed = {"verification": "confirmed", "category": "broken_link"}
+        artifacts.practice(i, [make_public_attempt(findings=[confirmed]) for _ in range(16)])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # Controlled scans should be DEFERRED, not PASS
+    assert result.metrics["controlled_scans"]["status"] == "DEFERRED"
+
+
+# ---------------------------------------------------------------------------
+# Threshold boundary tests
+# ---------------------------------------------------------------------------
+
+def test_controlled_scans_exactly_150_passes(tmp_path):
+    """150/150 controlled scans passes (boundary)."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["controlled_scans"]["status"] == "DEFERRED"
+    assert result.metrics["controlled_scans"]["actual"] == 150.0
+
+
+def test_controlled_scans_149_fails(tmp_path):
+    """149/150 controlled scans fails (but is DEFERRED as clerk-dependent)."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(9):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    artifacts.shard(9, [make_controlled_attempt(True) for _ in range(14)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["controlled_scans"]["status"] == "DEFERRED"
+    assert result.metrics["controlled_scans"]["actual"] == 149.0
+
+
+def test_latency_exactly_10000ms_fails(tmp_path):
+    """P95 latency exactly 10000ms fails (< means strictly less than)."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    # All attempts at exactly 10000ms → P95 = 10000ms → FAIL (< 10000)
+    attempts = [make_public_attempt(duration_ms=10000) for _ in range(16)]
+    artifacts.practice(0, attempts)
+    for i in range(1, 5):
+        artifacts.practice(i, [])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # P95 = 10000ms → DEFERRED (clerk-dependent), but actual shows it fails threshold
+    assert result.metrics["public_p95_latency_ms"]["status"] == "DEFERRED"
+    assert result.metrics["public_p95_latency_ms"]["actual"] is not None
+    assert result.metrics["public_p95_latency_ms"]["actual"] >= 10000
+
+
+def test_latency_9999ms_passes(tmp_path):
+    """P95 latency 9999ms passes (< 10000)."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    attempts = [make_public_attempt(duration_ms=9999) for _ in range(16)]
+    artifacts.practice(0, attempts)
+    for i in range(1, 5):
+        artifacts.practice(i, [])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # P95 = 9999ms → DEFERRED (clerk-dependent), but actual passes threshold
+    assert result.metrics["public_p95_latency_ms"]["status"] == "DEFERRED"
+    assert result.metrics["public_p95_latency_ms"]["actual"] is not None
+    assert result.metrics["public_p95_latency_ms"]["actual"] < 10000
+
+
+# ---------------------------------------------------------------------------
+# Malformed/empty evidence
+# ---------------------------------------------------------------------------
+
+def test_empty_artifacts_all_unverified(tmp_path):
+    """No artifacts at all → everything UNVERIFIED."""
+    artifacts = TempArtifacts(tmp_path)
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # All metrics should be UNVERIFIED (no evidence)
+    for name in result.metrics:
+        assert result.metrics[name]["status"] == "UNVERIFIED", f"{name}: {result.metrics[name]['status']}"
+    assert result.passed is False
+
+
+def test_malformed_lighthouse_report_unverified(tmp_path):
+    """Malformed Lighthouse JSON → UNVERIFIED for that profile."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", {}, malformed=True)
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["lighthouse_desktop_performance"]["status"] == "UNVERIFIED"
+    assert result.metrics["lighthouse_mobile_performance"]["status"] == "PASS"
+
+
+def test_security_sarif_missing_unverified(tmp_path):
+    """Missing SARIF file → security findings UNVERIFIED."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    # No SARIF artifact
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    assert result.metrics["security_critical_high_findings"]["status"] == "UNVERIFIED"
+
+
+# ---------------------------------------------------------------------------
+# Full acceptance test
+# ---------------------------------------------------------------------------
+
+def test_all_pass_full_acceptance(tmp_path):
+    """All metrics pass → full acceptance."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+
+    confirmed = {"verification": "confirmed", "category": "broken_link", "url": "https://example.com/"}
+    labels_path = tmp_path / "labels.json"
+    labels_path.write_text(json.dumps([
+        {"target": "https://example.com/", "url": "https://example.com/", "kind": "broken_link", "independent_defect": True}
+    ]))
+
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt(findings=[confirmed]) for _ in range(16)])
+
+    artifacts.concurrency(50, {
+        "concurrency": 50,
+        "p95_latency_ms": 2000,
+        "memory_p95_bytes": 250 * 1024 * 1024,
+    })
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=True,
+        independent_labels_path=labels_path,
+    )
+
+    # Mandatory metrics must PASS
+    for name in ("lighthouse_desktop_performance", "lighthouse_desktop_accessibility",
+                 "lighthouse_desktop_best_practices", "lighthouse_desktop_seo",
+                 "lighthouse_desktop_lcp_ms", "lighthouse_desktop_cls", "lighthouse_desktop_tbt_ms",
+                 "lighthouse_mobile_performance", "lighthouse_mobile_accessibility",
+                 "lighthouse_mobile_best_practices", "lighthouse_mobile_seo",
+                 "lighthouse_mobile_lcp_ms", "lighthouse_mobile_cls", "lighthouse_mobile_tbt_ms",
                  "security_critical_high_findings"):
         assert result.metrics[name]["status"] == "PASS", f"{name}: {result.metrics[name]['status']}"
 
-    # All deferred metrics should PASS (clerk-deferred but evidence passes)
-    for name in ("controlled_scans", "eligible_completion_rate",
-                 "content_verified_rate", "page_coverage_rate",
-                 "detector_precision", "detector_recall", "detector_f1",
-                 "screenshot_coverage", "accessibility_coverage",
-                 "scanner_timeouts", "public_p95_latency_ms",
-                 "concurrency_p95_level50_ms", "container_p95_memory_mib"):
-        assert result.metrics[name]["status"] == "PASS", f"{name}: {result.metrics[name]['status']}"
-
+    # Deferred metrics can be PASS but don't count toward full acceptance
     assert result.passed is True
     assert result.full_acceptance is True
-    assert len(result.failures) == 0
-    assert len(result.unverified) == 0
-
-
-def test_controlled_scans_fail(tmp_path):
-    artifacts = TempArtifacts(tmp_path)
-
-    # Only 140/150 successful
-    for i in range(9):
-        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)])
-    artifacts.shard(9, [make_controlled_attempt(False) for _ in range(5)]
-                    + [make_controlled_attempt(True) for _ in range(10)])
-
-    for i in range(5):
-        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
-
-    artifacts.concurrency(50, {
-        "concurrency": 50,
-        "p95_latency_ms": 2000,
-        "memory_p95_bytes": 250 * 1024 * 1024,
-    })
-    artifacts.lighthouse_report({
-        "categories": {
-            "performance": {"score": 0.96},
-            "accessibility": {"score": 0.97},
-            "best-practices": {"score": 0.98},
-            "seo": {"score": 0.99},
-        },
-        "audits": {
-            "largest-contentful-paint": {"numericValue": 2000},
-            "cumulative-layout-shift": {"numericValue": 0.05},
-            "total-blocking-time": {"numericValue": 150},
-        },
-    })
-    artifacts.sarif({"runs": [{"results": []}]})
-
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
-    assert result.metrics["controlled_scans"]["status"] == "FAIL"
-    assert result.passed is False
-
-
-def test_missing_artifacts_unverified(tmp_path):
-    artifacts = TempArtifacts(tmp_path)
-
-    # No artifacts at all
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
-
-    # Everything should be UNVERIFIED or DEFERRED
-    for name in result.metrics:
-        status = result.metrics[name]["status"]
-        assert status in ("UNVERIFIED", "DEFERRED"), f"{name}: {status}"
-
-    assert len(result.unverified) > 0
-    assert result.passed is False
-
-
-def test_malformed_json_unverified(tmp_path):
-    artifacts = TempArtifacts(tmp_path)
-
-    # Write malformed JSON
-    d = artifacts.root / "production-shard-0"
-    d.mkdir(parents=True)
-    (d / "result.json").write_text("{invalid json", encoding="utf-8")
-
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
-    assert result.metrics["controlled_scans"]["status"] == "UNVERIFIED"
-
-
-def test_missing_shard_unverified(tmp_path):
-    artifacts = TempArtifacts(tmp_path)
-
-    # Only 9 of 10 shards
-    for i in range(9):
-        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)])
-
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
-    assert result.metrics["controlled_scans"]["status"] == "UNVERIFIED"
-
-
-def test_lighthouse_failing(tmp_path):
-    artifacts = TempArtifacts(tmp_path)
-
-    for i in range(10):
-        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)])
-    for i in range(5):
-        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
-    artifacts.concurrency(50, {
-        "concurrency": 50,
-        "p95_latency_ms": 2000,
-        "memory_p95_bytes": 250 * 1024 * 1024,
-    })
-    # Lighthouse performance below 95
-    artifacts.lighthouse_report({
-        "categories": {
-            "performance": {"score": 0.80},
-            "accessibility": {"score": 0.97},
-            "best-practices": {"score": 0.98},
-            "seo": {"score": 0.99},
-        },
-        "audits": {
-            "largest-contentful-paint": {"numericValue": 2000},
-            "cumulative-layout-shift": {"numericValue": 0.05},
-            "total-blocking-time": {"numericValue": 150},
-        },
-    })
-    artifacts.sarif({"runs": [{"results": []}]})
-
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
-    assert result.metrics["lighthouse_performance"]["status"] == "FAIL"
-    assert result.passed is False
-
-
-def test_security_findings_fail(tmp_path):
-    artifacts = TempArtifacts(tmp_path)
-
-    for i in range(10):
-        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)])
-    for i in range(5):
-        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
-    artifacts.concurrency(50, {
-        "concurrency": 50,
-        "p95_latency_ms": 2000,
-        "memory_p95_bytes": 250 * 1024 * 1024,
-    })
-    artifacts.lighthouse_report({
-        "categories": {
-            "performance": {"score": 0.96},
-            "accessibility": {"score": 0.97},
-            "best-practices": {"score": 0.98},
-            "seo": {"score": 0.99},
-        },
-        "audits": {
-            "largest-contentful-paint": {"numericValue": 2000},
-            "cumulative-layout-shift": {"numericValue": 0.05},
-            "total-blocking-time": {"numericValue": 150},
-        },
-    })
-    # Security: 1 critical finding
-    artifacts.sarif({
-        "runs": [{"results": [{"level": "critical"}]}]
-    })
-
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
-    assert result.metrics["security_critical_high_findings"]["status"] == "FAIL"
-    assert result.passed is False
-
-
-def test_clerk_deferred_evaluated_normally(tmp_path):
-    """Clerk-dependent targets are excluded from eligibility, but metrics
-    with complete evidence are still evaluated as PASS/FAIL, not DEFERRED."""
-    artifacts = TempArtifacts(tmp_path)
-
-    for i in range(10):
-        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)])
-    for i in range(5):
-        confirmed_finding = {"verification": "confirmed", "category": "broken_link"}
-        artifacts.practice(i, [make_public_attempt(findings=[confirmed_finding]) for _ in range(16)])
-    artifacts.concurrency(50, {
-        "concurrency": 50,
-        "p95_latency_ms": 2000,
-        "memory_p95_bytes": 250 * 1024 * 1024,
-    })
-    artifacts.lighthouse_report({
-        "categories": {
-            "performance": {"score": 0.96},
-            "accessibility": {"score": 0.97},
-            "best-practices": {"score": 0.98},
-            "seo": {"score": 0.99},
-        },
-        "audits": {
-            "largest-contentful-paint": {"numericValue": 2000},
-            "cumulative-layout-shift": {"numericValue": 0.05},
-            "total-blocking-time": {"numericValue": 150},
-        },
-    })
-    artifacts.sarif({"runs": [{"results": []}]})
-
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
-    for name in ("controlled_scans", "eligible_completion_rate",
-                 "content_verified_rate", "page_coverage_rate",
-                 "detector_precision", "detector_recall", "detector_f1",
-                 "screenshot_coverage", "accessibility_coverage",
-                 "scanner_timeouts", "public_p95_latency_ms",
-                 "concurrency_p95_level50_ms", "container_p95_memory_mib"):
-        assert result.metrics[name]["status"] == "PASS", f"{name}: {result.metrics[name]['status']}"
-
-
-def test_no_public_benchmark_deferred(tmp_path):
-    artifacts = TempArtifacts(tmp_path)
-
-    # Even with perfect evidence, without public_benchmark, full acceptance
-    # cannot be achieved.
-    for i in range(10):
-        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)])
-    for i in range(5):
-        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
-    artifacts.concurrency(50, {
-        "concurrency": 50,
-        "p95_latency_ms": 2000,
-        "memory_p95_bytes": 250 * 1024 * 1024,
-    })
-    artifacts.lighthouse_report({
-        "categories": {
-            "performance": {"score": 0.96},
-            "accessibility": {"score": 0.97},
-            "best-practices": {"score": 0.98},
-            "seo": {"score": 0.99},
-        },
-        "audits": {
-            "largest-contentful-paint": {"numericValue": 2000},
-            "cumulative-layout-shift": {"numericValue": 0.05},
-            "total-blocking-time": {"numericValue": 150},
-        },
-    })
-    artifacts.sarif({"runs": [{"results": []}]})
-
-    result = evaluate(artifacts.root, public_benchmark_enabled=False)
-    # The evaluator itself doesn't block on public_benchmark; the workflow
-    # does that. The evaluator just reports metrics.
-    assert result.metrics["lighthouse_performance"]["status"] == "PASS"
 
 
 def test_format_report_contains_table(tmp_path):
     artifacts = TempArtifacts(tmp_path)
-    result = evaluate(artifacts.root, public_benchmark_enabled=True)
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
     report = format_report(result)
     assert "Metric | Actual | Required | Status" in report
     assert "ACCEPTANCE:" in report

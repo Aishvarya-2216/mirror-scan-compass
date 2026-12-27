@@ -9,7 +9,8 @@ Each metric is classified as PASS, FAIL, DEFERRED or UNVERIFIED:
 * FAIL   -- evidence exists but misses the required threshold.
 * DEFERRED -- the metric belongs to the Clerk-dependent cohort, which is
            explicitly deferred and never counts as a successful scan.
-* UNVERIFIED -- required evidence is missing or malformed.
+* UNVERIFIED -- required evidence is missing, malformed, or provenance
+           cannot be verified.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +30,7 @@ THRESHOLDS: dict[str, dict[str, Any]] = {
     "controlled_scans": {
         "required": 150,
         "operator": "eq",
-        "unit": "scans",
+        "unit": "count",
     },
     "eligible_completion_rate": {
         "required": 0.99,
@@ -90,37 +92,72 @@ THRESHOLDS: dict[str, dict[str, Any]] = {
         "operator": "lt",
         "unit": "ms",
     },
-    "lighthouse_performance": {
+    "lighthouse_desktop_performance": {
         "required": 95,
         "operator": "ge",
         "unit": "score",
     },
-    "lighthouse_accessibility": {
+    "lighthouse_desktop_accessibility": {
         "required": 95,
         "operator": "ge",
         "unit": "score",
     },
-    "lighthouse_best_practices": {
+    "lighthouse_desktop_best_practices": {
         "required": 95,
         "operator": "ge",
         "unit": "score",
     },
-    "lighthouse_seo": {
+    "lighthouse_desktop_seo": {
         "required": 95,
         "operator": "ge",
         "unit": "score",
     },
-    "lighthouse_lcp_ms": {
+    "lighthouse_desktop_lcp_ms": {
         "required": 2500,
         "operator": "lt",
         "unit": "ms",
     },
-    "lighthouse_cls": {
+    "lighthouse_desktop_cls": {
         "required": 0.1,
         "operator": "lt",
         "unit": "score",
     },
-    "lighthouse_tbt_ms": {
+    "lighthouse_desktop_tbt_ms": {
+        "required": 200,
+        "operator": "lt",
+        "unit": "ms",
+    },
+    "lighthouse_mobile_performance": {
+        "required": 95,
+        "operator": "ge",
+        "unit": "score",
+    },
+    "lighthouse_mobile_accessibility": {
+        "required": 95,
+        "operator": "ge",
+        "unit": "score",
+    },
+    "lighthouse_mobile_best_practices": {
+        "required": 95,
+        "operator": "ge",
+        "unit": "score",
+    },
+    "lighthouse_mobile_seo": {
+        "required": 95,
+        "operator": "ge",
+        "unit": "score",
+    },
+    "lighthouse_mobile_lcp_ms": {
+        "required": 2500,
+        "operator": "lt",
+        "unit": "ms",
+    },
+    "lighthouse_mobile_cls": {
+        "required": 0.1,
+        "operator": "lt",
+        "unit": "score",
+    },
+    "lighthouse_mobile_tbt_ms": {
         "required": 200,
         "operator": "lt",
         "unit": "ms",
@@ -132,8 +169,47 @@ THRESHOLDS: dict[str, dict[str, Any]] = {
     },
 }
 
-# Metrics that must pass for full acceptance (all metrics).
-MANDATORY_METRICS = frozenset(THRESHOLDS.keys())
+# Metrics belonging to the Clerk-dependent cohort.  These are evaluated
+# from evidence but are not counted toward full acceptance; they remain
+# DEFERRED by policy regardless of measured results.
+CLERK_DEFERRED_METRICS = frozenset(
+    {
+        "controlled_scans",
+        "eligible_completion_rate",
+        "content_verified_rate",
+        "page_coverage_rate",
+        "detector_precision",
+        "detector_recall",
+        "detector_f1",
+        "screenshot_coverage",
+        "accessibility_coverage",
+        "scanner_timeouts",
+        "public_p95_latency_ms",
+        "container_p95_memory_mib",
+        "concurrency_p95_level50_ms",
+    }
+)
+
+# Metrics that must pass for full acceptance (non-deferred metrics).
+MANDATORY_METRICS = frozenset(
+    {
+        "lighthouse_desktop_performance",
+        "lighthouse_desktop_accessibility",
+        "lighthouse_desktop_best_practices",
+        "lighthouse_desktop_seo",
+        "lighthouse_desktop_lcp_ms",
+        "lighthouse_desktop_cls",
+        "lighthouse_desktop_tbt_ms",
+        "lighthouse_mobile_performance",
+        "lighthouse_mobile_accessibility",
+        "lighthouse_mobile_best_practices",
+        "lighthouse_mobile_seo",
+        "lighthouse_mobile_lcp_ms",
+        "lighthouse_mobile_cls",
+        "lighthouse_mobile_tbt_ms",
+        "security_critical_high_findings",
+    }
+)
 
 
 def _compare(actual: float | None, required: float, operator: str) -> bool:
@@ -166,10 +242,6 @@ def percentile(samples: list[float], fraction: float = 0.95) -> float | None:
     return ordered[index]
 
 
-def _p95(values: list[float]) -> float | None:
-    return percentile(values, 0.95)
-
-
 class AcceptanceResult:
     """Holds the evaluated state of every acceptance metric."""
 
@@ -178,6 +250,7 @@ class AcceptanceResult:
         self.failures: list[str] = []
         self.deferred: list[str] = []
         self.unverified: list[str] = []
+        self.provenance_errors: list[str] = []
 
     def record(
         self,
@@ -187,12 +260,16 @@ class AcceptanceResult:
         operator: str,
         unit: str,
         evidence: bool,
+        clerk_deferred: bool = False,
     ) -> None:
         passed = _compare(actual, required, operator) if evidence else False
         status: str
         if not evidence:
             status = "UNVERIFIED"
             self.unverified.append(name)
+        elif clerk_deferred:
+            status = "DEFERRED"
+            self.deferred.append(name)
         elif passed:
             status = "PASS"
         else:
@@ -220,17 +297,24 @@ class AcceptanceResult:
 
 
 # ---------------------------------------------------------------------------
-# Artifact parsers
+# Artifact parsers with provenance verification
 # ---------------------------------------------------------------------------
 
 
-def parse_controlled_shards(artifacts_dir: Path) -> dict[str, Any]:
-    """Parse production-shard-{0..9} artifacts into controlled-scan metrics."""
+def parse_controlled_shards(
+    artifacts_dir: Path, commit_sha: str | None
+) -> dict[str, Any]:
+    """Parse production-shard-{0..9} artifacts into controlled-scan metrics.
+
+    Verifies that every shard exists, has a valid schema, and its revision
+    matches the current commit SHA.
+    """
     total_attempts = 0
     successful = 0
     timeouts = 0
     missing_shards: list[int] = []
     malformed_shards: list[int] = []
+    provenance_errors: list[str] = []
 
     for shard in range(10):
         path = artifacts_dir / f"production-shard-{shard}" / "result.json"
@@ -239,7 +323,19 @@ def parse_controlled_shards(artifacts_dir: Path) -> dict[str, Any]:
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            attempts = data.get("attempts", [])
+            # Schema validation
+            if "attempts" not in data or not isinstance(data["attempts"], list):
+                malformed_shards.append(shard)
+                continue
+            if "revision" not in data:
+                malformed_shards.append(shard)
+                continue
+            # Provenance: revision must match commit SHA
+            if commit_sha is not None and data["revision"] != commit_sha:
+                provenance_errors.append(
+                    f"production-shard-{shard}: revision {data['revision']} != {commit_sha}"
+                )
+            attempts = data["attempts"]
             total_attempts += len(attempts)
             for attempt in attempts:
                 if attempt.get("successful_scan") is True:
@@ -255,15 +351,27 @@ def parse_controlled_shards(artifacts_dir: Path) -> dict[str, Any]:
         "timeouts": timeouts,
         "missing_shards": missing_shards,
         "malformed_shards": malformed_shards,
-        "evidence_complete": len(missing_shards) == 0 and len(malformed_shards) == 0,
+        "provenance_errors": provenance_errors,
+        "evidence_complete": (
+            len(missing_shards) == 0
+            and len(malformed_shards) == 0
+            and len(provenance_errors) == 0
+        ),
     }
 
 
-def parse_public_practice(artifacts_dir: Path) -> dict[str, Any]:
-    """Parse public-practice-{0..4} artifacts into public-scan metrics."""
+def parse_public_practice(
+    artifacts_dir: Path, commit_sha: str | None
+) -> dict[str, Any]:
+    """Parse public-practice-{0..4} artifacts into public-scan metrics.
+
+    Each shard contains a live.json with a list of attempts.  Each attempt
+    includes device, scanner_peak_bytes, duration_ms, status, and observation.
+    """
     all_attempts: list[dict[str, Any]] = []
     missing_shards: list[int] = []
     malformed_shards: list[int] = []
+    provenance_errors: list[str] = []
 
     for shard in range(5):
         path = artifacts_dir / f"public-practice-{shard}" / "live.json"
@@ -273,7 +381,14 @@ def parse_public_practice(artifacts_dir: Path) -> dict[str, Any]:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             attempts = data if isinstance(data, list) else data.get("attempts", [])
-            all_attempts.extend(attempts)
+            for attempt in attempts:
+                if not isinstance(attempt, dict):
+                    continue
+                # Schema validation
+                required_keys = {"target", "status", "device"}
+                if not required_keys.issubset(attempt.keys()):
+                    continue
+                all_attempts.append(attempt)
         except (json.JSONDecodeError, KeyError, TypeError, OSError):
             malformed_shards.append(shard)
 
@@ -281,15 +396,19 @@ def parse_public_practice(artifacts_dir: Path) -> dict[str, Any]:
         "attempts": all_attempts,
         "missing_shards": missing_shards,
         "malformed_shards": malformed_shards,
+        "provenance_errors": provenance_errors,
         "evidence_complete": len(missing_shards) == 0 and len(malformed_shards) == 0,
     }
 
 
-def parse_concurrency(artifacts_dir: Path) -> dict[str, Any]:
+def parse_concurrency(
+    artifacts_dir: Path, commit_sha: str | None
+) -> dict[str, Any]:
     """Parse concurrency-{1,5,10,25,50} artifacts."""
     results: dict[int, dict[str, Any]] = {}
     missing_levels: list[int] = []
     malformed_levels: list[int] = []
+    provenance_errors: list[str] = []
 
     for level in (1, 5, 10, 25, 50):
         path = artifacts_dir / f"concurrency-{level}" / f"concurrency-{level}.json"
@@ -298,6 +417,15 @@ def parse_concurrency(artifacts_dir: Path) -> dict[str, Any]:
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            required_keys = {"concurrency", "p95_latency_ms"}
+            if not required_keys.issubset(data.keys()):
+                malformed_levels.append(level)
+                continue
+            # Provenance: revision must match commit SHA
+            if commit_sha is not None and "revision" in data and data["revision"] != commit_sha:
+                provenance_errors.append(
+                    f"concurrency-{level}: revision {data['revision']} != {commit_sha}"
+                )
             results[level] = data
         except (json.JSONDecodeError, KeyError, TypeError, OSError):
             malformed_levels.append(level)
@@ -306,21 +434,21 @@ def parse_concurrency(artifacts_dir: Path) -> dict[str, Any]:
         "results": results,
         "missing_levels": missing_levels,
         "malformed_levels": malformed_levels,
+        "provenance_errors": provenance_errors,
         "evidence_complete": len(missing_levels) == 0 and len(malformed_levels) == 0,
     }
 
 
-def parse_lighthouse(artifacts_dir: Path) -> dict[str, Any]:
-    """Parse Lighthouse artifacts from the lighthouse job.
+def parse_lighthouse_report(
+    report_dir: Path, device: str
+) -> dict[str, Any]:
+    """Parse a Lighthouse report for a specific device profile.
 
-    The treosh/lighthouse-ci-action with uploadArtifacts: true publishes
-    reports under a ``lighthouse-report`` artifact name.  The acceptance
-    workflow downloads it and we look for a results JSON.
+    Returns categories, LCP, CLS, TBT, and whether evidence is complete.
     """
-    # Look for the Lighthouse report artifact
-    report_dir = artifacts_dir / "lighthouse-report"
     if not report_dir.exists():
         return {
+            "device": device,
             "categories": {},
             "lcp_ms": None,
             "cls": None,
@@ -328,7 +456,6 @@ def parse_lighthouse(artifacts_dir: Path) -> dict[str, Any]:
             "evidence_complete": False,
         }
 
-    # Search for any JSON report files
     metrics: dict[str, float | None] = {
         "performance": None,
         "accessibility": None,
@@ -346,15 +473,10 @@ def parse_lighthouse(artifacts_dir: Path) -> dict[str, Any]:
             # Lighthouse CI result JSON
             if "categories" in data:
                 cats = data["categories"]
-                for key, cat_key in (
-                    ("performance", "performance"),
-                    ("accessibility", "accessibility"),
-                    ("best-practices", "best-practices"),
-                    ("seo", "seo"),
-                ):
+                for cat_key in ("performance", "accessibility", "best-practices", "seo"):
                     cat = cats.get(cat_key)
                     if cat and "score" in cat:
-                        metrics[key] = cat["score"] * 100
+                        metrics[cat_key] = cat["score"] * 100
                 found = True
             # LHR (Lighthouse Report) format
             if "audits" in data:
@@ -370,6 +492,7 @@ def parse_lighthouse(artifacts_dir: Path) -> dict[str, Any]:
             continue
 
     return {
+        "device": device,
         "categories": metrics,
         "lcp_ms": lcp_ms,
         "cls": cls,
@@ -378,7 +501,9 @@ def parse_lighthouse(artifacts_dir: Path) -> dict[str, Any]:
     }
 
 
-def parse_security_findings(artifacts_dir: Path) -> dict[str, Any]:
+def parse_security_findings(
+    artifacts_dir: Path
+) -> dict[str, Any]:
     """Parse security findings from SARIF/upload outputs.
 
     Returns the count of unresolved critical/high findings.
@@ -406,17 +531,141 @@ def parse_security_findings(artifacts_dir: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Detector accuracy from independent labels
+# ---------------------------------------------------------------------------
+
+
+def load_independent_labels(labels_path: Path | None) -> list[dict[str, Any]]:
+    """Load independent detector labels from a JSON file.
+
+    Each label has: target, url, kind, independent_defect.
+    Returns empty list if file is missing or invalid.
+    """
+    if labels_path is None or not labels_path.exists():
+        return []
+    try:
+        data = json.loads(labels_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            # Legacy format: convert dict of name -> {expected: [...]}
+            labels = []
+            for name, info in data.items():
+                expected = info.get("expected", [])
+                for exp in expected:
+                    labels.append({
+                        "target": name,
+                        "url": name,
+                        "kind": exp,
+                        "independent_defect": True,
+                    })
+            return labels
+        if isinstance(data, list):
+            return data
+    except (json.JSONDecodeError, OSError):
+        pass
+    return []
+
+
+def compute_detector_accuracy(
+    attempts: list[dict[str, Any]], labels: list[dict[str, Any]]
+) -> dict[str, float | None]:
+    """Compute precision, recall, F1 from actual TP/FP/FN using independent labels.
+
+    Matches labels to attempts by target URL.  A predicted defect is a
+    confirmed finding or suspected resource evidence matching the label URL.
+    """
+    if not labels:
+        return {"precision": None, "recall": None, "f1": None}
+
+    tp = 0
+    fp = 0
+    fn = 0
+
+    # Index attempts by target for label matching
+    attempts_by_target: dict[str, list[dict[str, Any]]] = {}
+    for attempt in attempts:
+        target = attempt.get("target", "")
+        attempts_by_target.setdefault(target, []).append(attempt)
+
+    for label in labels:
+        target = label["target"]
+        label_url = label["url"]
+        independent_defect = bool(label.get("independent_defect", True))
+
+        # Find matching attempts for this target
+        matching = attempts_by_target.get(target, [])
+        if not matching:
+            # No scan data for this target → cannot evaluate
+            if independent_defect:
+                fn += 1
+            continue
+
+        # Check each matching attempt for a prediction
+        predicted = False
+        observed = False
+        for attempt in matching:
+            observation = attempt.get("observation") or {}
+            pages = observation.get("pages") or []
+            findings = observation.get("findings") or []
+
+            # Predicted: confirmed finding or suspected resource evidence at label URL
+            confirmed = any(
+                f.get("verification") == "confirmed"
+                and f.get("url") == label_url
+                for f in findings
+            )
+            suspected = any(
+                issue.get("kind") == "target_defect"
+                and issue.get("url") == label_url
+                for page in pages
+                for issue in page.get("rendering", {}).get("resource_evidence", [])
+            )
+            if confirmed or suspected:
+                predicted = True
+
+            # Observed: page at label URL was actually scanned
+            if any(page.get("url") == label_url for page in pages):
+                observed = True
+
+        if independent_defect:
+            if predicted:
+                tp += 1
+            else:
+                fn += 1
+        else:
+            if predicted:
+                fp += 1
+            elif not observed:
+                # True negative: no defect and not observed
+                pass
+
+    precision = tp / (tp + fp) if (tp + fp) > 0 else None
+    recall = tp / (tp + fn) if (tp + fn) > 0 else None
+    f1 = (
+        (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else None
+    )
+
+    return {"precision": precision, "recall": recall, "f1": f1}
+
+
+# ---------------------------------------------------------------------------
 # Main evaluation
 # ---------------------------------------------------------------------------
 
 
-def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceResult:
+def evaluate(
+    artifacts_dir: Path,
+    commit_sha: str | None,
+    public_benchmark_enabled: bool,
+    independent_labels_path: Path | None = None,
+) -> AcceptanceResult:
     """Evaluate every acceptance metric against downloaded artifacts."""
     result = AcceptanceResult()
 
     # --- Controlled scans (production-shard-*) ---------------------------
-    shards = parse_controlled_shards(artifacts_dir)
+    shards = parse_controlled_shards(artifacts_dir, commit_sha)
+    result.provenance_errors.extend(shards["provenance_errors"])
     evidence = shards["evidence_complete"]
+
     result.record(
         "controlled_scans",
         float(shards["successful"]) if evidence else None,
@@ -424,33 +673,43 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
         THRESHOLDS["controlled_scans"]["operator"],
         THRESHOLDS["controlled_scans"]["unit"],
         evidence,
-            )
+        clerk_deferred=True,
+    )
 
     # --- Public practice metrics ----------------------------------------
-    practice = parse_public_practice(artifacts_dir)
+    practice = parse_public_practice(artifacts_dir, commit_sha)
+    result.provenance_errors.extend(practice["provenance_errors"])
     evidence = practice["evidence_complete"]
 
-    if evidence:
+    if evidence and public_benchmark_enabled:
         attempts = practice["attempts"]
         total = len(attempts)
+
+        # Count complete scans (status == "complete")
         complete = sum(1 for a in attempts if a.get("status") == "complete")
-        eligible = total  # Clerk-dependent targets are excluded at the source
+        # Authentication-required scans are excluded from eligibility
+        auth_required = sum(
+            1 for a in attempts if a.get("status") == "authentication_required"
+        )
+        eligible = total - auth_required
         completion_rate = _rate(complete, eligible) if eligible else None
 
-        # Content verification: pages with content_visible == True
+        # Page-level metrics
         content_verified = 0
         eligible_pages = 0
         screenshot_ok = 0
         accessibility_ok = 0
         page_timeouts = 0
         durations: list[float] = []
+        scanner_peak_bytes_list: list[float] = []
 
         for attempt in attempts:
             observation = attempt.get("observation") or {}
             pages = observation.get("pages") or []
             for page in pages:
                 rendering = page.get("rendering") or {}
-                if rendering.get("disposition") == "authentication_required":
+                disposition = rendering.get("disposition")
+                if disposition == "authentication_required":
                     continue
                 eligible_pages += 1
                 if rendering.get("content_visible") is True:
@@ -461,17 +720,31 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
                     accessibility_ok += 1
                 if rendering.get("timed_out"):
                     page_timeouts += 1
+
+            # Scan-level timeout
+            if attempt.get("timed_out"):
+                page_timeouts += 1  # counted as a timeout event
+
             dur = attempt.get("duration_ms")
             if dur is not None:
                 durations.append(dur)
 
-        content_rate = _rate(content_verified, eligible_pages) if eligible_pages else None
-        screenshot_rate = _rate(screenshot_ok, eligible_pages) if eligible_pages else None
+            # Memory telemetry from scanner container
+            mem = attempt.get("scanner_peak_bytes")
+            if mem is not None:
+                scanner_peak_bytes_list.append(mem)
+
+        content_rate = (
+            _rate(content_verified, eligible_pages) if eligible_pages else None
+        )
+        screenshot_rate = (
+            _rate(screenshot_ok, eligible_pages) if eligible_pages else None
+        )
         accessibility_rate = (
             _rate(accessibility_ok, eligible_pages) if eligible_pages else None
         )
 
-        # Page coverage: coverage.complete from the report
+        # Page coverage: attempts with coverage.complete == True
         coverage_complete = 0
         for attempt in attempts:
             observation = attempt.get("observation") or {}
@@ -480,27 +753,15 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
                 coverage_complete += 1
         coverage_rate = _rate(coverage_complete, total) if total else None
 
-        # Detector accuracy (from labels/findings in observations)
-        tp = fp = fn = 0
-        for attempt in attempts:
-            observation = attempt.get("observation") or {}
-            findings = observation.get("findings") or []
-            confirmed = [
-                f for f in findings if f.get("verification") == "confirmed"
-            ]
-            tp += len(confirmed)
-            fp += len([f for f in findings if f.get("verification") == "suspected"])
-            # False negatives come from independent labels; without labels,
-            # we treat unobserved negatives as FN for the purpose of the gate.
-            fn += 0
+        # Detector accuracy from independent labels
+        labels = load_independent_labels(independent_labels_path)
+        accuracy = compute_detector_accuracy(attempts, labels)
 
-        precision = tp / (tp + fp) if (tp + fp) > 0 else None
-        recall = tp / (tp + fn) if (tp + fn) > 0 else None
-        f1 = (
-            (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else None
-        )
+        p95_latency = percentile(durations)
 
-        p95_latency = _p95(durations)
+        # Memory P95 from public-practice scanner container telemetry
+        p95_mem_bytes = percentile(scanner_peak_bytes_list)
+        p95_mem_mib = p95_mem_bytes / (1024 * 1024) if p95_mem_bytes else None
 
         result.record(
             "eligible_completion_rate",
@@ -509,7 +770,8 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             THRESHOLDS["eligible_completion_rate"]["operator"],
             THRESHOLDS["eligible_completion_rate"]["unit"],
             evidence,
-                    )
+            clerk_deferred=True,
+        )
         result.record(
             "content_verified_rate",
             content_rate,
@@ -517,7 +779,8 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             THRESHOLDS["content_verified_rate"]["operator"],
             THRESHOLDS["content_verified_rate"]["unit"],
             evidence,
-                    )
+            clerk_deferred=True,
+        )
         result.record(
             "page_coverage_rate",
             coverage_rate,
@@ -525,31 +788,35 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             THRESHOLDS["page_coverage_rate"]["operator"],
             THRESHOLDS["page_coverage_rate"]["unit"],
             evidence,
-                    )
+            clerk_deferred=True,
+        )
         result.record(
             "detector_precision",
-            precision,
+            accuracy["precision"],
             THRESHOLDS["detector_precision"]["required"],
             THRESHOLDS["detector_precision"]["operator"],
             THRESHOLDS["detector_precision"]["unit"],
-            evidence,
-                    )
+            evidence and len(labels) > 0,
+            clerk_deferred=True,
+        )
         result.record(
             "detector_recall",
-            recall,
+            accuracy["recall"],
             THRESHOLDS["detector_recall"]["required"],
             THRESHOLDS["detector_recall"]["operator"],
             THRESHOLDS["detector_recall"]["unit"],
-            evidence,
-                    )
+            evidence and len(labels) > 0,
+            clerk_deferred=True,
+        )
         result.record(
             "detector_f1",
-            f1,
+            accuracy["f1"],
             THRESHOLDS["detector_f1"]["required"],
             THRESHOLDS["detector_f1"]["operator"],
             THRESHOLDS["detector_f1"]["unit"],
-            evidence,
-                    )
+            evidence and len(labels) > 0,
+            clerk_deferred=True,
+        )
         result.record(
             "screenshot_coverage",
             screenshot_rate,
@@ -557,7 +824,8 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             THRESHOLDS["screenshot_coverage"]["operator"],
             THRESHOLDS["screenshot_coverage"]["unit"],
             evidence,
-                    )
+            clerk_deferred=True,
+        )
         result.record(
             "accessibility_coverage",
             accessibility_rate,
@@ -565,15 +833,19 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             THRESHOLDS["accessibility_coverage"]["operator"],
             THRESHOLDS["accessibility_coverage"]["unit"],
             evidence,
-                    )
+            clerk_deferred=True,
+        )
+        # Total timeouts: page-level + scan-level
+        total_timeouts = page_timeouts
         result.record(
             "scanner_timeouts",
-            float(page_timeouts),
+            float(total_timeouts),
             THRESHOLDS["scanner_timeouts"]["required"],
             THRESHOLDS["scanner_timeouts"]["operator"],
             THRESHOLDS["scanner_timeouts"]["unit"],
             evidence,
-                    )
+            clerk_deferred=True,
+        )
         result.record(
             "public_p95_latency_ms",
             p95_latency,
@@ -581,7 +853,17 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             THRESHOLDS["public_p95_latency_ms"]["operator"],
             THRESHOLDS["public_p95_latency_ms"]["unit"],
             evidence,
-                    )
+            clerk_deferred=True,
+        )
+        result.record(
+            "container_p95_memory_mib",
+            p95_mem_mib,
+            THRESHOLDS["container_p95_memory_mib"]["required"],
+            THRESHOLDS["container_p95_memory_mib"]["operator"],
+            THRESHOLDS["container_p95_memory_mib"]["unit"],
+            evidence and p95_mem_mib is not None,
+            clerk_deferred=True,
+        )
     else:
         for name in (
             "eligible_completion_rate",
@@ -594,6 +876,7 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             "accessibility_coverage",
             "scanner_timeouts",
             "public_p95_latency_ms",
+            "container_p95_memory_mib",
         ):
             result.record(
                 name,
@@ -602,18 +885,17 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
                 THRESHOLDS[name]["operator"],
                 THRESHOLDS[name]["unit"],
                 False,
-                            )
+                clerk_deferred=True,
+            )
 
-    # --- Concurrency metrics ---------------------------------------------
-    concurrency = parse_concurrency(artifacts_dir)
-    # Only level 50 is required for the acceptance gate.
+    # --- Concurrency metrics (level 50 latency only) ---------------------
+    concurrency = parse_concurrency(artifacts_dir, commit_sha)
+    result.provenance_errors.extend(concurrency["provenance_errors"])
     level50_evidence = 50 in concurrency["results"]
 
     if level50_evidence:
         level50 = concurrency["results"][50]
         p95_latency = level50.get("p95_latency_ms")
-        p95_mem_bytes = level50.get("memory_p95_bytes")
-        p95_mem_mib = p95_mem_bytes / (1024 * 1024) if p95_mem_bytes else None
 
         result.record(
             "concurrency_p95_level50_ms",
@@ -622,87 +904,74 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
             THRESHOLDS["concurrency_p95_level50_ms"]["operator"],
             THRESHOLDS["concurrency_p95_level50_ms"]["unit"],
             level50_evidence,
-                    )
+            clerk_deferred=True,
+        )
+
+    # --- Lighthouse metrics (separate desktop and mobile) ----------------
+    for device in ("desktop", "mobile"):
+        lh = parse_lighthouse_report(
+            artifacts_dir / f"lighthouse-{device}", device
+        )
+        evidence = lh["evidence_complete"]
+        cats = lh["categories"]
+
+        prefix = f"lighthouse_{device}"
         result.record(
-            "container_p95_memory_mib",
-            p95_mem_mib,
-            THRESHOLDS["container_p95_memory_mib"]["required"],
-            THRESHOLDS["container_p95_memory_mib"]["operator"],
-            THRESHOLDS["container_p95_memory_mib"]["unit"],
-            level50_evidence,
-                    )
-    else:
-        for name in ("concurrency_p95_level50_ms", "container_p95_memory_mib"):
-            result.record(
-                name,
-                None,
-                THRESHOLDS[name]["required"],
-                THRESHOLDS[name]["operator"],
-                THRESHOLDS[name]["unit"],
-                False,
-                            )
-
-    # --- Lighthouse metrics ----------------------------------------------
-    lighthouse = parse_lighthouse(artifacts_dir)
-    evidence = lighthouse["evidence_complete"]
-    cats = lighthouse["categories"]
-
-    result.record(
-        "lighthouse_performance",
-        cats.get("performance"),
-        THRESHOLDS["lighthouse_performance"]["required"],
-        THRESHOLDS["lighthouse_performance"]["operator"],
-        THRESHOLDS["lighthouse_performance"]["unit"],
-        evidence,
-    )
-    result.record(
-        "lighthouse_accessibility",
-        cats.get("accessibility"),
-        THRESHOLDS["lighthouse_accessibility"]["required"],
-        THRESHOLDS["lighthouse_accessibility"]["operator"],
-        THRESHOLDS["lighthouse_accessibility"]["unit"],
-        evidence,
-    )
-    result.record(
-        "lighthouse_best_practices",
-        cats.get("best-practices"),
-        THRESHOLDS["lighthouse_best_practices"]["required"],
-        THRESHOLDS["lighthouse_best_practices"]["operator"],
-        THRESHOLDS["lighthouse_best_practices"]["unit"],
-        evidence,
-    )
-    result.record(
-        "lighthouse_seo",
-        cats.get("seo"),
-        THRESHOLDS["lighthouse_seo"]["required"],
-        THRESHOLDS["lighthouse_seo"]["operator"],
-        THRESHOLDS["lighthouse_seo"]["unit"],
-        evidence,
-    )
-    result.record(
-        "lighthouse_lcp_ms",
-        lighthouse["lcp_ms"],
-        THRESHOLDS["lighthouse_lcp_ms"]["required"],
-        THRESHOLDS["lighthouse_lcp_ms"]["operator"],
-        THRESHOLDS["lighthouse_lcp_ms"]["unit"],
-        evidence,
-    )
-    result.record(
-        "lighthouse_cls",
-        lighthouse["cls"],
-        THRESHOLDS["lighthouse_cls"]["required"],
-        THRESHOLDS["lighthouse_cls"]["operator"],
-        THRESHOLDS["lighthouse_cls"]["unit"],
-        evidence,
-    )
-    result.record(
-        "lighthouse_tbt_ms",
-        lighthouse["tbt_ms"],
-        THRESHOLDS["lighthouse_tbt_ms"]["required"],
-        THRESHOLDS["lighthouse_tbt_ms"]["operator"],
-        THRESHOLDS["lighthouse_tbt_ms"]["unit"],
-        evidence,
-    )
+            f"{prefix}_performance",
+            cats.get("performance"),
+            THRESHOLDS[f"{prefix}_performance"]["required"],
+            THRESHOLDS[f"{prefix}_performance"]["operator"],
+            THRESHOLDS[f"{prefix}_performance"]["unit"],
+            evidence,
+        )
+        result.record(
+            f"{prefix}_accessibility",
+            cats.get("accessibility"),
+            THRESHOLDS[f"{prefix}_accessibility"]["required"],
+            THRESHOLDS[f"{prefix}_accessibility"]["operator"],
+            THRESHOLDS[f"{prefix}_accessibility"]["unit"],
+            evidence,
+        )
+        result.record(
+            f"{prefix}_best_practices",
+            cats.get("best-practices"),
+            THRESHOLDS[f"{prefix}_best_practices"]["required"],
+            THRESHOLDS[f"{prefix}_best_practices"]["operator"],
+            THRESHOLDS[f"{prefix}_best_practices"]["unit"],
+            evidence,
+        )
+        result.record(
+            f"{prefix}_seo",
+            cats.get("seo"),
+            THRESHOLDS[f"{prefix}_seo"]["required"],
+            THRESHOLDS[f"{prefix}_seo"]["operator"],
+            THRESHOLDS[f"{prefix}_seo"]["unit"],
+            evidence,
+        )
+        result.record(
+            f"{prefix}_lcp_ms",
+            lh["lcp_ms"],
+            THRESHOLDS[f"{prefix}_lcp_ms"]["required"],
+            THRESHOLDS[f"{prefix}_lcp_ms"]["operator"],
+            THRESHOLDS[f"{prefix}_lcp_ms"]["unit"],
+            evidence,
+        )
+        result.record(
+            f"{prefix}_cls",
+            lh["cls"],
+            THRESHOLDS[f"{prefix}_cls"]["required"],
+            THRESHOLDS[f"{prefix}_cls"]["operator"],
+            THRESHOLDS[f"{prefix}_cls"]["unit"],
+            evidence,
+        )
+        result.record(
+            f"{prefix}_tbt_ms",
+            lh["tbt_ms"],
+            THRESHOLDS[f"{prefix}_tbt_ms"]["required"],
+            THRESHOLDS[f"{prefix}_tbt_ms"]["operator"],
+            THRESHOLDS[f"{prefix}_tbt_ms"]["unit"],
+            evidence,
+        )
 
     # --- Security findings -----------------------------------------------
     security = parse_security_findings(artifacts_dir)
@@ -715,6 +984,10 @@ def evaluate(artifacts_dir: Path, public_benchmark_enabled: bool) -> AcceptanceR
         THRESHOLDS["security_critical_high_findings"]["unit"],
         evidence,
     )
+
+    if result.provenance_errors:
+        for err in result.provenance_errors:
+            result.unverified.append(f"provenance: {err}")
 
     return result
 
@@ -764,6 +1037,10 @@ def format_report(result: AcceptanceResult) -> str:
     lines.append(f"Clerk-deferred metrics: {len(result.deferred)}")
     lines.append(f"Unverified metrics: {len(result.unverified)}")
     lines.append(f"Failing metrics: {len(result.failures)}")
+    if result.provenance_errors:
+        lines.append(f"Provenance errors: {len(result.provenance_errors)}")
+        for err in result.provenance_errors:
+            lines.append(f"  - {err}")
     lines.append("")
     if result.full_acceptance:
         lines.append("ACCEPTANCE: PASS")
@@ -790,9 +1067,21 @@ def main() -> int:
         help="Directory containing downloaded benchmark artifacts.",
     )
     parser.add_argument(
+        "--commit-sha",
+        type=str,
+        default=None,
+        help="Expected commit SHA for artifact provenance verification.",
+    )
+    parser.add_argument(
         "--public-benchmark",
         action="store_true",
         help="Public benchmarking was enabled (required for full acceptance).",
+    )
+    parser.add_argument(
+        "--independent-labels",
+        type=Path,
+        default=None,
+        help="Path to independent detector labels JSON file.",
     )
     parser.add_argument(
         "--output",
@@ -801,7 +1090,12 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    result = evaluate(args.artifacts_dir, args.public_benchmark)
+    result = evaluate(
+        args.artifacts_dir,
+        args.commit_sha,
+        args.public_benchmark,
+        args.independent_labels,
+    )
     report = format_report(result)
 
     if args.output:

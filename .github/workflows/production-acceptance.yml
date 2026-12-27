@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: production-acceptance-${{ github.ref }}
@@ -58,12 +59,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # --- Determine current run ID for artifact scoping ---
+      - name: Record current run ID
+        run: |
+          echo "RUN_ID=${{ github.run_id }}" >> "$GITHUB_ENV"
+          echo "COMMIT_SHA=${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_ENV"
+          echo "Current run ID: $RUN_ID"
+          echo "Commit SHA: $COMMIT_SHA"
+
       # --- Download controlled shard artifacts (production-shard-0..9) ---
       - name: Download controlled shard artifacts
         run: |
           mkdir -p artifacts/controlled
           for shard in 0 1 2 3 4 5 6 7 8 9; do
-            gh api "repos/${{ github.repository }}/actions/artifacts" \
+            gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
               --jq '.artifacts[] | select(.name == "production-shard-${shard}") | .id' \
               | while read -r id; do
                   if [ -n "$id" ]; then
@@ -72,7 +81,7 @@ jobs:
                     unzip -o -q "/tmp/shard-${shard}.zip" -d "artifacts/controlled/production-shard-${shard}"
                     echo "Downloaded production-shard-${shard}"
                   else
-                    echo "WARNING: production-shard-${shard} not found"
+                    echo "WARNING: production-shard-${shard} not found in run ${RUN_ID}"
                   fi
                 done
           done
@@ -84,7 +93,7 @@ jobs:
         run: |
           mkdir -p artifacts/public
           for shard in 0 1 2 3 4; do
-            gh api "repos/${{ github.repository }}/actions/artifacts" \
+            gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
               --jq '.artifacts[] | select(.name == "public-practice-${shard}") | .id' \
               | while read -r id; do
                   if [ -n "$id" ]; then
@@ -93,7 +102,7 @@ jobs:
                     unzip -o -q "/tmp/practice-${shard}.zip" -d "artifacts/public/public-practice-${shard}"
                     echo "Downloaded public-practice-${shard}"
                   else
-                    echo "WARNING: public-practice-${shard} not found"
+                    echo "WARNING: public-practice-${shard} not found in run ${RUN_ID}"
                   fi
                 done
           done
@@ -105,7 +114,7 @@ jobs:
         run: |
           mkdir -p artifacts/concurrency
           for level in 1 5 10 25 50; do
-            gh api "repos/${{ github.repository }}/actions/artifacts" \
+            gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
               --jq '.artifacts[] | select(.name == "concurrency-${level}") | .id' \
               | while read -r id; do
                   if [ -n "$id" ]; then
@@ -114,27 +123,66 @@ jobs:
                     unzip -o -q "/tmp/concurrency-${level}.zip" -d "artifacts/concurrency/concurrency-${level}"
                     echo "Downloaded concurrency-${level}"
                   else
-                    echo "WARNING: concurrency-${level} not found"
+                    echo "WARNING: concurrency-${level} not found in run ${RUN_ID}"
                   fi
                 done
           done
         env:
           GH_TOKEN: ${{ github.token }}
 
-      # --- Download Lighthouse report ---
-      - name: Download Lighthouse report
+      # --- Download Lighthouse report (desktop and mobile) ---
+      - name: Download Lighthouse desktop report
         run: |
-          mkdir -p artifacts/lighthouse
-          gh api "repos/${{ github.repository }}/actions/artifacts" \
-            --jq '.artifacts[] | select(.name == "lighthouse-report") | .id' \
+          mkdir -p artifacts/lighthouse-desktop
+          gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name == "lighthouse-report-desktop") | .id' \
             | while read -r id; do
                 if [ -n "$id" ]; then
                   gh api "repos/${{ github.repository }}/actions/artifacts/${id}/zip" \
-                    > "/tmp/lighthouse.zip"
-                  unzip -o -q "/tmp/lighthouse.zip" -d "artifacts/lighthouse"
-                  echo "Downloaded lighthouse-report"
+                    > "/tmp/lighthouse-desktop.zip"
+                  unzip -o -q "/tmp/lighthouse-desktop.zip" -d "artifacts/lighthouse-desktop"
+                  echo "Downloaded lighthouse-report-desktop"
                 else
-                  echo "WARNING: lighthouse-report not found"
+                  echo "WARNING: lighthouse-report-desktop not found in run ${RUN_ID}"
+                fi
+              done
+        env:
+          GH_TOKEN: ${{ github.token }}
+        continue-on-error: true
+
+      - name: Download Lighthouse mobile report
+        run: |
+          mkdir -p artifacts/lighthouse-mobile
+          gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name == "lighthouse-report-mobile") | .id' \
+            | while read -r id; do
+                if [ -n "$id" ]; then
+                  gh api "repos/${{ github.repository }}/actions/artifacts/${id}/zip" \
+                    > "/tmp/lighthouse-mobile.zip"
+                  unzip -o -q "/tmp/lighthouse-mobile.zip" -d "artifacts/lighthouse-mobile"
+                  echo "Downloaded lighthouse-report-mobile"
+                else
+                  echo "WARNING: lighthouse-report-mobile not found in run ${RUN_ID}"
+                fi
+              done
+        env:
+          GH_TOKEN: ${{ github.token }}
+        continue-on-error: true
+
+      # --- Download security SARIF artifacts ---
+      - name: Download security SARIF artifacts
+        run: |
+          mkdir -p artifacts/security
+          gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name == "trivy.sarif") | .id' \
+            | while read -r id; do
+                if [ -n "$id" ]; then
+                  gh api "repos/${{ github.repository }}/actions/artifacts/${id}/zip" \
+                    > "/tmp/security-sarif.zip"
+                  unzip -o -q "/tmp/security-sarif.zip" -d "artifacts/security"
+                  echo "Downloaded trivy.sarif"
+                else
+                  echo "WARNING: trivy.sarif not found in run ${RUN_ID}"
                 fi
               done
         env:
@@ -142,10 +190,60 @@ jobs:
         continue-on-error: true
 
       # --- Record originating commit for artifact validation ---
-      - name: Record originating commit
+      - name: Validate artifact provenance
         run: |
-          echo "COMMIT_SHA=${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_ENV"
-          echo "Artifacts originating from commit: $COMMIT_SHA"
+          set -euo pipefail
+          fail=0
+
+          # Check that artifacts exist for mandatory shards
+          for shard in 0 1 2 3 4 5 6 7 8 9; do
+            if [ ! -f "artifacts/controlled/production-shard-${shard}/result.json" ]; then
+              echo "FAIL: Missing controlled shard artifact: production-shard-${shard}"
+              fail=1
+            fi
+          done
+
+          # Check that revision field matches current commit SHA
+          for shard in 0 1 2 3 4 5 6 7 8 9; do
+            path="artifacts/controlled/production-shard-${shard}/result.json"
+            if [ -f "$path" ]; then
+              revision=$(python3 -c "import json; print(json.load(open('$path')).get('revision', 'MISSING'))" 2>/dev/null || echo "MISSING")
+              if [ "$revision" = "MISSING" ]; then
+                echo "FAIL: production-shard-${shard} missing revision field"
+                fail=1
+              elif [ "$revision" != "$COMMIT_SHA" ]; then
+                echo "FAIL: production-shard-${shard} revision $revision != current commit $COMMIT_SHA"
+                fail=1
+              fi
+            fi
+          done
+
+          # Check public practice artifacts exist when public_benchmark is enabled
+          if [ "${PUBLIC_BENCHMARK}" = "true" ]; then
+            for shard in 0 1 2 3 4; do
+              if [ ! -f "artifacts/public/public-practice-${shard}/live.json" ]; then
+                echo "FAIL: Missing public practice artifact: public-practice-${shard}"
+                fail=1
+              fi
+            done
+          fi
+
+          # Check Lighthouse reports exist
+          for device in desktop mobile; do
+            if [ -z "$(find artifacts/lighthouse-${device} -name '*.json' 2>/dev/null)" ]; then
+              echo "FAIL: Missing Lighthouse ${device} report artifacts"
+              fail=1
+            fi
+          done
+
+          if [ "$fail" -ne 0 ]; then
+            echo "PROVENANCE: FAIL"
+            exit 1
+          fi
+          echo "PROVENANCE: PASS"
+        env:
+          COMMIT_SHA: ${{ env.COMMIT_SHA }}
+          PUBLIC_BENCHMARK: ${{ inputs.public_benchmark }}
 
       # --- Evaluate acceptance gates ---
       - name: Evaluate acceptance gates
@@ -194,6 +292,7 @@ jobs:
           echo "=== Evaluating numeric acceptance gates ==="
           python backend/validation/acceptance_evaluator.py \
             --artifacts-dir artifacts \
+            --commit-sha "$COMMIT_SHA" \
             --public-benchmark \
             --output acceptance-report.txt
           eval_exit=$?
