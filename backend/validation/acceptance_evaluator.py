@@ -1022,8 +1022,13 @@ def format_report(result: AcceptanceResult) -> str:
             actual_str = f"{actual:.1f} MiB"
             required_str = f"{required:.0f} MiB"
         elif unit == "score":
-            actual_str = f"{actual:.0f}" if actual is not None else "n/a"
-            required_str = f"{required:.0f}"
+            if actual is None:
+                actual_str = "n/a"
+            else:
+                # Show up to 2 decimals, strip trailing zeros (CLS needs decimals,
+                # Lighthouse category scores are integers like 96)
+                actual_str = f"{actual:.2f}".rstrip("0").rstrip(".")
+            required_str = f"{required:.2f}".rstrip("0").rstrip(".")
         elif unit == "count":
             actual_str = f"{int(actual)}" if actual is not None else "n/a"
             required_str = f"{required}"
