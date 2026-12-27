@@ -288,19 +288,15 @@ jobs:
           fi
 
           # Run the Python acceptance evaluator against downloaded artifacts.
+          # Print to stdout directly (no --output) so the report is always
+          # visible in the log. The script exits 1 when any metric fails.
           echo ""
           echo "=== Evaluating numeric acceptance gates ==="
           python backend/validation/acceptance_evaluator.py \
             --artifacts-dir artifacts \
             --commit-sha "$COMMIT_SHA" \
-            --public-benchmark \
-            --output acceptance-report.txt
+            --public-benchmark
           eval_exit=$?
-          echo ""
-          echo "--- acceptance-report.txt ---"
-          cat acceptance-report.txt || echo "(report file missing)"
-          echo "--- end acceptance-report.txt ---"
-          echo ""
 
           if [ $eval_exit -ne 0 ]; then
             echo "FAIL: acceptance evaluator reported failing or unverified metrics"
