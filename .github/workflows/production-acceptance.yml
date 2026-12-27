@@ -69,12 +69,14 @@ jobs:
       # --- Download controlled shard artifacts (production-shard-0..9) ---
       # Artifacts from reusable workflow runs are accessible via the
       # repository-wide artifacts endpoint (not the parent run endpoint).
+      # Use --paginate to retrieve all pages (per_page=100 alone may miss
+      # artifacts when the repository has more than 100 total artifacts).
       - name: Download controlled shard artifacts
         run: |
           mkdir -p artifacts/controlled
           for shard in 0 1 2 3 4 5 6 7 8 9; do
-            artifact_id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "production-shard-${shard}") | .id' \
+            artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.name == "production-shard-'"${shard}"'") | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -93,8 +95,8 @@ jobs:
         run: |
           mkdir -p artifacts/public
           for shard in 0 1 2 3 4; do
-            artifact_id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "public-practice-${shard}") | .id' \
+            artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.name == "public-practice-'"${shard}"'") | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -113,8 +115,8 @@ jobs:
         run: |
           mkdir -p artifacts/concurrency
           for level in 1 5 10 25 50; do
-            artifact_id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.name == "concurrency-${level}") | .id' \
+            artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.name == "concurrency-'"${level}"'") | .id' \
               | head -1)
             if [ -n "$artifact_id" ]; then
               gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
@@ -132,7 +134,7 @@ jobs:
       - name: Download Lighthouse desktop report
         run: |
           mkdir -p artifacts/lighthouse-desktop
-          artifact_id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+          artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.name == "lighthouse-report-desktop") | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
@@ -150,7 +152,7 @@ jobs:
       - name: Download Lighthouse mobile report
         run: |
           mkdir -p artifacts/lighthouse-mobile
-          artifact_id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+          artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.name == "lighthouse-report-mobile") | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
@@ -169,7 +171,7 @@ jobs:
       - name: Download security SARIF artifacts
         run: |
           mkdir -p artifacts/security
-          artifact_id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+          artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.name == "trivy.sarif") | .id' \
             | head -1) || true
           if [ -n "$artifact_id" ]; then
