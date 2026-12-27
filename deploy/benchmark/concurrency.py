@@ -193,7 +193,7 @@ async def run(level: int, output: Path) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--level", type=int, choices=(1, 5, 10, 20, 50), required=True)
+    parser.add_argument("--level", type=int, choices=(1, 5, 10, 25, 50), required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     raise SystemExit(asyncio.run(run(args.level, args.output)))
