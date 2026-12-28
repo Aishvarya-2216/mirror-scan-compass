@@ -18,6 +18,10 @@ on:
       clean_public:
         type: boolean
         default: false
+      clean_api:
+        description: Run the JSON/HTTP API cohort (not rendered browser pages)
+        type: boolean
+        default: false
       public_target:
         type: string
         default: ''
@@ -34,7 +38,7 @@ permissions:
 
 jobs:
   live:
-    if: inputs.owner_permission || inputs.clean_public
+    if: inputs.owner_permission || inputs.clean_public || inputs.clean_api
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     strategy:
@@ -75,6 +79,7 @@ jobs:
         env:
            EXPANDED_PUBLIC: ${{ inputs.expanded_public }}
            CLEAN_PUBLIC: ${{ inputs.clean_public }}
+           CLEAN_API: ${{ inputs.clean_api }}
            OWNER_PERMISSION: ${{ inputs.owner_permission }}
            SHARD: ${{ matrix.shard }}
            PUBLIC_TARGET: ${{ inputs.public_target }}
@@ -89,6 +94,8 @@ jobs:
           extra=()
           if [[ "$CLEAN_PUBLIC" == true ]]; then
             manifest=deploy/benchmark/authorized-clean-public.json
+          elif [[ "$CLEAN_API" == true ]]; then
+            manifest=deploy/benchmark/authorized-clean-api.json
           elif [[ "$EXPANDED_PUBLIC" == true ]]; then
             manifest=deploy/benchmark/authorized-public-practice.json
             extra+=(--devices desktop mobile)
