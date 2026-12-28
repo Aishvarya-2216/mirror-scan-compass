@@ -421,18 +421,37 @@ def test_memory_from_public_practice_not_concurrency(tmp_path):
     assert result.metrics["container_p95_memory_mib"]["actual"] < 300
 
 
-def test_missing_memory_telemetry_fails(tmp_path):
-    """Missing scanner_peak_bytes in all public attempts must fail memory gate."""
+def test_invalid_memory_telemetry_fails(tmp_path):
+    """Invalid scanner_peak_bytes (string/negative) is treated as missing → UNVERIFIED."""
     artifacts = TempArtifacts(tmp_path)
     for i in range(10):
         artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
     for i in range(5):
-        artifacts.practice(i, [make_public_attempt(scanner_peak_bytes=None) for _ in range(16)])
+        # Mix of invalid values: string and negative number.
+        attempts = [make_public_attempt(scanner_peak_bytes="not-a-number") for _ in range(8)] + \
+                   [make_public_attempt(scanner_peak_bytes=-5) for _ in range(8)]
+        artifacts.practice(i, attempts)
 
     result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
-    # Missing memory telemetry → UNVERIFIED (clerk-dependent, no evidence)
     assert result.metrics["container_p95_memory_mib"]["status"] == "UNVERIFIED"
     assert result.metrics["container_p95_memory_mib"]["actual"] is None
+
+
+def test_valid_memory_telemetry_converts_bytes_to_mib(tmp_path):
+    """Valid scanner_peak_bytes (bytes) is converted to MiB correctly."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt(scanner_peak_bytes=200 * 1024 * 1024) for _ in range(16)])
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # 200 MiB
+    assert result.metrics["container_p95_memory_mib"]["actual"] is not None
+    assert abs(result.metrics["container_p95_memory_mib"]["actual"] - 200.0) < 0.01
 
 
 # ---------------------------------------------------------------------------

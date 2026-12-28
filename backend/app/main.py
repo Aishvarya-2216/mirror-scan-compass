@@ -229,6 +229,22 @@ def _serialize_website(record: WebsiteRecord) -> dict[str, Any]:
     }
 
 
+def _scanner_peak_rss_bytes() -> int | None:
+    """Peak RSS of this scanner process in bytes (Linux /proc, fallback resource)."""
+    try:
+        with open("/proc/self/status", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        import resource
+        return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+    except (ImportError, AttributeError, OSError, ValueError):
+        return None
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="MIRROR", openapi_url=None, lifespan=lifespan)
     policy = Policy.from_env()
@@ -474,6 +490,7 @@ def create_app() -> FastAPI:
                         revoked=revoked,
                     )
                     sites.require(body)  # do not release evidence after revocation
+                    result.scanner_peak_bytes = _scanner_peak_rss_bytes()
                     return result
                 finally:
                     legacy_inspections.pop(body.id, None)
@@ -746,6 +763,7 @@ def create_app() -> FastAPI:
             try:
                 report = await connected(request, run_inspection(), revoked=revoked)
                 report.timings = timing.entries
+                report.scanner_peak_bytes = _scanner_peak_rss_bytes()
                 try:
                     dynamic_registry.record_scan(
                         body.id, owner=dynamic_owner, device=report.device,
