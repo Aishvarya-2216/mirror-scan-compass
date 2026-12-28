@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://jsonplaceholder.typicode.com/",
+    "category": "Public read-only REST API (HTTP/JSON, not a rendered browser page)",
+    "permission_source": "https://jsonplaceholder.typicode.com/",
+    "permission_basis": "Public fake REST API provided for testing and prototyping.",
+    "max_depth": 0,
+    "approved_dependencies": []
+  },
+  {
+    "url": "https://httpbin.org/",
+    "category": "Public HTTP request/response inspection service (HTTP/JSON, not a rendered browser page)",
+    "permission_source": "https://httpbin.org/",
+    "permission_basis": "Public HTTP testing service provided for client and automation testing.",
+    "max_depth": 0,
+    "approved_dependencies": []
+  }
+]

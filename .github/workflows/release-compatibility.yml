@@ -15,6 +15,9 @@ on:
       expanded_public:
         type: boolean
         default: false
+      clean_public:
+        type: boolean
+        default: false
       public_target:
         type: string
         default: ''
@@ -31,7 +34,7 @@ permissions:
 
 jobs:
   live:
-    if: inputs.owner_permission
+    if: inputs.owner_permission || inputs.clean_public
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     strategy:
@@ -71,6 +74,8 @@ jobs:
       - name: Verify scope and run the authorized public checks
         env:
            EXPANDED_PUBLIC: ${{ inputs.expanded_public }}
+           CLEAN_PUBLIC: ${{ inputs.clean_public }}
+           OWNER_PERMISSION: ${{ inputs.owner_permission }}
            SHARD: ${{ matrix.shard }}
            PUBLIC_TARGET: ${{ inputs.public_target }}
            CONTINUATION_PAGES: ${{ inputs.continuation_pages || 0 }}
@@ -82,7 +87,9 @@ jobs:
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/live.py' < deploy/benchmark/live.py
           manifest=deploy/benchmark/authorized-compatibility.json
           extra=()
-          if [[ "$EXPANDED_PUBLIC" == true ]]; then
+          if [[ "$CLEAN_PUBLIC" == true ]]; then
+            manifest=deploy/benchmark/authorized-clean-public.json
+          elif [[ "$EXPANDED_PUBLIC" == true ]]; then
             manifest=deploy/benchmark/authorized-public-practice.json
             extra+=(--devices desktop mobile)
             if [[ -n "$PUBLIC_TARGET" ]]; then
@@ -93,8 +100,9 @@ jobs:
            elif [[ "$PHASE" == candidate ]]; then
              extra+=(--continue-limited --continuation-pages "$CONTINUATION_PAGES")
            fi
+          if [[ "$OWNER_PERMISSION" == true ]]; then owner_arg="--owner-permission"; else owner_arg=""; fi
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < "$manifest"
-          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json --owner-permission --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
+          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json "$owner_arg" --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
           "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
       - name: Preserve sanitized scan stage timings
         if: always()

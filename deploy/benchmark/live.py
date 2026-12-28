@@ -147,7 +147,7 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False, co
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
-    parser.add_argument("--owner-permission", action="store_true", required=True)
+    parser.add_argument("--owner-permission", action="store_true")
     parser.add_argument("--repetitions", type=int, choices=(1, 2), default=1)
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--existing-only", action="store_true")
