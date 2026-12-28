@@ -87,7 +87,7 @@ export function MirrorHeroScene({
     <div className="logo-stage" ref={stage} data-ready={interactive}>
       <div className="studio-lights" aria-hidden="true" />
       <div className="ring-shadow" aria-hidden="true" />
-      <div className="ring-poster" aria-hidden="true" />
+      <img className="ring-poster" src="/ring.webp" alt="" aria-hidden="true" fetchPriority="high" loading="eager" decoding="async" />
       <div
         className="chrome-model"
         aria-hidden="true"

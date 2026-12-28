@@ -455,7 +455,10 @@ button:not(:disabled) {
   touch-action: pan-y;
 }
 .ring-poster {
-  background: url("/ring.webp") center / cover no-repeat;
+  background: none;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
   filter: grayscale(1);
   mask-image: radial-gradient(ellipse 50% 50%, black 85%, transparent 100%);
   mix-blend-mode: screen;
