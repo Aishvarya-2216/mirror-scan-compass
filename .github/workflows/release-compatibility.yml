@@ -100,9 +100,10 @@ jobs:
            elif [[ "$PHASE" == candidate ]]; then
              extra+=(--continue-limited --continuation-pages "$CONTINUATION_PAGES")
            fi
-          if [[ "$OWNER_PERMISSION" == true ]]; then owner_arg="--owner-permission"; else owner_arg=""; fi
+          owner_args=()
+          if [[ "$OWNER_PERMISSION" == true ]]; then owner_args=(--owner-permission); fi
           "${stack[@]}" exec -T scanner sh -c 'cat > /tmp/authorized.json' < "$manifest"
-          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json "$owner_arg" --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
+          "${stack[@]}" exec -T scanner python /tmp/live.py /tmp/authorized.json "${owner_args[@]}" --repetitions 2 --screenshots /tmp/live-evidence "${extra[@]}" > "$RUNNER_TEMP/live.json"
           "${stack[@]}" exec -T scanner tar -C /tmp/live-evidence -czf - . > "$RUNNER_TEMP/screenshots.tar.gz"
       - name: Preserve sanitized scan stage timings
         if: always()
