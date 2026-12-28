@@ -129,7 +129,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Evaluate live release gates
-         if: matrix.phase == 'candidate' && !inputs.expanded_public && !inputs.clean_api
+        if: matrix.phase == 'candidate' && !inputs.expanded_public && !inputs.clean_api
         run: |
           PYTHONPATH=deploy/benchmark python3 - "$RUNNER_TEMP/live.json" <<'SMOKE'
           import json
