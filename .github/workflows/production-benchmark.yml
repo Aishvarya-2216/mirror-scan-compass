@@ -57,7 +57,7 @@ jobs:
       owner_permission: true
       continuation_pages: 2
 
-      clean-public:
+  clean-public:
     if: inputs.public_benchmark && inputs.owner_permission == false && inputs.public_target == ''
     uses: ./.github/workflows/release-compatibility.yml
     with:
