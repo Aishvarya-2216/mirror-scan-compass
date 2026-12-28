@@ -1,32 +1,10 @@
 [
   {
-    "url": "https://the-internet.herokuapp.com/",
-    "category": "Public multi-page test practice site",
-    "permission_source": "https://github.com/saucelabs/the-internet",
-    "permission_basis": "The operator identifies the deployment and invites automated acceptance tests.",
-    "max_depth": 1,
-    "approved_dependencies": [
-      "https://fonts.gstatic.com"
-    ]
-  },
-  {
-    "url": "https://jsonplaceholder.typicode.com/",
-    "category": "Public read-only REST API",
-    "permission_source": "https://jsonplaceholder.typicode.com/",
-    "permission_basis": "Public fake REST API provided for testing and prototyping.",
+    "url": "https://demo.playwright.dev/todomvc/",
+    "category": "Public browser-only SPA (no owner permission, not an HTTP/JSON API)",
+    "permission_source": "https://demo.playwright.dev/todomvc/",
+    "permission_basis": "Public demo application intended for browser automation testing.",
     "max_depth": 0,
-    "approved_dependencies": [
-      "https://fonts.gstatic.com"
-    ]
-  },
-  {
-    "url": "https://httpbin.org/",
-    "category": "Public HTTP request and response inspection service",
-    "permission_source": "https://httpbin.org/",
-    "permission_basis": "Public HTTP testing service provided for client and automation testing.",
-    "max_depth": 0,
-    "approved_dependencies": [
-      "https://fonts.gstatic.com"
-    ]
+    "approved_dependencies": []
   }
 ]
