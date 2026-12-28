@@ -153,6 +153,7 @@ class Inspection(BaseModel):
     asset_recoveries: int | None = None
     document_retries: int | None = None
     document_recoveries: int | None = None
+    scanner_peak_bytes: int | None = None
 
 
 @dataclass

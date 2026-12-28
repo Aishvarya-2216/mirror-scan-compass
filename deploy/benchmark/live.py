@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from scan import image_ok, memory, sample_memory
+from scan import image_ok
 
 
 def finding_evidence(finding):
@@ -60,8 +60,6 @@ def observe(report, evidence_directory=None):
 async def inspect(api, payload, evidence_directory):
     row = {}
     resume_token = None
-    samples = []
-    task = asyncio.create_task(sample_memory(samples))
     began = monotonic()
     try:
         result = await api.post("/api/v1/registry/inspect", json=payload)
@@ -70,13 +68,13 @@ async def inspect(api, payload, evidence_directory):
         row["observation"] = observe(report, evidence_directory) if result.is_success else report
         if result.is_success and "pages" in (report.get("coverage") or {}).get("limits", []):
             resume_token = report.get("resume_token")
+        row["scanner_peak_bytes"] = report.get("scanner_peak_bytes") if result.is_success else None
     except (httpx.HTTPError, ValueError) as exc:
         row["error"] = type(exc).__name__
+        row["scanner_peak_bytes"] = None
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        pass
     row["duration_ms"] = round((monotonic() - began) * 1000)
-    row["scanner_peak_bytes"] = max(samples, default=memory())
     return row, resume_token
 
 
