@@ -736,10 +736,16 @@ def evaluate(
             if dur is not None:
                 durations.append(dur)
 
-            # Memory telemetry from scanner container
+            # Memory telemetry from scanner process (peak RSS in bytes).
+            # Only genuine numeric, non-negative values count; missing or
+            # invalid telemetry is treated as absent (never fabricated).
             mem = attempt.get("scanner_peak_bytes")
-            if mem is not None:
-                scanner_peak_bytes_list.append(mem)
+            if (
+                isinstance(mem, (int, float))
+                and not isinstance(mem, bool)
+                and mem >= 0
+            ):
+                scanner_peak_bytes_list.append(float(mem))
 
         content_rate = (
             _rate(content_verified, eligible_pages) if eligible_pages else None
