@@ -258,3 +258,64 @@ it("requires browser session consent and keeps authenticated scans off unverifie
     signal: expect.any(AbortSignal),
   });
 });
+it("keeps Add website enabled while the registry refresh is still pending", async () => {
+  // The legacy panel's initial listSites refresh never settles.  The form must
+  // not depend on it: the Add website button stays disabled only while the
+  // origin is empty, never because a background read is pending.
+  api.listSites.mockReset();
+  api.listSites.mockImplementationOnce(
+    ({ signal }: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+  );
+  const site = {
+    origin: "https://project.example",
+    owner: "owner",
+    id: "f".repeat(32),
+    status: "pending",
+  };
+  api.addSite.mockResolvedValueOnce({ ok: true, data: [site] });
+
+  render(<ManagedSites onDemo={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Legacy approval" }));
+  const add = screen.getByRole("button", { name: "Add website" });
+  expect(add).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Website origin"), { target: { value: site.origin } });
+  // The refresh is still pending, yet the form is usable.
+  expect(add).toBeEnabled();
+  expect(screen.getByLabelText("Website origin")).toBeEnabled();
+  fireEvent.click(add);
+  await screen.findByText("pending");
+  // The user action superseded the pending background read and reached the API.
+  expect(api.listSites.mock.calls[0]?.[0].signal.aborted).toBe(true);
+  expect(api.addSite).toHaveBeenCalledWith({
+    data: { origin: site.origin },
+    signal: expect.any(AbortSignal),
+  });
+});
+
+it("does not leave the legacy form disabled after a cancelled request", async () => {
+  api.listSites.mockReset();
+  api.listSites.mockResolvedValue({ ok: true, data: [] });
+  api.addSite.mockImplementationOnce(
+    ({ signal }: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      ),
+  );
+
+  render(<ManagedSites onDemo={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Legacy approval" }));
+  await screen.findByText(/No websites registered/);
+  fireEvent.change(screen.getByLabelText("Website origin"), {
+    target: { value: "https://project.example" },
+  });
+  const add = screen.getByRole("button", { name: "Add website" });
+  fireEvent.click(add);
+  await screen.findByRole("button", { name: "Cancel request" });
+  expect(add).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel request" }));
+  await screen.findByText(/Stopped waiting/);
+  // The cancelled add releases the form so a retry is possible.
+  expect(add).toBeEnabled();
+  expect(screen.getByLabelText("Website origin")).toBeEnabled();
+});

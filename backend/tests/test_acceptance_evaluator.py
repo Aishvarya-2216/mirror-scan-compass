@@ -112,6 +112,24 @@ class TempArtifacts:
         (d / "results.sarif").write_text(json.dumps(data), encoding="utf-8")
         return d
 
+    def clean_public(self, attempts: list[dict], malformed: bool = False) -> Path:
+        d = self.root / "clean-public"
+        d.mkdir(parents=True)
+        if malformed:
+            (d / "live.json").write_text("{invalid json", encoding="utf-8")
+        else:
+            (d / "live.json").write_text(json.dumps(attempts), encoding="utf-8")
+        return d
+
+    def clean_api(self, attempts: list[dict], malformed: bool = False) -> Path:
+        d = self.root / "clean-api"
+        d.mkdir(parents=True)
+        if malformed:
+            (d / "live.json").write_text("{invalid json", encoding="utf-8")
+        else:
+            (d / "live.json").write_text(json.dumps(attempts), encoding="utf-8")
+        return d
+
 
 def make_controlled_attempt(successful: bool = True, timed_out: bool = False) -> dict:
     return {
@@ -801,3 +819,442 @@ def test_format_report_contains_table(tmp_path):
     report = format_report(result)
     assert "Metric | Actual | Required | Status" in report
     assert "ACCEPTANCE:" in report
+# ---------------------------------------------------------------------------
+# Clean cohort acceptance combinations
+# ---------------------------------------------------------------------------
+
+
+def make_live_attempt(
+    target: str = "https://demo.playwright.dev/todomvc/",
+    *,
+    status: str | None = None,
+    api_status: int = 200,
+    duration_ms: int = 1000,
+    scanner_peak_bytes: int | None = 200 * 1024 * 1024,
+    coverage_complete: bool = True,
+    page_status: int = 200,
+    rendering: dict | None = None,
+    screenshot: bool = True,
+    accessibility: str = "complete",
+    error: str | None = None,
+) -> dict:
+    """A live.json attempt in the shape written by deploy/benchmark/live.py.
+
+    live.py rows carry api_status and observation but no status field; the
+    evaluator derives the status the same way score_live does.
+    """
+    render = {
+        "disposition": None,
+        "status": "settled",
+        "content_visible": True,
+        "timed_out": False,
+    }
+    if rendering:
+        render.update(rendering)
+    pages = [
+        {
+            "url": target,
+            "route_url": target,
+            "http_status": page_status,
+            "title": "Target",
+            "rendering": render,
+            "screenshot_captured": screenshot,
+            "accessibility": accessibility,
+        }
+    ]
+    row = {
+        "target": target,
+        "repetition": 1,
+        "device": "desktop",
+        "api_status": api_status,
+        "duration_ms": duration_ms,
+        "scanner_peak_bytes": scanner_peak_bytes,
+        "observation": {"pages": pages, "coverage": {"complete": coverage_complete}, "findings": []},
+    }
+    if status is not None:
+        row["status"] = status
+    if error is not None:
+        row["error"] = error
+    return row
+
+
+def make_api_attempt(
+    target: str = "https://httpbin.org/",
+    *,
+    api_status: int = 200,
+    duration_ms: int = 800,
+    scanner_peak_bytes: int | None = 150 * 1024 * 1024,
+    error: str | None = None,
+    timings: list[dict] | None = None,
+) -> dict:
+    """A live.json attempt for the HTTP/JSON API cohort (not a rendered page)."""
+    row = {
+        "target": target,
+        "repetition": 1,
+        "device": "desktop",
+        "api_status": api_status,
+        "duration_ms": duration_ms,
+        "scanner_peak_bytes": scanner_peak_bytes,
+        "observation": {
+            # JSON responses: no HTML rendering, no screenshot, no accessibility audit.
+            "pages": [
+                {
+                    "url": target,
+                    "http_status": api_status,
+                    "rendering": {"disposition": "policy_restricted", "content_visible": None},
+                    "screenshot_captured": False,
+                    "accessibility": None,
+                }
+            ],
+            "coverage": {"complete": False},
+            "timings": timings or [],
+            "findings": [],
+        },
+    }
+    if error is not None:
+        row["error"] = error
+    return row
+
+
+def add_mandatory_evidence(artifacts: TempArtifacts) -> None:
+    """Lighthouse (desktop + mobile) and security evidence: always mandatory."""
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+
+def test_clean_public_only_does_not_require_controlled_shards(tmp_path):
+    """A clean-public-only run must not require the ten legacy controlled shards."""
+    artifacts = TempArtifacts(tmp_path)
+    artifacts.clean_public([make_live_attempt(), make_live_attempt()])
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+    )
+
+    # No controlled shard artifact exists, yet nothing is UNVERIFIED/FAIL.
+    assert result.metrics["controlled_scans"]["status"] == "DEFERRED"
+    assert "controlled_scans" not in result.unverified
+    assert result.passed is True
+    assert result.full_acceptance is True
+    # The clean public browser cohort is evaluated from its own artifact.
+    assert result.metrics["clean_public_eligible_completion_rate"]["status"] == "PASS"
+    assert result.metrics["clean_public_eligible_completion_rate"]["actual"] == 1.0
+    assert result.metrics["clean_public_content_verified_rate"]["status"] == "PASS"
+    assert result.metrics["clean_public_screenshot_coverage"]["status"] == "PASS"
+    assert result.metrics["clean_public_accessibility_coverage"]["status"] == "PASS"
+    assert result.metrics["clean_public_scanner_timeouts"]["status"] == "PASS"
+    assert result.metrics["clean_public_public_p95_latency_ms"]["status"] == "PASS"
+
+
+def test_clean_public_only_missing_artifact_fails(tmp_path):
+    """A selected but missing clean-public artifact is a failure, not a pass."""
+    artifacts = TempArtifacts(tmp_path)
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+    )
+
+    assert result.metrics["clean_public_eligible_completion_rate"]["status"] == "UNVERIFIED"
+    assert result.passed is False
+    assert result.full_acceptance is False
+
+
+def test_clean_public_only_malformed_artifact_fails(tmp_path):
+    """Malformed clean-public evidence is UNVERIFIED."""
+    artifacts = TempArtifacts(tmp_path)
+    artifacts.clean_public([], malformed=True)
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+    )
+
+    assert result.metrics["clean_public_content_verified_rate"]["status"] == "UNVERIFIED"
+    assert result.full_acceptance is False
+
+
+def test_clean_api_only_does_not_require_browser_artifacts(tmp_path):
+    """A clean-API-only run must not require browser benchmark artifacts."""
+    artifacts = TempArtifacts(tmp_path)
+    artifacts.clean_api([make_api_attempt(), make_api_attempt()])
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_api=True,
+    )
+
+    assert result.metrics["controlled_scans"]["status"] == "DEFERRED"
+    assert "controlled_scans" not in result.unverified
+    # No browser cohort metrics were evaluated from API evidence.
+    assert not any(name.startswith("clean_public_") for name in result.metrics)
+    for browser_metric in (
+        "content_verified_rate",
+        "screenshot_coverage",
+        "accessibility_coverage",
+        "page_coverage_rate",
+    ):
+        # The legacy browser metric stays Clerk-deferred and unmeasured; the
+        # API attempts never supplied a value for it.
+        assert result.metrics[browser_metric]["status"] == "DEFERRED"
+        assert result.metrics[browser_metric]["actual"] is None
+        assert result.metrics[browser_metric]["evidence"] is False
+    assert not any(name.startswith("clean_api_") and name.endswith((
+        "content_verified_rate", "screenshot_coverage", "accessibility_coverage",
+        "page_coverage_rate", "eligible_completion_rate",
+    )) for name in result.metrics)
+    assert result.passed is True
+    assert result.full_acceptance is True
+    assert result.metrics["clean_api_public_p95_latency_ms"]["status"] == "PASS"
+    assert result.metrics["clean_api_container_p95_memory_mib"]["status"] == "PASS"
+    assert result.metrics["clean_api_scanner_timeouts"]["status"] == "PASS"
+
+
+def test_clean_api_only_missing_artifact_fails(tmp_path):
+    """A selected but missing clean-api artifact is a failure."""
+    artifacts = TempArtifacts(tmp_path)
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_api=True,
+    )
+
+    assert result.metrics["clean_api_public_p95_latency_ms"]["status"] == "UNVERIFIED"
+    assert result.full_acceptance is False
+
+
+def test_api_results_never_count_as_rendered_browser_pages(tmp_path):
+    """API attempts must never satisfy rendered browser-page metrics.
+
+    Even when clean_api is selected together with clean_public, the browser
+    page evidence must come only from the clean-public artifact.  API attempts
+    that lack rendering/screenshot/accessibility signals must not be counted
+    as rendered pages, and must not dilute or satisfy browser thresholds.
+    """
+    artifacts = TempArtifacts(tmp_path)
+    # A clean public cohort with a broken page: no content visible, no screenshot.
+    artifacts.clean_public(
+        [make_live_attempt(rendering={"content_visible": False}, screenshot=False)]
+    )
+    # API attempts look "complete" for transport but are not rendered pages.
+    artifacts.clean_api([make_api_attempt() for _ in range(10)])
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+        clean_api=True,
+    )
+
+    # Browser page metrics were computed from clean-public only (the broken page).
+    assert result.metrics["clean_public_content_verified_rate"]["actual"] == 0.0
+    assert result.metrics["clean_public_content_verified_rate"]["status"] == "FAIL"
+    assert result.metrics["clean_public_screenshot_coverage"]["actual"] == 0.0
+    assert result.metrics["clean_public_screenshot_coverage"]["status"] == "FAIL"
+    # API cohort has no browser page metrics at all.
+    assert "clean_api_content_verified_rate" not in result.metrics
+    assert "clean_api_screenshot_coverage" not in result.metrics
+    # And the API attempts did not turn the browser failure into a pass.
+    assert result.full_acceptance is False
+
+
+def test_combined_clean_cohorts_are_evaluated_independently(tmp_path):
+    """Combined clean-public + clean-API evaluate both cohorts independently."""
+    artifacts = TempArtifacts(tmp_path)
+    artifacts.clean_public([make_live_attempt()])
+    # API cohort breaches the shared latency threshold (< 10000 ms).
+    artifacts.clean_api([make_api_attempt(duration_ms=10_000)])
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+        clean_api=True,
+    )
+
+    # Clean public cohort passes...
+    assert result.metrics["clean_public_public_p95_latency_ms"]["status"] == "PASS"
+    assert result.metrics["clean_public_eligible_completion_rate"]["status"] == "PASS"
+    # ...while the API cohort independently fails its own latency gate.
+    assert result.metrics["clean_api_public_p95_latency_ms"]["actual"] == 10_000
+    assert result.metrics["clean_api_public_p95_latency_ms"]["status"] == "FAIL"
+    assert result.full_acceptance is False
+    # The API failure did not corrupt the clean public cohort measurements.
+    assert "clean_public_public_p95_latency_ms" in result.required_metrics
+    assert "clean_api_public_p95_latency_ms" in result.required_metrics
+
+
+def test_combined_clean_cohorts_require_both_artifacts(tmp_path):
+    """Both selected clean cohorts are required; neither substitutes for the other."""
+    artifacts = TempArtifacts(tmp_path)
+    artifacts.clean_public([make_live_attempt()])
+    # clean-api deliberately missing.
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+        clean_api=True,
+    )
+
+    assert result.metrics["clean_public_eligible_completion_rate"]["status"] == "PASS"
+    assert result.metrics["clean_api_public_p95_latency_ms"]["status"] == "UNVERIFIED"
+    assert result.full_acceptance is False
+
+    # Reverse: only clean-api present.
+    artifacts2 = TempArtifacts(tmp_path / "reverse")
+    artifacts2.clean_api([make_api_attempt()])
+    add_mandatory_evidence(artifacts2)
+    result2 = evaluate(
+        artifacts2.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+        clean_api=True,
+    )
+    assert result2.metrics["clean_public_eligible_completion_rate"]["status"] == "UNVERIFIED"
+    assert result2.full_acceptance is False
+
+
+def test_clean_public_requires_public_practice_only_when_enabled(tmp_path):
+    """Public-practice artifacts are only required when public_benchmark is enabled."""
+    # public_benchmark disabled: no public-practice artifacts needed.
+    artifacts = TempArtifacts(tmp_path / "disabled")
+    artifacts.clean_public([make_live_attempt()])
+    add_mandatory_evidence(artifacts)
+    result = evaluate(
+        artifacts.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=False,
+        clean_public=True,
+    )
+    assert result.metrics["eligible_completion_rate"]["status"] == "DEFERRED"
+    assert result.full_acceptance is True
+
+    # public_benchmark enabled: missing public-practice shards are UNVERIFIED.
+    artifacts2 = TempArtifacts(tmp_path / "enabled")
+    artifacts2.clean_public([make_live_attempt()])
+    add_mandatory_evidence(artifacts2)
+    result2 = evaluate(
+        artifacts2.root,
+        commit_sha="abc123",
+        public_benchmark_enabled=True,
+        clean_public=True,
+    )
+    assert result2.metrics["eligible_completion_rate"]["status"] == "UNVERIFIED"
+    assert result2.full_acceptance is False
+
+
+def test_clean_runs_keep_lighthouse_and_security_mandatory(tmp_path):
+    """Lighthouse and security evidence stay mandatory for clean-only runs."""
+    # Missing Lighthouse desktop.
+    artifacts = TempArtifacts(tmp_path / "no-lighthouse")
+    artifacts.clean_public([make_live_attempt()])
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+    result = evaluate(
+        artifacts.root, commit_sha="abc123", public_benchmark_enabled=False, clean_public=True
+    )
+    assert result.metrics["lighthouse_desktop_performance"]["status"] == "UNVERIFIED"
+    assert result.full_acceptance is False
+
+    # Missing security SARIF.
+    artifacts2 = TempArtifacts(tmp_path / "no-security")
+    artifacts2.clean_api([make_api_attempt()])
+    artifacts2.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts2.lighthouse_report("mobile", make_lighthouse_report())
+    result2 = evaluate(
+        artifacts2.root, commit_sha="abc123", public_benchmark_enabled=False, clean_api=True
+    )
+    assert result2.metrics["security_critical_high_findings"]["status"] == "UNVERIFIED"
+    assert result2.full_acceptance is False
+
+
+def test_clean_default_selection_still_requires_controlled_shards(tmp_path):
+    """With no clean cohort selected the legacy controlled shards remain required."""
+    artifacts = TempArtifacts(tmp_path)
+    add_mandatory_evidence(artifacts)
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=False)
+    assert result.metrics["controlled_scans"]["status"] == "UNVERIFIED"
+    assert "controlled_scans" in result.unverified
+    assert result.full_acceptance is False
+
+
+def test_legacy_run_with_public_benchmark_keeps_thresholds_and_deferred(tmp_path):
+    """The legacy full benchmark keeps its thresholds and DEFERRED semantics."""
+    artifacts = TempArtifacts(tmp_path)
+    for i in range(10):
+        artifacts.shard(i, [make_controlled_attempt(True) for _ in range(15)], revision="abc123")
+    for i in range(5):
+        artifacts.practice(i, [make_public_attempt() for _ in range(16)])
+    artifacts.concurrency(50, {"concurrency": 50, "p95_latency_ms": 2000, "memory_p95_bytes": 250})
+    artifacts.lighthouse_report("desktop", make_lighthouse_report())
+    artifacts.lighthouse_report("mobile", make_lighthouse_report())
+    artifacts.sarif({"runs": [{"results": []}]})
+
+    result = evaluate(artifacts.root, commit_sha="abc123", public_benchmark_enabled=True)
+    # All Clerk-cohort metrics stay DEFERRED, never PASS.
+    for name in (
+        "controlled_scans",
+        "eligible_completion_rate",
+        "content_verified_rate",
+        "page_coverage_rate",
+        "screenshot_coverage",
+        "accessibility_coverage",
+        "scanner_timeouts",
+        "public_p95_latency_ms",
+        "container_p95_memory_mib",
+        "concurrency_p95_level50_ms",
+    ):
+        assert result.metrics[name]["status"] == "DEFERRED", name
+    assert result.passed is True
+    assert result.full_acceptance is True
+    # No clean cohort metrics leak into a legacy run.
+    assert not any(name.startswith(("clean_public_", "clean_api_")) for name in result.metrics)
+
+
+def test_clean_public_browser_metrics_uncounted_pages_excluded(tmp_path):
+    """Authentication-required pages are excluded from clean-public eligibility."""
+    artifacts = TempArtifacts(tmp_path)
+    artifacts.clean_public(
+        [
+            make_live_attempt(),
+            make_live_attempt(
+                status="authentication_required",
+                rendering={"disposition": "authentication_required", "content_visible": False},
+                screenshot=False,
+                accessibility=None,
+            ),
+        ]
+    )
+    add_mandatory_evidence(artifacts)
+
+    result = evaluate(
+        artifacts.root, commit_sha="abc123", public_benchmark_enabled=False, clean_public=True
+    )
+    # 1 complete / 1 eligible (the auth-required attempt is excluded).
+    assert result.metrics["clean_public_eligible_completion_rate"]["actual"] == 1.0
+    assert result.metrics["clean_public_content_verified_rate"]["actual"] == 1.0

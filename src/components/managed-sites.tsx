@@ -109,17 +109,28 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const active = useRef<AbortController | null>(null);
+  // Only a user-initiated mutation (add, remove, inspect) blocks the form.
+  // The background list refresh must never leave "Add website" disabled.
+  const [submitting, setSubmitting] = useState(false);
+  const active = useRef<{ controller: AbortController; mutation: boolean } | null>(null);
 
   const run = useCallback(
     async (
       request: (signal: AbortSignal) => Promise<ApiResult<ManagedSite[] | Inspection>>,
       clearOrigin = false,
+      mutation = false,
     ) => {
-      if (active.current) return;
+      const current = active.current;
+      if (current) {
+        // One user action at a time.  A user action may supersede a stale
+        // background read, but a background read never disturbs a user action.
+        if (!mutation || current.mutation) return;
+        current.controller.abort();
+      }
       const controller = new AbortController();
-      active.current = controller;
+      active.current = { controller, mutation };
       setBusy(true);
+      if (mutation) setSubmitting(true);
       setError("");
       onInspect(undefined);
       try {
@@ -135,9 +146,10 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
         if (!controller.signal.aborted)
           setError("Could not reach the private gateway. Refresh to try again.");
       } finally {
-        if (controller === active.current) {
+        if (active.current?.controller === controller) {
           active.current = null;
           setBusy(false);
+          setSubmitting(false);
         }
       }
     },
@@ -148,8 +160,11 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
   useEffect(() => {
     void refresh();
     return () => {
-      active.current?.abort();
+      active.current?.controller.abort();
       active.current = null;
+      // Never leave the panel stuck busy after an aborted or superseded request.
+      setBusy(false);
+      setSubmitting(false);
     };
   }, [refresh]);
 
@@ -168,7 +183,7 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
           className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void run((signal) => addSite({ data: { origin: origin.trim() }, signal }), true);
+            void run((signal) => addSite({ data: { origin: origin.trim() }, signal }), true, true);
           }}
         >
           <label htmlFor="site-origin" className="text-xs font-medium">
@@ -184,10 +199,10 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
               className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-base"
               placeholder="https://example.com"
               value={origin}
-              disabled={busy}
+              disabled={submitting}
               onChange={(e) => setOrigin(e.target.value)}
             />
-            <button className={primary} disabled={busy || !origin.trim()}>
+            <button className={primary} disabled={submitting || !origin.trim()}>
               Add website
             </button>
           </div>
@@ -196,7 +211,7 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
             traffic to the site.
           </p>
         </form>
-        <fieldset className="min-w-0 space-y-3" disabled={busy}>
+        <fieldset className="min-w-0 space-y-3" disabled={submitting}>
           <legend className="text-xs font-semibold">Select an approved website</legend>
           {!sites.length && !busy && !error && (
             <p className="text-xs text-muted-foreground">No websites registered yet.</p>
@@ -233,7 +248,7 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
                 <button
                   className={button + " ml-auto"}
                   onClick={() =>
-                    void run((signal) => revokeSite({ data: { id: site.id }, signal }))
+                    void run((signal) => revokeSite({ data: { id: site.id }, signal }), false, true)
                   }
                 >
                   {site.status === "approved" ? "Revoke approval" : "Remove"}
@@ -270,10 +285,13 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
         </p>
         <button
           className={primary + " w-full"}
-          disabled={busy || !selected}
+          disabled={submitting || !selected}
           onClick={() =>
-            void run((signal) =>
-              inspectSite({ data: { id: selected, mobile, generate_tests: generate }, signal }),
+            void run(
+              (signal) =>
+                inspectSite({ data: { id: selected, mobile, generate_tests: generate }, signal }),
+              false,
+              true,
             )
           }
         >
@@ -283,9 +301,10 @@ function LegacyApprovalPanel({ onInspect, mobile, generate }: InspectionPanelPro
           <button
             className={button + " w-full"}
             onClick={() => {
-              active.current?.abort();
+              active.current?.controller.abort();
               active.current = null;
               setBusy(false);
+              setSubmitting(false);
               setError("Stopped waiting. The scanner enforces a separate deadline.");
             }}
           >
