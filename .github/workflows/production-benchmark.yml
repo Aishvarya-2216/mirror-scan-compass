@@ -15,6 +15,10 @@ on:
         description: Optional exact public-practice URL for a focused check
         type: string
         default: ''
+      clean_public:
+        description: Run the clean public browser cohort (no owner permission)
+        type: boolean
+        default: false
       clean_api:
         description: Run the JSON/HTTP API cohort (not rendered browser pages)
         type: boolean
@@ -40,6 +44,11 @@ on:
         type: string
         required: false
         default: ''
+      clean_public:
+        description: Run the clean public browser cohort (no owner permission)
+        type: boolean
+        required: false
+        default: false
       clean_api:
         description: Run the JSON/HTTP API cohort (not rendered browser pages)
         type: boolean
@@ -58,7 +67,7 @@ jobs:
       continuation_pages: 2
 
   clean-public:
-    if: inputs.public_benchmark && inputs.owner_permission == false && inputs.public_target == ''
+    if: inputs.clean_public || (inputs.public_benchmark && inputs.owner_permission == false && inputs.public_target == '')
     uses: ./.github/workflows/release-compatibility.yml
     with:
       owner_permission: false
