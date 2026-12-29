@@ -66,6 +66,12 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      OWNER_PERMISSION: ${{ inputs.owner_permission }}
+      PUBLIC_BENCHMARK: ${{ inputs.public_benchmark }}
+      PUBLIC_TARGET: ${{ inputs.public_target }}
+      CLEAN_PUBLIC: ${{ inputs.clean_public }}
+      CLEAN_API: ${{ inputs.clean_api }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,29 +79,35 @@ jobs:
 
       # --- Record originating commit for artifact validation ---
       - name: Record commit SHA
+        env:
+          EVENT_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          echo "COMMIT_SHA=${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_ENV"
-          echo "Commit SHA: $COMMIT_SHA"
+          echo "COMMIT_SHA=$EVENT_COMMIT_SHA" >> "$GITHUB_ENV"
+          echo "Commit SHA: $EVENT_COMMIT_SHA"
 
       # --- Pre-run summary of selected cohorts/manifests ---
       - name: Pre-run summary
         run: |
           echo "=== Selected cohorts ==="
-          echo "owner_permission: ${{ inputs.owner_permission }}"
-          echo "public_benchmark: ${{ inputs.public_benchmark }}"
-          echo "clean_public: ${{ inputs.clean_public }}"
-          echo "clean_api: ${{ inputs.clean_api }}"
-          if [ "${{ inputs.clean_public }}" = "true" ]; then echo "  -> clean public cohort: authorized-clean-public.json"; fi
-          if [ "${{ inputs.clean_api }}" = "true" ]; then echo "  -> clean API cohort: authorized-clean-api.json"; fi
-          if [ "${{ inputs.public_benchmark }}" = "true" ]; then echo "  -> public practice cohort: authorized-public-practice.json"; fi
-          if [ "${{ inputs.owner_permission }}" = "true" ]; then echo "  -> owner authorized cohort: authorized-compatibility.json"; fi
+          echo "owner_permission: $OWNER_PERMISSION"
+          echo "public_benchmark: $PUBLIC_BENCHMARK"
+          echo "clean_public: $CLEAN_PUBLIC"
+          echo "clean_api: $CLEAN_API"
+          if [ "$CLEAN_PUBLIC" = "true" ]; then echo "  -> clean public cohort: authorized-clean-public.json"; fi
+          if [ "$CLEAN_API" = "true" ]; then echo "  -> clean API cohort: authorized-clean-api.json"; fi
+          if [ "$PUBLIC_BENCHMARK" = "true" ]; then echo "  -> public practice cohort: authorized-public-practice.json"; fi
+          if [ "$OWNER_PERMISSION" = "true" ]; then echo "  -> owner authorized cohort: authorized-compatibility.json"; fi
 
       # --- Download controlled shard artifacts (production-shard-0..9) ---
       # Artifacts from reusable workflow runs are accessible via the
       # repository-wide artifacts endpoint (not the parent run endpoint).
       # Use --paginate to retrieve all pages (per_page=100 alone may miss
       # artifacts when the repository has more than 100 total artifacts).
+      # The legacy controlled shards are only produced for the full legacy
+      # benchmark; a clean-only run (clean_public and/or clean_api) must not
+      # require them.
       - name: Download controlled shard artifacts
+        if: (inputs.public_benchmark || inputs.owner_permission || !(inputs.clean_public || inputs.clean_api)) && inputs.public_target == ''
         run: |
           mkdir -p artifacts
           for shard in 0 1 2 3 4 5 6 7 8 9; do
@@ -115,7 +127,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       # --- Download public practice artifacts (public-practice-0..4) ---
+      # Only required when the operator enabled the public practice cohort.
       - name: Download public practice artifacts
+        if: inputs.public_benchmark && inputs.public_target == ''
         run: |
           mkdir -p artifacts
           for shard in 0 1 2 3 4; do
@@ -250,35 +264,48 @@ jobs:
 
       # --- Validate artifact provenance ---
       - name: Validate artifact provenance
+        env:
+          COMMIT_SHA: ${{ env.COMMIT_SHA }}
         run: |
           set -euo pipefail
           fail=0
 
-          # Check that artifacts exist for mandatory shards
-          for shard in 0 1 2 3 4 5 6 7 8 9; do
-            if [ ! -f "artifacts/production-shard-${shard}/result.json" ]; then
-              echo "FAIL: Missing controlled shard artifact: production-shard-${shard}"
-              fail=1
-            fi
-          done
+          # The legacy controlled shards are only produced by the full legacy
+          # benchmark (not by a clean-only run or a focused public_target).
+          legacy=false
+          if [ "$PUBLIC_BENCHMARK" = "true" ] || [ "$OWNER_PERMISSION" = "true" ]; then legacy=true; fi
+          if [ "$CLEAN_PUBLIC" != "true" ] && [ "$CLEAN_API" != "true" ]; then legacy=true; fi
+          if [ -n "$PUBLIC_TARGET" ]; then legacy=false; fi
 
-          # Check that revision field matches current commit SHA
-          for shard in 0 1 2 3 4 5 6 7 8 9; do
-            path="artifacts/production-shard-${shard}/result.json"
-            if [ -f "$path" ]; then
-              revision=$(python3 -c "import json; print(json.load(open('$path')).get('revision', 'MISSING'))" 2>/dev/null || echo "MISSING")
-              if [ "$revision" = "MISSING" ]; then
-                echo "FAIL: production-shard-${shard} missing revision field"
-                fail=1
-              elif [ "$revision" != "$COMMIT_SHA" ]; then
-                echo "FAIL: production-shard-${shard} revision $revision != current commit $COMMIT_SHA"
+          if [ "$legacy" = "true" ]; then
+            # Check that artifacts exist for mandatory shards
+            for shard in 0 1 2 3 4 5 6 7 8 9; do
+              if [ ! -f "artifacts/production-shard-${shard}/result.json" ]; then
+                echo "FAIL: Missing controlled shard artifact: production-shard-${shard}"
                 fail=1
               fi
-            fi
-          done
+            done
+
+            # Check that revision field matches current commit SHA
+            for shard in 0 1 2 3 4 5 6 7 8 9; do
+              path="artifacts/production-shard-${shard}/result.json"
+              if [ -f "$path" ]; then
+                revision=$(python3 -c "import json; print(json.load(open('$path')).get('revision', 'MISSING'))" 2>/dev/null || echo "MISSING")
+                if [ "$revision" = "MISSING" ]; then
+                  echo "FAIL: production-shard-${shard} missing revision field"
+                  fail=1
+                elif [ "$revision" != "$COMMIT_SHA" ]; then
+                  echo "FAIL: production-shard-${shard} revision $revision != current commit $COMMIT_SHA"
+                  fail=1
+                fi
+              fi
+            done
+          else
+            echo "LEGACY SHARD ARTIFACTS: not required for this cohort selection"
+          fi
 
           # Check public practice artifacts exist when public_benchmark is enabled
-          if [ "${PUBLIC_BENCHMARK}" = "true" ]; then
+          if [ "$PUBLIC_BENCHMARK" = "true" ]; then
             for shard in 0 1 2 3 4; do
               if [ ! -f "artifacts/public-practice-${shard}/live.json" ]; then
                 echo "FAIL: Missing public practice artifact: public-practice-${shard}"
@@ -287,7 +314,23 @@ jobs:
             done
           fi
 
-          # Check Lighthouse reports exist
+          # Clean public browser cohort is required when selected
+          if [ "$CLEAN_PUBLIC" = "true" ]; then
+            if [ ! -f "artifacts/clean-public/live.json" ]; then
+              echo "FAIL: Missing clean public cohort artifact: authorized-live-clean-public"
+              fail=1
+            fi
+          fi
+
+          # Clean API cohort is required when selected (never counts as rendered pages)
+          if [ "$CLEAN_API" = "true" ]; then
+            if [ ! -f "artifacts/clean-api/live.json" ]; then
+              echo "FAIL: Missing clean API cohort artifact: authorized-live-clean-api"
+              fail=1
+            fi
+          fi
+
+          # Check Lighthouse reports exist (always mandatory)
           for device in desktop mobile; do
             if [ -z "$(find artifacts/lighthouse-${device} -name '*.json' 2>/dev/null)" ]; then
               echo "FAIL: Missing Lighthouse ${device} report artifacts"
@@ -300,9 +343,6 @@ jobs:
             exit 1
           fi
           echo "PROVENANCE: PASS"
-        env:
-          COMMIT_SHA: ${{ env.COMMIT_SHA }}
-          PUBLIC_BENCHMARK: ${{ inputs.public_benchmark }}
 
       # --- Evaluate acceptance gates ---
       # Use set -o pipefail without -e so that even if the evaluator exits
@@ -310,23 +350,25 @@ jobs:
       # The explicit exit 1 at the end still fails the job when needed.
       - name: Evaluate acceptance gates
         env:
-          PUBLIC_BENCHMARK: ${{ inputs.public_benchmark }}
-          PUBLIC_TARGET: ${{ inputs.public_target }}
           COMMIT_SHA: ${{ env.COMMIT_SHA }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+          LIGHTHOUSE_RESULT: ${{ needs.lighthouse.result }}
+          BENCHMARK_RESULT: ${{ needs.benchmark.result }}
         run: |
           set -o pipefail
           echo "=== Production Acceptance Summary ==="
-          echo "Backend (CI): ${{ needs.backend.result }}"
-          echo "Security: ${{ needs.security.result }}"
-          echo "Lighthouse: ${{ needs.lighthouse.result }}"
-          echo "Benchmark: ${{ needs.benchmark.result }}"
+          echo "Backend (CI): $BACKEND_RESULT"
+          echo "Security: $SECURITY_RESULT"
+          echo "Lighthouse: $LIGHTHOUSE_RESULT"
+          echo "Benchmark: $BENCHMARK_RESULT"
           echo ""
           echo "Originating commit: $COMMIT_SHA"
           echo ""
 
           # A skipped or failed mandatory job is NOT a pass.
           fail=0
-          for pair in "backend:${{ needs.backend.result }}" "security:${{ needs.security.result }}" "lighthouse:${{ needs.lighthouse.result }}" "benchmark:${{ needs.benchmark.result }}"; do
+          for pair in "backend:$BACKEND_RESULT" "security:$SECURITY_RESULT" "lighthouse:$LIGHTHOUSE_RESULT" "benchmark:$BENCHMARK_RESULT"; do
             name="${pair%%:*}"
             result="${pair##*:}"
             if [ "$result" != "success" ]; then
@@ -337,8 +379,11 @@ jobs:
             fi
           done
 
-          # Full acceptance requires public benchmarking enabled.
-          if [ "$PUBLIC_BENCHMARK" != "true" ]; then
+          # Clean-only benchmarks do not require public_benchmark; the legacy
+          # benchmark still requires it for full acceptance.
+          clean_only=false
+          if [ "$CLEAN_PUBLIC" = "true" ] || [ "$CLEAN_API" = "true" ]; then clean_only=true; fi
+          if [ "$PUBLIC_BENCHMARK" != "true" ] && [ "$clean_only" = "false" ]; then
             echo "DEFERRED: public_benchmark not enabled - full acceptance requires it"
             fail=1
           fi
@@ -354,10 +399,12 @@ jobs:
           # visible in the log. The script exits 1 when any metric fails.
           echo ""
           echo "=== Evaluating numeric acceptance gates ==="
-          python backend/validation/acceptance_evaluator.py \
-            --artifacts-dir artifacts \
-            --commit-sha "$COMMIT_SHA" \
-            --public-benchmark
+          evaluator_args=(--artifacts-dir artifacts --commit-sha "$COMMIT_SHA")
+          if [ "$PUBLIC_BENCHMARK" = "true" ]; then evaluator_args+=(--public-benchmark); fi
+          if [ "$CLEAN_PUBLIC" = "true" ]; then evaluator_args+=(--clean-public); fi
+          if [ "$CLEAN_API" = "true" ]; then evaluator_args+=(--clean-api); fi
+          if [ "$OWNER_PERMISSION" = "true" ]; then evaluator_args+=(--owner-permission); fi
+          python backend/validation/acceptance_evaluator.py "${evaluator_args[@]}"
           eval_exit=$?
 
           if [ $eval_exit -ne 0 ]; then

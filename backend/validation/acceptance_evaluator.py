@@ -251,6 +251,10 @@ class AcceptanceResult:
         self.deferred: list[str] = []
         self.unverified: list[str] = []
         self.provenance_errors: list[str] = []
+        # Metrics that must PASS for full acceptance.  The Lighthouse and
+        # security gates are always mandatory; a selected clean cohort adds
+        # its own independently evaluated metrics to this set.
+        self.required_metrics: set[str] = set(MANDATORY_METRICS)
 
     def record(
         self,
@@ -299,7 +303,8 @@ class AcceptanceResult:
     @property
     def full_acceptance(self) -> bool:
         return self.passed and all(
-            self.metrics[name]["status"] == "PASS" for name in MANDATORY_METRICS
+            self.metrics.get(name, {}).get("status") == "PASS"
+            for name in self.required_metrics
         )
 
 
@@ -406,6 +411,290 @@ def parse_public_practice(
         "provenance_errors": provenance_errors,
         "evidence_complete": len(missing_shards) == 0 and len(malformed_shards) == 0,
     }
+
+
+# Pages whose disposition or resource evidence shows an active policy or
+# authentication restriction.  Mirrors deploy/benchmark/score_live.py so the
+# evaluator classifies live.json artifacts the same way the benchmark does.
+_RESTRICTED_RESOURCE_KINDS = frozenset(
+    {"approval_required", "policy_restricted", "scanner_limit"}
+)
+
+
+def _restricted_page(page: dict[str, Any]) -> bool:
+    rendering = page.get("rendering") or {}
+    if rendering.get("disposition") == "policy_restricted":
+        return True
+    evidence = rendering.get("resource_evidence") or []
+    if evidence:
+        return any(issue.get("kind") in _RESTRICTED_RESOURCE_KINDS for issue in evidence)
+    return any(
+        request.get("policy_blocked")
+        for request in page.get("failed_requests") or []
+    )
+
+
+def _attempt_status(attempt: dict[str, Any]) -> str:
+    """Derive a scan status from a live.json attempt when it lacks one.
+
+    `live.py` rows carry api_status and observation but no status field, so the
+    status is derived with the same rules as the score_live scorer.
+    """
+    explicit = attempt.get("status")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+
+    observation = attempt.get("observation") or {}
+    pages = observation.get("pages") or []
+    if not pages or attempt.get("api_status") != 200:
+        return "failed"
+
+    first = pages[0]
+    first_rendering = first.get("rendering") or {}
+    if (
+        first_rendering.get("disposition") == "authentication_required"
+        or first.get("http_status") == 401
+    ):
+        return "authentication_required"
+    if any(_restricted_page(page) for page in pages):
+        return "policy_restricted"
+    coverage = observation.get("coverage") or {}
+    complete = bool(coverage.get("complete"))
+    for page in pages:
+        rendering = page.get("rendering") or {}
+        status_code = page.get("http_status")
+        if not (
+            isinstance(status_code, int)
+            and 200 <= status_code < 300
+            and rendering.get("status") == "settled"
+            and rendering.get("content_visible") is True
+            and page.get("screenshot_captured")
+            and page.get("accessibility") == "complete"
+        ):
+            complete = False
+            break
+    return "complete" if complete else "incomplete"
+
+
+def parse_clean_cohort(
+    artifacts_dir: Path, cohort: str
+) -> dict[str, Any]:
+    """Parse a clean cohort artifact ("clean-public" or "clean-api").
+
+    Each cohort is uploaded as a single artifact (authorized-live-clean-public
+    or authorized-live-clean-api) whose live.json is a list of attempts.  The
+    two cohorts are independent: neither may satisfy the other's metrics.
+    """
+    path = artifacts_dir / cohort / "live.json"
+    if not path.exists():
+        return {
+            "attempts": [],
+            "missing": True,
+            "malformed": False,
+            "evidence_complete": False,
+        }
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {
+            "attempts": [],
+            "missing": False,
+            "malformed": True,
+            "evidence_complete": False,
+        }
+    raw_attempts = data if isinstance(data, list) else data.get("attempts", [])
+    if not isinstance(raw_attempts, list):
+        return {
+            "attempts": [],
+            "missing": False,
+            "malformed": True,
+            "evidence_complete": False,
+        }
+    attempts: list[dict[str, Any]] = []
+    for raw in raw_attempts:
+        if not isinstance(raw, dict):
+            continue
+        if not {"target", "device"}.issubset(raw.keys()):
+            continue
+        attempt = dict(raw)
+        attempt["status"] = _attempt_status(attempt)
+        attempts.append(attempt)
+    return {
+        "attempts": attempts,
+        "missing": False,
+        "malformed": False,
+        "evidence_complete": len(attempts) > 0,
+    }
+
+
+def _browser_cohort_metrics(attempts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute rendered-browser-page cohort metrics from live attempts.
+
+    Only rendered browser pages are counted.  HTTP/JSON API attempts are never
+    passed here.
+    """
+    total = len(attempts)
+
+    complete = sum(1 for a in attempts if a.get("status") == "complete")
+    auth_required = sum(
+        1 for a in attempts if a.get("status") == "authentication_required"
+    )
+    eligible = total - auth_required
+    completion_rate = _rate(complete, eligible) if eligible else None
+
+    content_verified = 0
+    eligible_pages = 0
+    screenshot_ok = 0
+    accessibility_ok = 0
+    page_timeouts = 0
+    durations: list[float] = []
+    scanner_peak_bytes_list: list[float] = []
+
+    for attempt in attempts:
+        observation = attempt.get("observation") or {}
+        pages = observation.get("pages") or []
+        for page in pages:
+            rendering = page.get("rendering") or {}
+            disposition = rendering.get("disposition")
+            if disposition == "authentication_required":
+                continue
+            eligible_pages += 1
+            if rendering.get("content_visible") is True:
+                content_verified += 1
+            if page.get("screenshot_captured"):
+                screenshot_ok += 1
+            if page.get("accessibility") == "complete":
+                accessibility_ok += 1
+            if rendering.get("timed_out"):
+                page_timeouts += 1
+
+        if attempt.get("timed_out"):
+            page_timeouts += 1
+
+        dur = attempt.get("duration_ms")
+        if dur is not None:
+            durations.append(dur)
+
+        mem = attempt.get("scanner_peak_bytes")
+        if (
+            isinstance(mem, (int, float))
+            and not isinstance(mem, bool)
+            and mem >= 0
+        ):
+            scanner_peak_bytes_list.append(float(mem))
+
+    content_rate = (
+        _rate(content_verified, eligible_pages) if eligible_pages else None
+    )
+    screenshot_rate = (
+        _rate(screenshot_ok, eligible_pages) if eligible_pages else None
+    )
+    accessibility_rate = (
+        _rate(accessibility_ok, eligible_pages) if eligible_pages else None
+    )
+
+    coverage_complete = 0
+    for attempt in attempts:
+        observation = attempt.get("observation") or {}
+        coverage = observation.get("coverage") or {}
+        if coverage.get("complete") is True:
+            coverage_complete += 1
+    coverage_rate = _rate(coverage_complete, total) if total else None
+
+    p95_latency = percentile(durations)
+    p95_mem_bytes = percentile(scanner_peak_bytes_list)
+    p95_mem_mib = p95_mem_bytes / (1024 * 1024) if p95_mem_bytes else None
+
+    return {
+        "eligible_completion_rate": completion_rate,
+        "content_verified_rate": content_rate,
+        "page_coverage_rate": coverage_rate,
+        "screenshot_coverage": screenshot_rate,
+        "accessibility_coverage": accessibility_rate,
+        "scanner_timeouts": float(page_timeouts),
+        "public_p95_latency_ms": p95_latency,
+        "container_p95_memory_mib": p95_mem_mib,
+        "attempts": attempts,
+    }
+
+
+def _api_cohort_metrics(attempts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute non-rendered API/JSON cohort metrics.
+
+    API responses are not rendered browser pages.  Only the transport and
+    resource bounds apply: latency, memory and timeouts.  Page-level metrics
+    (content, screenshots, accessibility, coverage) are never derived from API
+    attempts.
+    """
+    timeouts = 0
+    durations: list[float] = []
+    scanner_peak_bytes_list: list[float] = []
+
+    for attempt in attempts:
+        api_status = attempt.get("api_status")
+        if api_status == 504:
+            timeouts += 1
+        if attempt.get("error") in {"ReadTimeout", "TimeoutError", "ConnectTimeout"}:
+            timeouts += 1
+        observation = attempt.get("observation") or {}
+        timings = observation.get("timings") or []
+        if isinstance(timings, list):
+            timeouts += sum(
+                1
+                for stage in timings
+                if isinstance(stage, dict) and stage.get("outcome") == "timeout"
+            )
+
+        dur = attempt.get("duration_ms")
+        if dur is not None:
+            durations.append(dur)
+
+        mem = attempt.get("scanner_peak_bytes")
+        if (
+            isinstance(mem, (int, float))
+            and not isinstance(mem, bool)
+            and mem >= 0
+        ):
+            scanner_peak_bytes_list.append(float(mem))
+
+    p95_latency = percentile(durations)
+    p95_mem_bytes = percentile(scanner_peak_bytes_list)
+    p95_mem_mib = p95_mem_bytes / (1024 * 1024) if p95_mem_bytes else None
+
+    return {
+        "scanner_timeouts": float(timeouts),
+        "public_p95_latency_ms": p95_latency,
+        "container_p95_memory_mib": p95_mem_mib,
+        "attempts": attempts,
+    }
+
+
+def _record_cohort_metrics(
+    result: AcceptanceResult,
+    prefix: str,
+    metrics: dict[str, Any],
+    evidence: bool,
+) -> None:
+    """Record a cohort's independently evaluated metrics.
+
+    Every metric keeps the acceptance threshold of its unprefixed name.  A
+    cohort's metrics are required for full acceptance only when that cohort is
+    selected.
+    """
+    for name, actual in metrics.items():
+        if name == "attempts":
+            continue
+        threshold = THRESHOLDS[name]
+        metric_name = f"{prefix}{name}"
+        result.record(
+            metric_name,
+            actual,
+            threshold["required"],
+            threshold["operator"],
+            threshold["unit"],
+            evidence and actual is not None,
+        )
+        result.required_metrics.add(metric_name)
 
 
 def parse_concurrency(
@@ -664,14 +953,44 @@ def evaluate(
     commit_sha: str | None,
     public_benchmark_enabled: bool,
     independent_labels_path: Path | None = None,
+    clean_public: bool = False,
+    clean_api: bool = False,
+    owner_permission: bool = False,
 ) -> AcceptanceResult:
-    """Evaluate every acceptance metric against downloaded artifacts."""
+    """Evaluate every acceptance metric against downloaded artifacts.
+
+    Cohort selection:
+
+    * Legacy/full benchmark (no clean cohort, or owner_permission /
+      public_benchmark enabled): the 10 controlled shards (and the public
+      practice shards when public_benchmark is enabled) are required.
+    * Clean-public only: the clean public browser cohort is evaluated from
+      authorized-live-clean-public; legacy controlled shards are NOT required
+      and public_benchmark is not required.
+    * Clean-API only: the clean API/JSON cohort is evaluated from
+      authorized-live-clean-api; browser benchmark artifacts are NOT required
+      and API results never count as rendered browser pages.
+    * Combined clean-public + clean-API: both cohorts are required and
+      evaluated independently against the same thresholds.
+
+    Lighthouse, security and the mandatory process gates remain required in
+    every cohort selection.
+    """
     result = AcceptanceResult()
+
+    clean_only = clean_public or clean_api
+    legacy = public_benchmark_enabled or owner_permission or not clean_only
 
     # --- Controlled scans (production-shard-*) ---------------------------
     shards = parse_controlled_shards(artifacts_dir, commit_sha)
-    result.provenance_errors.extend(shards["provenance_errors"])
-    evidence = shards["evidence_complete"]
+    if legacy:
+        result.provenance_errors.extend(shards["provenance_errors"])
+        evidence = shards["evidence_complete"]
+    else:
+        # Clean-only runs never produce the legacy controlled shards; missing
+        # shards must not fail a clean cohort, and any stray shard cannot
+        # supply evidence for it.
+        evidence = False
 
     result.record(
         "controlled_scans",
@@ -681,100 +1000,30 @@ def evaluate(
         THRESHOLDS["controlled_scans"]["unit"],
         evidence,
         clerk_deferred=True,
+        defer_when_missing=not legacy,
     )
 
     # --- Public practice metrics ----------------------------------------
     practice = parse_public_practice(artifacts_dir, commit_sha)
-    result.provenance_errors.extend(practice["provenance_errors"])
+    if public_benchmark_enabled:
+        result.provenance_errors.extend(practice["provenance_errors"])
     evidence = practice["evidence_complete"]
 
     if evidence and public_benchmark_enabled:
         attempts = practice["attempts"]
-        total = len(attempts)
-
-        # Count complete scans (status == "complete")
-        complete = sum(1 for a in attempts if a.get("status") == "complete")
-        # Authentication-required scans are excluded from eligibility
-        auth_required = sum(
-            1 for a in attempts if a.get("status") == "authentication_required"
-        )
-        eligible = total - auth_required
-        completion_rate = _rate(complete, eligible) if eligible else None
-
-        # Page-level metrics
-        content_verified = 0
-        eligible_pages = 0
-        screenshot_ok = 0
-        accessibility_ok = 0
-        page_timeouts = 0
-        durations: list[float] = []
-        scanner_peak_bytes_list: list[float] = []
-
-        for attempt in attempts:
-            observation = attempt.get("observation") or {}
-            pages = observation.get("pages") or []
-            for page in pages:
-                rendering = page.get("rendering") or {}
-                disposition = rendering.get("disposition")
-                if disposition == "authentication_required":
-                    continue
-                eligible_pages += 1
-                if rendering.get("content_visible") is True:
-                    content_verified += 1
-                if page.get("screenshot_captured"):
-                    screenshot_ok += 1
-                if page.get("accessibility") == "complete":
-                    accessibility_ok += 1
-                if rendering.get("timed_out"):
-                    page_timeouts += 1
-
-            # Scan-level timeout
-            if attempt.get("timed_out"):
-                page_timeouts += 1  # counted as a timeout event
-
-            dur = attempt.get("duration_ms")
-            if dur is not None:
-                durations.append(dur)
-
-            # Memory telemetry from scanner process (peak RSS in bytes).
-            # Only genuine numeric, non-negative values count; missing or
-            # invalid telemetry is treated as absent (never fabricated).
-            mem = attempt.get("scanner_peak_bytes")
-            if (
-                isinstance(mem, (int, float))
-                and not isinstance(mem, bool)
-                and mem >= 0
-            ):
-                scanner_peak_bytes_list.append(float(mem))
-
-        content_rate = (
-            _rate(content_verified, eligible_pages) if eligible_pages else None
-        )
-        screenshot_rate = (
-            _rate(screenshot_ok, eligible_pages) if eligible_pages else None
-        )
-        accessibility_rate = (
-            _rate(accessibility_ok, eligible_pages) if eligible_pages else None
-        )
-
-        # Page coverage: attempts with coverage.complete == True
-        coverage_complete = 0
-        for attempt in attempts:
-            observation = attempt.get("observation") or {}
-            coverage = observation.get("coverage") or {}
-            if coverage.get("complete") is True:
-                coverage_complete += 1
-        coverage_rate = _rate(coverage_complete, total) if total else None
+        cohort = _browser_cohort_metrics(attempts)
+        completion_rate = cohort["eligible_completion_rate"]
+        content_rate = cohort["content_verified_rate"]
+        coverage_rate = cohort["page_coverage_rate"]
+        screenshot_rate = cohort["screenshot_coverage"]
+        accessibility_rate = cohort["accessibility_coverage"]
+        total_timeouts = int(cohort["scanner_timeouts"])
+        p95_latency = cohort["public_p95_latency_ms"]
+        p95_mem_mib = cohort["container_p95_memory_mib"]
 
         # Detector accuracy from independent labels
         labels = load_independent_labels(independent_labels_path)
         accuracy = compute_detector_accuracy(attempts, labels)
-
-        p95_latency = percentile(durations)
-
-        # Memory P95 from public-practice scanner container telemetry
-        p95_mem_bytes = percentile(scanner_peak_bytes_list)
-        p95_mem_mib = p95_mem_bytes / (1024 * 1024) if p95_mem_bytes else None
 
         result.record(
             "eligible_completion_rate",
@@ -852,7 +1101,6 @@ def evaluate(
             clerk_deferred=True,
         )
         # Total timeouts: page-level + scan-level
-        total_timeouts = page_timeouts
         result.record(
             "scanner_timeouts",
             float(total_timeouts),
@@ -881,6 +1129,10 @@ def evaluate(
             clerk_deferred=True,
         )
     else:
+        # Public-practice evidence is only required when public_benchmark is
+        # enabled.  When it is disabled it stays Clerk-deferred (unmeasured,
+        # never counted as a pass); when enabled but missing, evidence is
+        # UNVERIFIED and blocks acceptance.
         for name in (
             "eligible_completion_rate",
             "content_verified_rate",
@@ -902,7 +1154,35 @@ def evaluate(
                 THRESHOLDS[name]["unit"],
                 False,
                 clerk_deferred=True,
+                defer_when_missing=not public_benchmark_enabled,
             )
+
+    # --- Clean public browser cohort (authorized-live-clean-public) -------
+    # Independently evaluated from its own artifact; it never borrows evidence
+    # from the legacy controlled shards, the public-practice shards or the API
+    # cohort.
+    if clean_public:
+        public_cohort = parse_clean_cohort(artifacts_dir, "clean-public")
+        public_metrics = _browser_cohort_metrics(public_cohort["attempts"])
+        _record_cohort_metrics(
+            result,
+            "clean_public_",
+            public_metrics,
+            public_cohort["evidence_complete"],
+        )
+
+    # --- Clean API/JSON cohort (authorized-live-clean-api) ----------------
+    # Independently evaluated; its attempts are HTTP/JSON evidence and never
+    # count as rendered browser pages.
+    if clean_api:
+        api_cohort = parse_clean_cohort(artifacts_dir, "clean-api")
+        api_metrics = _api_cohort_metrics(api_cohort["attempts"])
+        _record_cohort_metrics(
+            result,
+            "clean_api_",
+            api_metrics,
+            api_cohort["evidence_complete"],
+        )
 
     # --- Concurrency metrics (level 50 latency only) ---------------------
     concurrency = parse_concurrency(artifacts_dir, commit_sha)
@@ -1099,6 +1379,21 @@ def main() -> int:
         help="Public benchmarking was enabled (required for full acceptance).",
     )
     parser.add_argument(
+        "--clean-public",
+        action="store_true",
+        help="Evaluate the clean public browser cohort from authorized-live-clean-public.",
+    )
+    parser.add_argument(
+        "--clean-api",
+        action="store_true",
+        help="Evaluate the clean API/JSON cohort from authorized-live-clean-api (never rendered pages).",
+    )
+    parser.add_argument(
+        "--owner-permission",
+        action="store_true",
+        help="The owner-authorized legacy cohort was enabled.",
+    )
+    parser.add_argument(
         "--independent-labels",
         type=Path,
         default=None,
@@ -1116,6 +1411,9 @@ def main() -> int:
         args.commit_sha,
         args.public_benchmark,
         args.independent_labels,
+        clean_public=args.clean_public,
+        clean_api=args.clean_api,
+        owner_permission=args.owner_permission,
     )
     report = format_report(result)
 

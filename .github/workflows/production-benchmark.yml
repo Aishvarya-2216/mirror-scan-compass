@@ -75,7 +75,10 @@ jobs:
       continuation_pages: 0
 
   api-cohort:
-    if: inputs.public_benchmark && inputs.clean_api && inputs.public_target == ''
+    # Clean API/JSON cohort: selected by clean_api on its own.  It never
+    # requires public_benchmark (a clean-only benchmark), and its HTTP/JSON
+    # results are never counted as rendered browser pages.
+    if: inputs.clean_api && inputs.public_target == ''
     uses: ./.github/workflows/release-compatibility.yml
     with:
       owner_permission: false
@@ -91,7 +94,10 @@ jobs:
       public_target: ${{ inputs.public_target }}
 
   browser:
-    if: inputs.public_target == ''
+    # Legacy controlled shards: produced for the full benchmark (public_benchmark
+    # or owner_permission) and for non-cohort runs, never required by a
+    # clean-only (clean_public / clean_api) benchmark.
+    if: inputs.public_target == '' && (inputs.public_benchmark || inputs.owner_permission || !(inputs.clean_public || inputs.clean_api))
     name: Controlled browser shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22
