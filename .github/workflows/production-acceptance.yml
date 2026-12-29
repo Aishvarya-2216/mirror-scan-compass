@@ -15,6 +15,15 @@ on:
         description: Optional exact public-practice URL for a focused check
         type: string
         default: ""
+      clean_public:
+        description: Run the clean public browser cohort (no owner permission)
+        type: boolean
+        default: false
+      clean_api:
+        description: Run the clean API/JSON cohort (not rendered browser pages)
+        type: boolean
+        default: false
+
 
 permissions:
   contents: read
@@ -48,6 +57,8 @@ jobs:
       owner_permission: ${{ inputs.owner_permission }}
       public_benchmark: ${{ inputs.public_benchmark }}
       public_target: ${{ inputs.public_target }}
+      clean_public: ${{ inputs.clean_public }}
+      clean_api: ${{ inputs.clean_api }}
 
   acceptance-summary:
     name: Acceptance summary
@@ -65,6 +76,19 @@ jobs:
         run: |
           echo "COMMIT_SHA=${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_ENV"
           echo "Commit SHA: $COMMIT_SHA"
+
+      # --- Pre-run summary of selected cohorts/manifests ---
+      - name: Pre-run summary
+        run: |
+          echo "=== Selected cohorts ==="
+          echo "owner_permission: ${{ inputs.owner_permission }}"
+          echo "public_benchmark: ${{ inputs.public_benchmark }}"
+          echo "clean_public: ${{ inputs.clean_public }}"
+          echo "clean_api: ${{ inputs.clean_api }}"
+          if [ "${{ inputs.clean_public }}" = "true" ]; then echo "  -> clean public cohort: authorized-clean-public.json"; fi
+          if [ "${{ inputs.clean_api }}" = "true" ]; then echo "  -> clean API cohort: authorized-clean-api.json"; fi
+          if [ "${{ inputs.public_benchmark }}" = "true" ]; then echo "  -> public practice cohort: authorized-public-practice.json"; fi
+          if [ "${{ inputs.owner_permission }}" = "true" ]; then echo "  -> owner authorized cohort: authorized-compatibility.json"; fi
 
       # --- Download controlled shard artifacts (production-shard-0..9) ---
       # Artifacts from reusable workflow runs are accessible via the
@@ -110,7 +134,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      # --- Download concurrency artifacts (concurrency-1,5,10,25,50) ---
+      # --- Download clean public cohort artifacts (authorized-live-clean-public) ---
+      - name: Download clean public cohort artifacts
+        if: inputs.clean_public
+        run: |
+          mkdir -p artifacts
+          artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "authorized-live-clean-public" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
+            | head -1) || true
+          if [ -n "$artifact_id" ]; then
+            gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
+              > "/tmp/clean-public.zip"
+            unzip -o -q "/tmp/clean-public.zip" -d "artifacts/clean-public"
+            echo "Downloaded authorized-live-clean-public"
+          else
+            echo "WARNING: authorized-live-clean-public not found"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        continue-on-error: true
+
+      # --- Download clean API cohort artifacts (authorized-live-clean-api) ---
+      - name: Download clean API cohort artifacts
+        if: inputs.clean_api
+        run: |
+          mkdir -p artifacts
+          artifact_id=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "authorized-live-clean-api" and .workflow_run.id == '"${{ github.run_id }}"') | .id' \
+            | head -1) || true
+          if [ -n "$artifact_id" ]; then
+            gh api "repos/${{ github.repository }}/actions/artifacts/${artifact_id}/zip" \
+              > "/tmp/clean-api.zip"
+            unzip -o -q "/tmp/clean-api.zip" -d "artifacts/clean-api"
+            echo "Downloaded authorized-live-clean-api"
+          else
+            echo "WARNING: authorized-live-clean-api not found"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        continue-on-error: true
       - name: Download concurrency artifacts
         run: |
           mkdir -p artifacts

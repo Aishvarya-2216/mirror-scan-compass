@@ -121,7 +121,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         if: always()
         with:
-          name: ${{ inputs.expanded_public && format('public-practice-{0}', matrix.shard) || format('authorized-live-{0}', matrix.phase) }}
+          name: ${{ inputs.expanded_public && format('public-practice-{0}', matrix.shard) || inputs.clean_public && 'authorized-live-clean-public' || inputs.clean_api && 'authorized-live-clean-api' || format('authorized-live-{0}', matrix.phase) }}
           path: |
             ${{ runner.temp }}/live.json
             ${{ runner.temp }}/screenshots.tar.gz
