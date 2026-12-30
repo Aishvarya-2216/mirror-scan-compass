@@ -119,3 +119,20 @@
 - Lighthouse: evidence-based `.ring-poster` img conversion (fetchPriority high) + WebP + removed Lenis/SplitText; NOT yet re-measured (no local Chrome/Lighthouse). Previous measured: desktop Perf 63-64, LCP 4.5s, TBT 328ms, CLS 0.215; mobile LCP 4.4s, Perf 71-79. Targets (Perf/A11y/BP/SEO >=95, LCP <=2.5s, CLS <=0.1, TBT <=200ms) NOT met.
 - Clerk-dependent metrics: DEFERRED (not blocking) via defer_when_missing; 12 UNVERIFIED.
 - Acceptance evaluator robustness filter committed; test_invalid_memory_telemetry_fails passes.
+
+## Checkpoint: Lighthouse performance remediation (PR #65, branch `fix/lighthouse-production-performance`)
+- **Device configuration fix:** `treosh/lighthouse-ci-action@v12` has no `preset` input, so both Lighthouse jobs previously ran mobile emulation (confirmed in run #24 reports: `formFactor=mobile`, 412px width in both). Added `.github/lighthouse/desktop.json` and `.github/lighthouse/mobile.json`, switched the workflow to `configPath`, and added a step that fails if collected reports do not match the requested device or URL.
+- **LCP fix:** preload the hero ring poster (`ring.webp`/`ring-1024.webp`, `fetchpriority=high`) from the Pages HTML, prerender the landing page to static HTML (`renderToReadableStream`), keep the stylesheet external with a high-priority preload, preload compact Latin font subsets, resize the hero prism logo, and reserve the hero stage before the 3D scene mounts.
+- **CLS fix (0.21 → 0):** the hero copy shift came from the GSAP entrance + `clearProps` after font load and the late hero grid change when the lazy 3D scene mounted. The stage is now present at first paint; GSAP heading animation runs only after scroll; the 3D renderer loads on demand via Play.
+- **TBT fix:** code-split the non-landing Pages routes (`lazyRouteComponent`), removed framer-motion from the metal button/spotlight (CSS + pointer), lazy GSAP scroll-reveal helpers and story chapters (prerender stream still waits for them), and hydrate after `load` at idle time.
+- **Measured in CI on the branch tip** ([Lighthouse and concurrency run 52772018589](https://github.com/Aishvarya-2216/mirror-scan-compass/actions/runs/52772018589), artifacts `lighthouse-report-desktop` / `lighthouse-report-mobile`):
+
+| Profile | Perf | LCP | TBT | CLS |
+|---|---|---|---|---|
+| Desktop (1350×940) | 100 | 448 ms | 0 ms | 0 |
+| Mobile (412×823, 4× CPU) | 99 | 1955 ms | 11.5 ms | 0 |
+
+- **Baseline** (Production Acceptance run #24, both reports mobile-emulated): Desktop 61 / 4210 ms / 432 ms / 0.21; Mobile 59 / 5355 ms / 262 ms / 0.21.
+- Thresholds unchanged: Performance ≥ 95, LCP ≤ 2500 ms, TBT ≤ 200 ms, CLS ≤ 0.10. A11y/Best-Practices/SEO remain 100.
+- **Tests:** `backend/tests/test_lighthouse_config.py` (7 tests) locks in the device configs, report validation and Pages preloads; 161 frontend tests pass, `tsc --noEmit` clean, production + Pages builds pass.
+- **Cohort/security:** clean_public and clean_api cohorts, Clerk-deferred metrics, security scans (Semgrep, Trivy, Gitleaks, pip-audit) unchanged and passing in branch Production Acceptance run 52770255062.

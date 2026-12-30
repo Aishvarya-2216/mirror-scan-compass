@@ -4,6 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%mirror.svg" />
+    <link
+      rel="preload"
+      as="image"
+      href="%BASE_URL%ring-1024.webp"
+      media="(width <= 600px)"
+      fetchpriority="high"
+    />
+    <link
+      rel="preload"
+      as="image"
+      href="%BASE_URL%ring.webp"
+      media="(width > 600px)"
+      fetchpriority="high"
+    />
+    <link
+      rel="preload"
+      as="font"
+      href="%BASE_URL%fonts/geist-latin.woff2"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      as="font"
+      href="%BASE_URL%fonts/geist-serif-latin.woff2"
+      type="font/woff2"
+      crossorigin
+    />
     <title>MIRROR — Autonomous website testing</title>
     <meta
       name="description"

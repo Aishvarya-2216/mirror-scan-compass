@@ -47,25 +47,6 @@ export function startEditorialMotion(
   media.add(
     "(prefers-reduced-motion: no-preference)",
     () => {
-      const heading = root.querySelector("h1");
-      if (heading) {
-        // Animate the h1 as a whole instead of splitting into words.
-        // SplitText created N DOM nodes and ran per-word blur/opacity
-        // animations that blocked the main thread and caused CLS.
-        gsap.fromTo(
-          heading,
-          { opacity: 0.42, yPercent: 19, filter: "blur(5px)" },
-          {
-            opacity: 1,
-            yPercent: 0,
-            filter: "blur(0px)",
-            duration: 0.78,
-            ease: "power3.out",
-            clearProps: "filter,opacity,transform",
-          },
-        );
-      }
-
       // Silver scroll-progress bar + 01/04 chapter counter synchronization.
       const progressFill = root.querySelector<HTMLElement>("[data-scroll-progress]");
       const counterEl = root.querySelector<HTMLElement>("[data-chapter-counter]");
@@ -113,6 +94,74 @@ export function startEditorialMotion(
         });
       });
 
+      // Chapter headings stay visible until the scroll director is active.
+      root.querySelectorAll<HTMLElement>(".rb-scroll-reveal").forEach((el) => {
+        gsap.fromTo(
+          el,
+          { transformOrigin: "0% 50%", rotate: 2.5 },
+          {
+            ease: "none",
+            rotate: 0,
+            scrollTrigger: { trigger: el, start: "top 92%", end: "bottom 75%", scrub: true },
+          },
+        );
+        gsap.fromTo(
+          el,
+          { opacity: 0.14, filter: "blur(4px)" },
+          {
+            ease: "none",
+            opacity: 1,
+            filter: "blur(0px)",
+            scrollTrigger: { trigger: el, start: "top 90%", end: "bottom 65%", scrub: true },
+          },
+        );
+      });
+
+      root.querySelectorAll<HTMLElement>(".sliced-text").forEach((slicedText) => {
+      const layerEls = slicedText.querySelectorAll<HTMLElement>(".sliced-layer");
+      const sheenEl = slicedText.querySelector<HTMLElement>(".sliced-sheen");
+        layerEls.forEach((layer, index) => {
+          const center = (layerEls.length - 1) / 2;
+          const offsetIndex = index - center;
+          const startX = offsetIndex * 28;
+          const startY = offsetIndex * -10;
+          gsap.fromTo(
+            layer,
+            { x: startX, y: startY, opacity: 0.28 },
+            {
+              x: 0,
+              y: 0,
+              opacity: 1,
+              ease: "power2.out",
+              scrollTrigger: {
+                trigger: slicedText,
+                start: "top 86%",
+                end: "center 48%",
+                scrub: 0.7,
+              },
+            },
+          );
+        });
+
+        if (sheenEl) {
+          gsap.fromTo(
+            sheenEl,
+            { xPercent: -120, opacity: 0 },
+            {
+              xPercent: 140,
+              opacity: 0.85,
+              ease: "none",
+              scrollTrigger: {
+                trigger: slicedText,
+                start: "top 75%",
+                end: "bottom 35%",
+                scrub: 0.8,
+              },
+            },
+          );
+        }
+      });
+
       // How-it-works steps entrance.
       const rows = root.querySelector(".steps");
       if (rows) {
@@ -143,7 +192,7 @@ export function startEditorialMotion(
   media.add(
     "(min-width: 921px) and (prefers-reduced-motion: no-preference)",
     () => {
-      const hero = root.querySelector<HTMLElement>(".hero");
+      const hero = root.querySelector<HTMLElement>(".hero-sequence");
       const heroCopy = root.querySelector<HTMLElement>(".hero-copy");
       const logoStage = root.querySelector<HTMLElement>(".logo-stage");
 
@@ -152,10 +201,8 @@ export function startEditorialMotion(
           scrollTrigger: {
             trigger: hero,
             start: "top top",
-            end: "+=90%",
-            pin: true,
+            end: "bottom bottom",
             scrub: 0.75,
-            anticipatePin: 1,
             onUpdate: (self) => {
               if (ringScrollState?.current) {
                 ringScrollState.current.progress = self.progress;

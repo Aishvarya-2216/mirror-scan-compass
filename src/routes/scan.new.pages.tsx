@@ -17,7 +17,7 @@ export const Route = createFileRoute("/scan/new/pages")({
   }),
 });
 
-function StaticScanWorkbench() {
+export function StaticScanWorkbench() {
   return (
     <AppShell active="new-scan">
       <PageHeading

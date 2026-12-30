@@ -36,18 +36,34 @@ jobs:
         run: |
           test -s dist-pages/index.html
           test -s dist-pages/404.html
+          grep -q '<h1>Catch bugs' dist-pages/index.html
+          grep -q 'class="ring-poster"' dist-pages/index.html
+          grep -q '<style>' dist-pages/index.html
+          grep -q 'requestAnimationFrame.*import(' dist-pages/index.html
+          if grep -q 'rel="modulepreload"' dist-pages/index.html; then exit 1; fi
+          grep -q 'rel="stylesheet"' dist-pages/404.html
+          grep -q '<div id="root"></div>' dist-pages/404.html
           for route in demo results scan/new dashboard; do
-            cmp dist-pages/index.html "dist-pages/$route/index.html"
+            cmp dist-pages/404.html "dist-pages/$route/index.html"
           done
           test -s dist-pages/mirror.svg
           test -s dist-pages/mirror-wordmark.svg
           test -s dist-pages/mirror-paint.webp
           test -s dist-pages/navigation-glass.png
           test -s dist-pages/ring.jpg
+          for poster in ring.webp ring-1024.webp; do
+            test -s "dist-pages/$poster"
+            grep -Fq "/mirror-scan-compass/$poster" dist-pages/index.html
+            grep -Fq "/mirror-scan-compass/$poster" dist-pages/assets/*.css
+          done
           test -s dist-pages/prism.jpg
           test -s dist-pages/fonts/geist.woff2
           test -s dist-pages/fonts/geist-mono.woff2
           test -s dist-pages/fonts/geist-serif.woff2
+          test -s dist-pages/prism-mark.webp
+          for font in geist geist-mono geist-serif; do
+            test -s "dist-pages/fonts/$font-latin.woff2"
+          done
           grep -q "/mirror-scan-compass/assets/" dist-pages/index.html
           grep -q "/mirror-scan-compass/fonts/" dist-pages/assets/*.css
           grep -q "/mirror-scan-compass/mirror.svg" dist-pages/index.html

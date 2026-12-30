@@ -1,12 +1,12 @@
 @font-face {
   font-family: "Geist";
-  src: url("/fonts/geist.woff2") format("woff2");
+  src: url("/fonts/geist-latin.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
   font-family: "Geist Mono";
-  src: url("/fonts/geist-mono.woff2") format("woff2");
+  src: url("/fonts/geist-mono-latin.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
@@ -51,7 +51,7 @@ button:not(:disabled) {
   content: "";
   position: absolute;
   inset: 0;
-  background: url("/prism.webp") 57% 45% / cover;
+  background: url("/prism-mark.webp") 57% 45% / cover;
   mask: url("/mirror.svg") center / contain no-repeat;
   filter: grayscale(1);
   mix-blend-mode: screen;
@@ -67,7 +67,7 @@ button:not(:disabled) {
 }
 @font-face {
   font-family: "Geist Serif";
-  src: url("/fonts/geist-serif.woff2") format("woff2");
+  src: url("/fonts/geist-serif-latin.woff2") format("woff2");
   font-display: swap;
   font-weight: 400;
 }
@@ -255,6 +255,17 @@ button:not(:disabled) {
   position: relative;
   isolation: isolate;
   background: radial-gradient(ellipse 48% 57% at 77% 48%, #202020 0%, transparent 85%);
+}
+@media (min-width: 921px) and (prefers-reduced-motion: no-preference) {
+  .hero-sequence::after {
+    content: "";
+    display: block;
+    height: 90vh;
+  }
+  .hero-sequence > .hero {
+    position: sticky;
+    top: 0;
+  }
 }
 .hero::before {
   content: "";
@@ -460,6 +471,11 @@ button:not(:disabled) {
   mask-image: radial-gradient(ellipse 50% 50%, black 85%, transparent 100%);
   mix-blend-mode: screen;
   transition: opacity 0.3s;
+}
+@media (width <= 600px) {
+  .ring-poster {
+    background-image: url("/ring-1024.webp");
+  }
 }
 .logo-stage[data-ready="true"] .ring-poster {
   opacity: 0;
@@ -878,13 +894,26 @@ button:not(:disabled) {
     linear-gradient(#fff 0 0);
   mask-composite: exclude;
 }
+@property --mirror-shine-offset {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 120%;
+}
 .machine-shine {
   background-image: linear-gradient(
     -75deg,
-    transparent calc(var(--x) + 10%),
-    white calc(var(--x) + 30%),
-    transparent calc(var(--x) + 50%)
+    transparent calc(var(--mirror-shine-offset) + 10%),
+    white calc(var(--mirror-shine-offset) + 30%),
+    transparent calc(var(--mirror-shine-offset) + 50%)
   );
+}
+@media (prefers-reduced-motion: no-preference) {
+  .machine-shine {
+    transition: --mirror-shine-offset 0.62s ease-out;
+  }
+  .metal-button:is(:hover, :focus-visible) .machine-shine {
+    --mirror-shine-offset: -40%;
+  }
 }
 .shine-border {
   background-image: radial-gradient(transparent, transparent, #aaa, transparent, transparent);

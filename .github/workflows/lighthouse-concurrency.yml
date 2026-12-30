@@ -15,22 +15,72 @@ jobs:
   lighthouse:
     name: Lighthouse ${{ matrix.device }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         device: [desktop, mobile]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.ref != 'refs/heads/main'
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: github.ref != 'refs/heads/main'
+        with:
+          bun-version: "1.4.5"
+      - name: Select Lighthouse target
+        id: target
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "url=https://aishvarya-2216.github.io/mirror-scan-compass/" >> "$GITHUB_OUTPUT"
+          else
+            bun install --frozen-lockfile --ignore-scripts
+            npm run build:pages
+            mkdir -p "$RUNNER_TEMP/pages"
+            mv dist-pages "$RUNNER_TEMP/pages/mirror-scan-compass"
+            python3 .github/lighthouse/serve_preview.py "$RUNNER_TEMP/pages" \
+              > "$RUNNER_TEMP/pages-server.log" 2>&1 &
+            url=http://127.0.0.1:4173/mirror-scan-compass/
+            curl --fail --silent --retry 5 --retry-connrefused "$url" > /dev/null
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+          fi
       - name: Run Lighthouse ${{ matrix.device }} audit
         uses: treosh/lighthouse-ci-action@3e7e23fb74242897f95c0ba9cabad3d0227b9b18 # v12
         with:
-          urls: |
-            https://aishvarya-2216.github.io/mirror-scan-compass/
+          urls: ${{ steps.target.outputs.url }}
+          configPath: .github/lighthouse/${{ matrix.device }}.json
           uploadArtifacts: true
-          temporaryPublicStorage: true
-          preset: ${{ matrix.device }}
+          temporaryPublicStorage: ${{ github.ref == 'refs/heads/main' }}
           artifactName: lighthouse-report-${{ matrix.device }}
+      - name: Verify Lighthouse report profile and URL
+        env:
+          AUDIT_DEVICE: ${{ matrix.device }}
+          AUDIT_URL: ${{ steps.target.outputs.url }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          reports = sorted(Path(".lighthouseci").glob("lhr-*.json"))
+          if not reports:
+              raise SystemExit("No Lighthouse JSON reports were collected")
+          device = os.environ["AUDIT_DEVICE"]
+          url = os.environ["AUDIT_URL"]
+          for path in reports:
+              report = json.loads(path.read_text())
+              settings = report["configSettings"]
+              if (
+                  settings["formFactor"] != device
+                  or settings["screenEmulation"]["mobile"] != (device == "mobile")
+                  or report["requestedUrl"] != url
+              ):
+                  raise SystemExit(f"Unexpected device or URL in {path}")
+              print(f"{path}: {device} ({settings['screenEmulation']['width']}px), {url}")
+          PYTHON
 
   load-test:
     name: Chromium concurrency ${{ matrix.level }}
