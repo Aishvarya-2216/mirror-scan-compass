@@ -54,15 +54,19 @@ export default defineConfig({
             // Secondary routes still use the cacheable external stylesheet.
             const landingShell = shell
               .replace(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g, (_, href: string) => {
-                const css = readFileSync(resolve(outDir, href.slice(base.length)), "utf8");
-                return `<style>${css}</style>`;
+                // Keep the shared stylesheet external and cacheable; the
+                // preload starts its fetch at high priority as soon as the
+                // document head is parsed.
+                return `<link rel="preload" as="style" href="${href}" fetchpriority="high" /><link rel="stylesheet" href="${href}" />`;
               })
               .replace(/<link rel="modulepreload"[^>]*>/g, "")
               .replace(
                 /<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/,
                 (_, src: string) => {
                   // Paint the HTML before requesting the interactive code.
-                  return `<script type="module">requestAnimationFrame(() => requestAnimationFrame(() => import(${JSON.stringify(src)})));</script>`;
+                  // Wait for the load event, then idle time, so hydration does
+                  // not compete with the first paint's style and layout work.
+                  return `<script type="module">addEventListener("load", () => (window.requestIdleCallback || ((cb) => setTimeout(cb, 200)))(() => import(${JSON.stringify(src)}), { timeout: 2500 }));</script>`;
                 },
               );
             writeFileSync(
