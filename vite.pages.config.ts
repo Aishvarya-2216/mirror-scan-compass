@@ -6,8 +6,10 @@ import { createServer, defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { publicPagePaths } from "./src/lib/public-page-paths";
 
+const base = "/mirror-scan-compass/";
+
 export default defineConfig({
-  base: "/mirror-scan-compass/",
+  base,
   publicDir: "public",
   resolve: {
     alias: {
@@ -48,9 +50,23 @@ export default defineConfig({
             const { renderLandingPage } = await renderer.ssrLoadModule("/src/pages-prerender.tsx");
             const markup = await renderLandingPage();
             if (!markup) throw new Error("Pages landing prerender produced no markup");
+            // The prerendered landing can paint from the document response.
+            // Secondary routes still use the cacheable external stylesheet.
+            const landingShell = shell
+              .replace(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g, (_, href: string) => {
+                const css = readFileSync(resolve(outDir, href.slice(base.length)), "utf8");
+                return `<style>${css}</style>`;
+              })
+              .replace(
+                /(<script type="module"|<link rel="modulepreload")/g,
+                '$1 fetchpriority="low"',
+              );
             writeFileSync(
               indexHtml,
-              shell.replace('<div id="root"></div>', () => '<div id="root">' + markup + "</div>"),
+              landingShell.replace(
+                '<div id="root"></div>',
+                () => '<div id="root">' + markup + "</div>",
+              ),
             );
           } finally {
             await renderer.close();
