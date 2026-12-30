@@ -210,6 +210,7 @@ const steps = [
 
 function LandingPage() {
   const [url, setUrl] = useState("");
+  const [waterEnabled, setWaterEnabled] = useState(false);
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
   const ringScrollState = useRef<RingScrollState>({ progress: 0 });
@@ -250,10 +251,27 @@ function LandingPage() {
   }
 
   return (
-    <div className="home" ref={root}>
-      <Suspense fallback={null}>
-        <MirrorWater />
-      </Suspense>
+    <div
+      className="home"
+      ref={root}
+      onPointerOver={
+        waterEnabled
+          ? undefined
+          : (event) => {
+              if (
+                event.pointerType === "mouse" &&
+                !matchMedia("(prefers-reduced-motion: reduce)").matches
+              ) {
+                setWaterEnabled(true);
+              }
+            }
+      }
+    >
+      {waterEnabled && (
+        <Suspense fallback={null}>
+          <MirrorWater />
+        </Suspense>
+      )}
       <ScrollProgressHud />
       <SiteHeader />
       <main>

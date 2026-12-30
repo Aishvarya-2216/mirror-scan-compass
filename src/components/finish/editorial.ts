@@ -117,6 +117,51 @@ export function startEditorialMotion(
         );
       });
 
+      root.querySelectorAll<HTMLElement>(".sliced-text").forEach((slicedText) => {
+      const layerEls = slicedText.querySelectorAll<HTMLElement>(".sliced-layer");
+      const sheenEl = slicedText.querySelector<HTMLElement>(".sliced-sheen");
+        layerEls.forEach((layer, index) => {
+          const center = (layerEls.length - 1) / 2;
+          const offsetIndex = index - center;
+          const startX = offsetIndex * 28;
+          const startY = offsetIndex * -10;
+          gsap.fromTo(
+            layer,
+            { x: startX, y: startY, opacity: 0.28 },
+            {
+              x: 0,
+              y: 0,
+              opacity: 1,
+              ease: "power2.out",
+              scrollTrigger: {
+                trigger: slicedText,
+                start: "top 86%",
+                end: "center 48%",
+                scrub: 0.7,
+              },
+            },
+          );
+        });
+
+        if (sheenEl) {
+          gsap.fromTo(
+            sheenEl,
+            { xPercent: -120, opacity: 0 },
+            {
+              xPercent: 140,
+              opacity: 0.85,
+              ease: "none",
+              scrollTrigger: {
+                trigger: slicedText,
+                start: "top 75%",
+                end: "bottom 35%",
+                scrub: 0.8,
+              },
+            },
+          );
+        }
+      });
+
       // How-it-works steps entrance.
       const rows = root.querySelector(".steps");
       if (rows) {

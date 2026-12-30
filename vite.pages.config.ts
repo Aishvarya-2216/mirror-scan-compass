@@ -1,8 +1,8 @@
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { createServer, defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { publicPagePaths } from "./src/lib/public-page-paths";
 
@@ -30,18 +30,38 @@ export default defineConfig({
     react(),
     {
       name: "pages-index-fallback",
-      closeBundle() {
+      apply: "build",
+      async closeBundle() {
         const outDir = resolve(__dirname, "dist-pages");
         const pagesHtml = resolve(outDir, "pages.html");
         const indexHtml = resolve(outDir, "index.html");
         const notFoundHtml = resolve(outDir, "404.html");
         if (existsSync(pagesHtml)) {
-          copyFileSync(pagesHtml, indexHtml);
-          copyFileSync(pagesHtml, notFoundHtml);
+          const shell = readFileSync(pagesHtml, "utf8");
+          const renderer = await createServer({
+            configFile: resolve(__dirname, "vite.pages.config.ts"),
+            server: { middlewareMode: true, ws: false },
+            appType: "custom",
+            optimizeDeps: { noDiscovery: true, include: [] },
+          });
+          try {
+            const { renderLandingPage } = await renderer.ssrLoadModule("/src/pages-prerender.tsx");
+            const markup = await renderLandingPage();
+            if (!markup) throw new Error("Pages landing prerender produced no markup");
+            writeFileSync(
+              indexHtml,
+              shell.replace('<div id="root"></div>', () => '<div id="root">' + markup + "</div>"),
+            );
+          } finally {
+            await renderer.close();
+          }
+
+          const routeShell = shell.replace(/<link\s+[^>]*?as="image"[^>]*?>/g, "");
+          writeFileSync(notFoundHtml, routeShell);
           for (const path of Object.values(publicPagePaths)) {
             const directory = resolve(outDir, path.slice(1));
             mkdirSync(directory, { recursive: true });
-            copyFileSync(pagesHtml, resolve(directory, "index.html"));
+            writeFileSync(resolve(directory, "index.html"), routeShell);
           }
           rmSync(pagesHtml);
         }

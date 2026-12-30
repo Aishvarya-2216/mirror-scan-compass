@@ -36,8 +36,11 @@ jobs:
         run: |
           test -s dist-pages/index.html
           test -s dist-pages/404.html
+          grep -q '<h1>Catch bugs' dist-pages/index.html
+          grep -q 'class="ring-poster"' dist-pages/index.html
+          grep -q '<div id="root"></div>' dist-pages/404.html
           for route in demo results scan/new dashboard; do
-            cmp dist-pages/index.html "dist-pages/$route/index.html"
+            cmp dist-pages/404.html "dist-pages/$route/index.html"
           done
           test -s dist-pages/mirror.svg
           test -s dist-pages/mirror-wordmark.svg
