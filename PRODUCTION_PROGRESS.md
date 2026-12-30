@@ -125,12 +125,12 @@
 - **LCP fix:** preload the hero ring poster (`ring.webp`/`ring-1024.webp`, `fetchpriority=high`) from the Pages HTML, prerender the landing page to static HTML (`renderToReadableStream`), keep the stylesheet external with a high-priority preload, preload compact Latin font subsets, resize the hero prism logo, and reserve the hero stage before the 3D scene mounts.
 - **CLS fix (0.21 → 0):** the hero copy shift came from the GSAP entrance + `clearProps` after font load and the late hero grid change when the lazy 3D scene mounted. The stage is now present at first paint; GSAP heading animation runs only after scroll; the 3D renderer loads on demand via Play.
 - **TBT fix:** code-split the non-landing Pages routes (`lazyRouteComponent`), removed framer-motion from the metal button/spotlight (CSS + pointer), lazy GSAP scroll-reveal helpers and story chapters (prerender stream still waits for them), and hydrate after `load` at idle time.
-- **Measured in CI** ([Lighthouse and concurrency run 52769425633](https://github.com/Aishvarya-2216/mirror-scan-compass/actions/runs/52769425633), artifacts `lighthouse-report-desktop` / `lighthouse-report-mobile`):
+- **Measured in CI on the branch tip** ([Lighthouse and concurrency run 52772018589](https://github.com/Aishvarya-2216/mirror-scan-compass/actions/runs/52772018589), artifacts `lighthouse-report-desktop` / `lighthouse-report-mobile`):
 
 | Profile | Perf | LCP | TBT | CLS |
 |---|---|---|---|---|
-| Desktop (1350×940) | 100 | 503 ms | 8.5 ms | 0 |
-| Mobile (412×823, 4× CPU) | 99 | 1956 ms | 38.5 ms | 0 |
+| Desktop (1350×940) | 100 | 448 ms | 0 ms | 0 |
+| Mobile (412×823, 4× CPU) | 99 | 1955 ms | 11.5 ms | 0 |
 
 - **Baseline** (Production Acceptance run #24, both reports mobile-emulated): Desktop 61 / 4210 ms / 432 ms / 0.21; Mobile 59 / 5355 ms / 262 ms / 0.21.
 - Thresholds unchanged: Performance ≥ 95, LCP ≤ 2500 ms, TBT ≤ 200 ms, CLS ≤ 0.10. A11y/Best-Practices/SEO remain 100.
