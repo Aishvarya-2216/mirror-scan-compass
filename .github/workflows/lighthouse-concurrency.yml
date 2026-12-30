@@ -41,7 +41,7 @@ jobs:
             npm run build:pages
             mkdir -p "$RUNNER_TEMP/pages"
             mv dist-pages "$RUNNER_TEMP/pages/mirror-scan-compass"
-            python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/pages" \
+            python3 .github/lighthouse/serve_preview.py "$RUNNER_TEMP/pages" \
               > "$RUNNER_TEMP/pages-server.log" 2>&1 &
             url=http://127.0.0.1:4173/mirror-scan-compass/
             curl --fail --silent --retry 5 --retry-connrefused "$url" > /dev/null

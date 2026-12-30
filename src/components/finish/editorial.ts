@@ -94,6 +94,29 @@ export function startEditorialMotion(
         });
       });
 
+      // Chapter headings stay visible until the scroll director is active.
+      root.querySelectorAll<HTMLElement>(".rb-scroll-reveal").forEach((el) => {
+        gsap.fromTo(
+          el,
+          { transformOrigin: "0% 50%", rotate: 2.5 },
+          {
+            ease: "none",
+            rotate: 0,
+            scrollTrigger: { trigger: el, start: "top 92%", end: "bottom 75%", scrub: true },
+          },
+        );
+        gsap.fromTo(
+          el,
+          { opacity: 0.14, filter: "blur(4px)" },
+          {
+            ease: "none",
+            opacity: 1,
+            filter: "blur(0px)",
+            scrollTrigger: { trigger: el, start: "top 90%", end: "bottom 65%", scrub: true },
+          },
+        );
+      });
+
       // How-it-works steps entrance.
       const rows = root.querySelector(".steps");
       if (rows) {
