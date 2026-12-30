@@ -58,6 +58,10 @@ jobs:
           test -s dist-pages/fonts/geist.woff2
           test -s dist-pages/fonts/geist-mono.woff2
           test -s dist-pages/fonts/geist-serif.woff2
+          test -s dist-pages/prism-mark.webp
+          for font in geist geist-mono geist-serif; do
+            test -s "dist-pages/fonts/$font-latin.woff2"
+          done
           grep -q "/mirror-scan-compass/assets/" dist-pages/index.html
           grep -q "/mirror-scan-compass/fonts/" dist-pages/assets/*.css
           grep -q "/mirror-scan-compass/mirror.svg" dist-pages/index.html
