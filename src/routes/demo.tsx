@@ -21,7 +21,7 @@ export const Route = createFileRoute("/demo")({
   }),
 });
 
-function PublicDemoPage() {
+export function PublicDemoPage() {
   const [selectedUrl, setSelectedUrl] = useState(SAMPLE_RUN.crawl.start_url);
   const bugs = SAMPLE_RUN.crawl.bugs;
   const code = SAMPLE_RUN.suite?.playwright_source;

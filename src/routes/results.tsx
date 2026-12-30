@@ -102,7 +102,7 @@ export const Route = createFileRoute("/results")({
   }),
 });
 
-function ResultsPage() {
+export function ResultsPage() {
   const search = Route.useSearch();
   const stored = search.run ? getRun(search.run) : undefined;
 

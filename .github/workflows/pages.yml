@@ -44,6 +44,11 @@ jobs:
           test -s dist-pages/mirror-paint.webp
           test -s dist-pages/navigation-glass.png
           test -s dist-pages/ring.jpg
+          for poster in ring.webp ring-1024.webp; do
+            test -s "dist-pages/$poster"
+            grep -Fq "/mirror-scan-compass/$poster" dist-pages/index.html
+            grep -Fq "/mirror-scan-compass/$poster" dist-pages/assets/*.css
+          done
           test -s dist-pages/prism.jpg
           test -s dist-pages/fonts/geist.woff2
           test -s dist-pages/fonts/geist-mono.woff2

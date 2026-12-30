@@ -37,6 +37,7 @@ export function MirrorHeroScene({
   const stage = useRef<HTMLDivElement>(null);
   const aim = useRef({ x: 0, y: 0 });
   const [visible, setVisible] = useState(false);
+  const [available, setAvailable] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
@@ -62,7 +63,7 @@ export function MirrorHeroScene({
     const update = () => {
       const active = inView && !document.hidden && !motion.matches;
       setVisible(active);
-      if (active) setLoaded(true);
+      setAvailable(!motion.matches);
       if (motion.matches) {
         setLoaded(false);
         setReady(false);
@@ -73,6 +74,7 @@ export function MirrorHeroScene({
       update();
     });
     observer.observe(host);
+    update();
     document.addEventListener("visibilitychange", update);
     motion.addEventListener("change", update);
     return () => {
@@ -116,14 +118,24 @@ export function MirrorHeroScene({
           </SceneBoundary>
         )}
       </div>
-      {interactive && (
+      {available && !failed && (
         <button
           type="button"
           className="motion-button"
-          onClick={() => setPaused((value) => !value)}
-          aria-label={paused ? "Play sculpture animation" : "Pause sculpture animation"}
+          onClick={() => {
+            if (!loaded) setLoaded(true);
+            else if (ready) setPaused((value) => !value);
+          }}
+          aria-disabled={loaded && !ready}
+          aria-label={
+            loaded && !ready
+              ? "Loading sculpture animation"
+              : !loaded || paused
+                ? "Play sculpture animation"
+                : "Pause sculpture animation"
+          }
         >
-          {paused ? (
+          {!loaded || paused || !ready ? (
             <Play size={12} fill="currentColor" />
           ) : (
             <Pause size={12} fill="currentColor" />

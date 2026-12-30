@@ -40,7 +40,7 @@ export const Route = createFileRoute("/dashboard/pages")({
 
 type Source = "session" | "sample";
 
-function StaticDashboardPage() {
+export function StaticDashboardPage() {
   const [rows, setRows] = useState<readonly ScanHistoryEntry[] | null>(null);
   const [source, setSource] = useState<Source>("sample");
 

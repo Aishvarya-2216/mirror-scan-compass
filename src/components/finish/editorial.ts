@@ -47,25 +47,6 @@ export function startEditorialMotion(
   media.add(
     "(prefers-reduced-motion: no-preference)",
     () => {
-      const heading = root.querySelector("h1");
-      if (heading) {
-        // Animate the h1 as a whole instead of splitting into words.
-        // SplitText created N DOM nodes and ran per-word blur/opacity
-        // animations that blocked the main thread and caused CLS.
-        gsap.fromTo(
-          heading,
-          { opacity: 0.42, yPercent: 19, filter: "blur(5px)" },
-          {
-            opacity: 1,
-            yPercent: 0,
-            filter: "blur(0px)",
-            duration: 0.78,
-            ease: "power3.out",
-            clearProps: "filter,opacity,transform",
-          },
-        );
-      }
-
       // Silver scroll-progress bar + 01/04 chapter counter synchronization.
       const progressFill = root.querySelector<HTMLElement>("[data-scroll-progress]");
       const counterEl = root.querySelector<HTMLElement>("[data-chapter-counter]");
@@ -143,7 +124,7 @@ export function startEditorialMotion(
   media.add(
     "(min-width: 921px) and (prefers-reduced-motion: no-preference)",
     () => {
-      const hero = root.querySelector<HTMLElement>(".hero");
+      const hero = root.querySelector<HTMLElement>(".hero-sequence");
       const heroCopy = root.querySelector<HTMLElement>(".hero-copy");
       const logoStage = root.querySelector<HTMLElement>(".logo-stage");
 
@@ -152,10 +133,8 @@ export function startEditorialMotion(
           scrollTrigger: {
             trigger: hero,
             start: "top top",
-            end: "+=90%",
-            pin: true,
+            end: "bottom bottom",
             scrub: 0.75,
-            anticipatePin: 1,
             onUpdate: (self) => {
               if (ringScrollState?.current) {
                 ringScrollState.current.progress = self.progress;

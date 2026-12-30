@@ -7,15 +7,12 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
 } from "@tanstack/react-router";
 
 import "./styles.css";
 import { publicPagePaths } from "./lib/public-page-paths";
 import { Route as IndexRoute } from "./routes/index";
-import { Route as DemoRoute } from "./routes/demo";
-import { Route as ResultsRoute } from "./routes/results";
-import { Route as ScanNewRoute } from "./routes/scan.new.pages";
-import { Route as DashboardRoute } from "./routes/dashboard.pages";
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
@@ -30,25 +27,25 @@ const indexRoute = createRoute({
 const demoRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: publicPagePaths.demo,
-  component: DemoRoute.options.component!,
+  component: lazyRouteComponent(() => import("./routes/demo"), "PublicDemoPage"),
 });
 
 const resultsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: publicPagePaths.results,
-  component: ResultsRoute.options.component!,
+  component: lazyRouteComponent(() => import("./routes/results"), "ResultsPage"),
 });
 
 const scanNewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: publicPagePaths.scanNew,
-  component: ScanNewRoute.options.component!,
+  component: lazyRouteComponent(() => import("./routes/scan.new.pages"), "StaticScanWorkbench"),
 });
 
 const dashboardRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: publicPagePaths.dashboard,
-  component: DashboardRoute.options.component!,
+  component: lazyRouteComponent(() => import("./routes/dashboard.pages"), "StaticDashboardPage"),
 });
 
 const staticRouteTree = rootRoute.addChildren([

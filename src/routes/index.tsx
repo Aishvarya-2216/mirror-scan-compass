@@ -3,30 +3,22 @@ import { useState, useRef, useEffect } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Globe2, Menu, Play, Plus, ShieldCheck, X } from "lucide-react";
 
-import { Brand } from "@/components/mirror-ui";
-const MirrorWater = lazy(() => import("@/components/finish/water").then((m) => ({ default: m.MirrorWater })));
-const MirrorHeroScene = lazy(() =>
-  import("@/components/finish/hero-scene").then((m) => ({ default: m.MirrorHeroScene })),
+import { Brand } from "@/components/brand";
+const MirrorWater = lazy(() =>
+  import("@/components/finish/water").then((m) => ({ default: m.MirrorWater })),
 );
+import { MirrorHeroScene } from "@/components/finish/hero-scene";
 import type { RingScrollState } from "@/components/finish/ring";
 import { MirrorMetalButton } from "@/components/finish/metal";
 import { MirrorGlassNavbar } from "@/components/finish/glass";
 import { ScrollReveal } from "@/components/finish/scroll-reveal";
-const BrowserStackChapter = lazy(() =>
-  import("@/components/finish/story-chapters").then((m) => ({ default: m.BrowserStackChapter })),
-);
-const Metallic404Chapter = lazy(() =>
-  import("@/components/finish/story-chapters").then((m) => ({ default: m.Metallic404Chapter })),
-);
-const RegressionEditorChapter = lazy(() =>
-  import("@/components/finish/story-chapters").then((m) => ({ default: m.RegressionEditorChapter })),
-);
-const ScanPortalFinale = lazy(() =>
-  import("@/components/finish/story-chapters").then((m) => ({ default: m.ScanPortalFinale })),
-);
-const ScrollProgressHud = lazy(() =>
-  import("@/components/finish/story-chapters").then((m) => ({ default: m.ScrollProgressHud })),
-);
+import {
+  BrowserStackChapter,
+  Metallic404Chapter,
+  RegressionEditorChapter,
+  ScanPortalFinale,
+  ScrollProgressHud,
+} from "@/components/finish/story-chapters";
 import { rememberDraft } from "@/lib/scan-validation";
 import { assetUrl } from "@/lib/asset";
 
@@ -231,14 +223,20 @@ function LandingPage() {
       return;
     let disposed = false;
     let cleanup: (() => void) | undefined;
-    Promise.all([document.fonts.ready, import("@/components/finish/editorial")])
-      .then(([, module]) => {
-        if (!disposed) cleanup = module.startEditorialMotion(host, ringScrollState);
-      })
-      .catch(() => {
-        /* The server-rendered copy is already visible. */
-      });
+    // The story director is only needed when readers begin scrolling.
+    function startMotion() {
+      window.removeEventListener("scroll", startMotion);
+      void import("@/components/finish/editorial")
+        .then((module) => {
+          if (!disposed && host) cleanup = module.startEditorialMotion(host, ringScrollState);
+        })
+        .catch(() => {
+          // The story stays readable if the optional enhancement fails.
+        });
+    }
+    window.addEventListener("scroll", startMotion, { passive: true });
     return () => {
+      window.removeEventListener("scroll", startMotion);
       disposed = true;
       cleanup?.();
     };
@@ -256,63 +254,61 @@ function LandingPage() {
       <Suspense fallback={null}>
         <MirrorWater />
       </Suspense>
-      <Suspense fallback={null}>
-          <ScrollProgressHud />
-        </Suspense>
+      <ScrollProgressHud />
       <SiteHeader />
       <main>
-        <section className="hero" data-chapter="01">
-          <div className="home-wrap hero-inner">
-            <div className="hero-copy">
-              <div className="kicker">
-                <span className="signal" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                </span>{" "}
-                Autonomous website testing
-              </div>
-              <h1>
-                Catch bugs <br />
-                before <em>users</em> do.
-              </h1>
-              <p>
-                MIRROR tests your site like a real user, shows where things break, and turns
-                findings into Playwright tests.
-              </p>
-              <form className="scan-bar" onSubmit={openScan}>
-                <Globe2 size={20} aria-hidden="true" />
-                <input
-                  aria-label="Website URL"
-                  inputMode="url"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="Enter your website URL"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                />
-                <MirrorMetalButton>
-                  Explore MIRROR <ArrowRight size={17} />
-                </MirrorMetalButton>
-              </form>
-              <div className="under-scan">
-                <Link to="/scan/new" search={{ url: undefined }}>
-                  <span>
-                    <Play size={9} fill="currentColor" />
+        <div className="hero-sequence">
+          <section className="hero" data-chapter="01">
+            <div className="home-wrap hero-inner">
+              <div className="hero-copy">
+                <div className="kicker">
+                  <span className="signal" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>{" "}
+                  Autonomous website testing
+                </div>
+                <h1>
+                  Catch bugs <br />
+                  before <em>users</em> do.
+                </h1>
+                <p>
+                  MIRROR tests your site like a real user, shows where things break, and turns
+                  findings into Playwright tests.
+                </p>
+                <form className="scan-bar" onSubmit={openScan}>
+                  <Globe2 size={20} aria-hidden="true" />
+                  <input
+                    aria-label="Website URL"
+                    inputMode="url"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder="Enter your website URL"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                  />
+                  <MirrorMetalButton>
+                    Explore MIRROR <ArrowRight size={17} />
+                  </MirrorMetalButton>
+                </form>
+                <div className="under-scan">
+                  <Link to="/scan/new" search={{ url: undefined }}>
+                    <span>
+                      <Play size={9} fill="currentColor" />
+                    </span>
+                    Try a demo
+                  </Link>
+                  <span className="scope-note">
+                    <ShieldCheck size={15} /> Approved sites only
                   </span>
-                  Try a demo
-                </Link>
-                <span className="scope-note">
-                  <ShieldCheck size={15} /> Approved sites only
-                </span>
+                </div>
               </div>
+              <MirrorHeroScene scrollState={ringScrollState} />
             </div>
-            <Suspense fallback={null}>
-            <MirrorHeroScene scrollState={ringScrollState} />
-          </Suspense>
-          </div>
-        </section>
+          </section>
+        </div>
 
         <section className="capabilities" id="product" aria-label="Product capabilities">
           <div className="home-wrap">
@@ -328,15 +324,9 @@ function LandingPage() {
           </div>
         </section>
 
-        <Suspense fallback={null}>
         <BrowserStackChapter />
-      </Suspense>
-        <Suspense fallback={null}>
         <Metallic404Chapter />
-      </Suspense>
-        <Suspense fallback={null}>
         <RegressionEditorChapter />
-      </Suspense>
 
         <section className="how home-wrap" id="how-it-works">
           <div>
@@ -375,9 +365,7 @@ function LandingPage() {
       <div className="home-wrap painted-mark" aria-hidden="true">
         <img src={assetUrl("mirror-paint.webp")} alt="" loading="lazy" width="1884" height="267" />
       </div>
-      <Suspense fallback={null}>
       <ScanPortalFinale />
-    </Suspense>
       <footer className="home-wrap home-footer">
         <Brand />
         <span>© 2026 MIRROR</span>
