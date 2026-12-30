@@ -12,13 +12,22 @@ import type { RingScrollState } from "@/components/finish/ring";
 import { MirrorMetalButton } from "@/components/finish/metal";
 import { MirrorGlassNavbar } from "@/components/finish/glass";
 import { ScrollReveal } from "@/components/finish/scroll-reveal";
-import {
-  BrowserStackChapter,
-  Metallic404Chapter,
-  RegressionEditorChapter,
-  ScanPortalFinale,
-  ScrollProgressHud,
-} from "@/components/finish/story-chapters";
+// The story chapters below the fold are split into their own chunks. The
+// prerender stream waits for them so the HTML is complete; on the client React
+// hydrates each boundary as its chunk arrives instead of blocking the first
+// interactive frame on the whole story.
+const loadChapter = () => import("@/components/finish/story-chapters");
+const ScrollProgressHud = lazy(() => loadChapter().then((m) => ({ default: m.ScrollProgressHud })));
+const BrowserStackChapter = lazy(() =>
+  loadChapter().then((m) => ({ default: m.BrowserStackChapter })),
+);
+const Metallic404Chapter = lazy(() =>
+  loadChapter().then((m) => ({ default: m.Metallic404Chapter })),
+);
+const RegressionEditorChapter = lazy(() =>
+  loadChapter().then((m) => ({ default: m.RegressionEditorChapter })),
+);
+const ScanPortalFinale = lazy(() => loadChapter().then((m) => ({ default: m.ScanPortalFinale })));
 import { rememberDraft } from "@/lib/scan-validation";
 import { assetUrl } from "@/lib/asset";
 
@@ -272,7 +281,9 @@ function LandingPage() {
           <MirrorWater />
         </Suspense>
       )}
-      <ScrollProgressHud />
+      <Suspense fallback={null}>
+        <ScrollProgressHud />
+      </Suspense>
       <SiteHeader />
       <main>
         <div className="hero-sequence">
@@ -342,9 +353,15 @@ function LandingPage() {
           </div>
         </section>
 
-        <BrowserStackChapter />
-        <Metallic404Chapter />
-        <RegressionEditorChapter />
+        <Suspense fallback={null}>
+          <BrowserStackChapter />
+        </Suspense>
+        <Suspense fallback={null}>
+          <Metallic404Chapter />
+        </Suspense>
+        <Suspense fallback={null}>
+          <RegressionEditorChapter />
+        </Suspense>
 
         <section className="how home-wrap" id="how-it-works">
           <div>
@@ -383,7 +400,9 @@ function LandingPage() {
       <div className="home-wrap painted-mark" aria-hidden="true">
         <img src={assetUrl("mirror-paint.webp")} alt="" loading="lazy" width="1884" height="267" />
       </div>
-      <ScanPortalFinale />
+      <Suspense fallback={null}>
+        <ScanPortalFinale />
+      </Suspense>
       <footer className="home-wrap home-footer">
         <Brand />
         <span>© 2026 MIRROR</span>
