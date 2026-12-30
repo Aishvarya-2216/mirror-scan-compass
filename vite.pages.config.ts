@@ -57,9 +57,13 @@ export default defineConfig({
                 const css = readFileSync(resolve(outDir, href.slice(base.length)), "utf8");
                 return `<style>${css}</style>`;
               })
+              .replace(/<link rel="modulepreload"[^>]*>/g, "")
               .replace(
-                /(<script type="module"|<link rel="modulepreload")/g,
-                '$1 fetchpriority="low"',
+                /<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/,
+                (_, src: string) => {
+                  // Paint the HTML before requesting the interactive code.
+                  return `<script type="module">requestAnimationFrame(() => requestAnimationFrame(() => import(${JSON.stringify(src)})));</script>`;
+                },
               );
             writeFileSync(
               indexHtml,

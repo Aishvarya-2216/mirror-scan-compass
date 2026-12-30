@@ -39,6 +39,8 @@ jobs:
           grep -q '<h1>Catch bugs' dist-pages/index.html
           grep -q 'class="ring-poster"' dist-pages/index.html
           grep -q '<style>' dist-pages/index.html
+          grep -q 'requestAnimationFrame.*import(' dist-pages/index.html
+          if grep -q 'rel="modulepreload"' dist-pages/index.html; then exit 1; fi
           grep -q 'rel="stylesheet"' dist-pages/404.html
           grep -q '<div id="root"></div>' dist-pages/404.html
           for route in demo results scan/new dashboard; do
