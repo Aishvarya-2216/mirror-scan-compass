@@ -208,4 +208,43 @@ def test_clean_public_and_clean_api_are_independent_jobs():
     assert clean_public["owner_permission"] is False
     assert clean_public.get("expanded_public") in (None, False)
     assert api_cohort["owner_permission"] is False
-    assert api_cohort.get("expanded_public") in (None, False)
+    assert api_cohort.get("expanded_public") in (None, False)# ---------------------------------------------------------------------------
+# Dependency declaration consistency
+# ---------------------------------------------------------------------------
+
+
+def _pins(path: Path) -> dict[str, str]:
+    pins: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        name, _, version = entry.partition("==")
+        pins[name.lower()] = version
+    return pins
+
+
+def test_runtime_requirement_pins_match_test_requirements():
+    """requirements-cloud.txt must not drift from requirements.txt.
+
+    The cloud image installs requirements-cloud.txt with --no-deps, so a stale
+    pin there shipped a vulnerable dnspython (2.8.0) while the audited
+    requirements.txt already pinned 2.9.2.  Every shared package must match.
+    """
+    backend = ROOT / "backend"
+    cloud = _pins(backend / "requirements-cloud.txt")
+    full = _pins(backend / "requirements.txt")
+    shared = sorted(set(cloud) & set(full))
+    assert shared, "expected shared runtime packages"
+    mismatches = {
+        name: (cloud[name], full[name])
+        for name in shared
+        if cloud[name] != full[name]
+    }
+    assert mismatches == {}, f"version drift between requirement files: {mismatches}"
+
+
+def test_test_requirements_declare_pyyaml():
+    """The workflow propagation tests import yaml; PyYAML must be declared."""
+    full = _pins(ROOT / "backend" / "requirements.txt")
+    assert "pyyaml" in full
