@@ -246,22 +246,19 @@ class Budget:
 
     def intercept(self) -> None:
         self.intercepts += 1
-        if self.intercepts > MAX_LIVE_INTERCEPTIONS:
-            self.stopped_by = "requests"
-            raise BudgetExceeded("Browser request-attempt limit reached.")
 
     def check_available(self) -> None:
-        if self.bytes_read >= (self.byte_limit or MAX_SCAN_BYTES):
-            self.stopped_by = "bytes"
-        elif self.requests >= (self.request_limit or MAX_REQUESTS) and not self.stopped_by:
-            self.stopped_by = "requests"
-        if self.stopped_by:
-            raise BudgetExceeded("Scan request or byte limit reached.")
+        # Full scan: there is no aggregate request/byte budget that stops a scan
+        # in the middle of its page graph. A single response is still bounded by
+        # check_size so one enormous asset cannot exhaust memory.
+        return
 
     def check_size(self, size: int) -> None:
-        if self.stopped_by == "bytes" or self.bytes_read + size > (self.byte_limit or MAX_SCAN_BYTES):
+        # Per-response safety bound only: a single body larger than the configured
+        # per-response limit is refused, but the accumulated scan is never capped.
+        if size > (self.byte_limit or MAX_SCAN_BYTES):
             self.stopped_by = "bytes"
-            raise BudgetExceeded("Response exceeds the scan byte limit.")
+            raise BudgetExceeded("Response exceeds the per-response byte limit.")
 
     def charge_bytes(self, size: int) -> None:
         self.check_size(size)

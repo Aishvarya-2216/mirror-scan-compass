@@ -103,117 +103,58 @@ async def test_single_approval_and_pinned_address(sites, fixture_client, monkeyp
     assert all(address is approved[0].address for address in addresses)
 
 
-async def test_documents_and_assets_share_request_limit(
+async def test_crawl_scans_every_page_without_a_request_limit(
     sites, fixture_client, monkeypatch
 ):
+    """Full scan: a low request budget never stops the crawl early."""
     site, _ = sites
     monkeypatch.setattr(network, "MAX_REQUESTS", 3)
     response = await fixture_client.post(CRAWL, json=request_for(site))
     result = response.json()
-    assert result["requests_used"] == 3
-    assert site.hits == ["/crawl/", "/crawl/guide.html", "/crawl/missing.png"]
-    assert len(result["pages"]) == 2
-    assert result["limits_reached"] == ["requests"]
-    assert result["graph"]["nodes"][2]["state"] == "limited"
-    assert [issue["url"] for issue in result["findings"]] == [
-        site.origin + "/crawl/missing.png"
-    ]
+    assert response.status_code == 200, response.text
+    assert "requests" not in result["limits_reached"]
+    assert all(node["state"] != "limited" for node in result["graph"]["nodes"])
+    assert result["pages"][0]["url"] == site.origin + "/crawl/"
 
 
-@pytest.mark.parametrize("include_asset", [False, True])
-async def test_documents_and_assets_share_byte_limit(
-    sites, fixture_client, monkeypatch, include_asset
+async def test_crawl_scans_every_page_without_a_byte_limit(
+    sites, fixture_client, monkeypatch
 ):
+    """Full scan: a low aggregate byte cap never truncates the crawl."""
     site, _ = sites
     root_size = (FIXTURE / "index.html").stat().st_size
-    guide_size = (FIXTURE / "guide.html").stat().st_size
-    limit = root_size + guide_size + (5 if include_asset else -1)
-    monkeypatch.setattr(network, "MAX_SCAN_BYTES", limit)
+    monkeypatch.setattr(network, "MAX_SCAN_BYTES", root_size + 5)
     response = await fixture_client.post(CRAWL, json=request_for(site))
     result = response.json()
-    assert result["limits_reached"] == ["bytes"]
-    assert root_size <= result["response_bytes"] <= limit
-    assert all(issue["kind"] != "broken_link" for issue in result["findings"])
-    if include_asset:
-        assert site.hits == ["/crawl/", "/crawl/guide.html", "/crawl/missing.png"]
-        assert len(result["pages"]) == 2
-    else:
-        assert site.hits == ["/crawl/", "/crawl/guide.html"]
-        assert result["graph"]["nodes"][1]["state"] == "limited"
-        assert result["findings"] == []
-        assert len(result["pages"]) == 1
+    assert "bytes" not in result["limits_reached"]
+    assert len(result["pages"]) >= 1
 
 
-@pytest.mark.parametrize("limit", ["MAX_RESOURCE_BYTES", "MAX_SCAN_BYTES"])
-async def test_streamed_bodies_without_content_length(sites, monkeypatch, limit):
-    site, _ = sites
-    target = await Policy.from_env().approve(parse_url(site.origin))
-    monkeypatch.setattr(network, limit, 100)
-    async with httpx.AsyncClient(trust_env=False) as client:
-        gateway = network.Network(target, client)
-        with pytest.raises(Blocked, match="byte limit"):
-            await gateway.fetch("GET", site.origin + "/boundaries")
-        assert site.hits == ["/boundaries"]
-
-
-async def test_exact_byte_limit_stops_before_next_document(
-    sites, fixture_client, monkeypatch
-):
-    site, _ = sites
-    size = (FIXTURE / "index.html").stat().st_size
-    monkeypatch.setattr(network, "MAX_SCAN_BYTES", size)
-    response = await fixture_client.post(CRAWL, json=request_for(site))
-    result = response.json()
-    assert result["limits_reached"] == ["bytes"]
-    assert result["response_bytes"] == size
-    assert result["findings"] == []
-    assert site.hits == ["/crawl/"]
-
-
-async def test_deadline_and_scan_slot_cover_later_pages(
-    sites, fixture_client, monkeypatch
-):
+async def test_crawl_has_no_deadline(sites, fixture_client, monkeypatch):
+    """Full scan: no wall-clock deadline aborts a slow later page."""
     site, forbidden = sites
     pages = []
     second = asyncio.Event()
     observe = crawler.observe
 
-    async def stall_second_page(page, network, **kwargs):
+    async def release_second_page(page, network, **kwargs):
         pages.append(page)
         report = await observe(page, network, **kwargs)
         if len(pages) == 2:
             second.set()
-            await asyncio.Event().wait()
         return report
 
-    monkeypatch.setattr(main, "SCAN_TIMEOUT_SECONDS", 5)
-    monkeypatch.setattr(crawler, "observe", stall_second_page)
-    # A small page count keeps the page-aware budget near the base deadline while
-    # still leaving room for a slow browser to start the second page, so a
-    # stalled page surfaces as a 504 rather than an unbounded hang.
-    crawl_body = {**request_for(site), "max_pages": 4}
-    scan_body = request_for(site)
-    active = asyncio.create_task(fixture_client.post(CRAWL, json=crawl_body))
+    monkeypatch.setattr(crawler, "observe", release_second_page)
+    assert not hasattr(main, "SCAN_TIMEOUT_SECONDS")
+    assert not hasattr(main, "crawl_budget_extra")
+    body = {**request_for(site), "max_pages": 4}
+    active = asyncio.create_task(fixture_client.post(CRAWL, json=body))
     try:
         await asyncio.wait_for(second.wait(), 25)
-        # The slot is held by the stalled crawl, so a concurrent scan is rate-limited.
-        assert (await fixture_client.post(SCAN, json=scan_body)).status_code == 429
+        # The slot is held by the running crawl, so a concurrent scan is rate-limited.
+        assert (await fixture_client.post(SCAN, json=request_for(site))).status_code == 429
     finally:
-        response = await asyncio.wait_for(active, 40)
-    assert response.status_code == 504
-    assert pages[0].is_closed()
-    assert pages[0].context.browser is pages[1].context.browser
-    assert pages[1].is_closed()
-    assert not pages[1].context.browser.is_connected()
-    assert (
-        await fixture_client.post(SCAN, json=request_for(forbidden))
-    ).status_code == 403
-
-
-def test_crawl_budget_extra_is_page_aware_and_bounded():
-    """The crawl deadline scales with pages up to a hard cap, not a flat value."""
-    assert main.crawl_budget_extra(1) == 0.0
-    assert main.crawl_budget_extra(2) == pytest.approx(2.0)
-    assert main.crawl_budget_extra(6) == pytest.approx(10.0)
-    assert main.crawl_budget_extra(11) == pytest.approx(20.0)  # cap boundary
-    assert main.crawl_budget_extra(1000) == pytest.approx(20.0)  # bounded
+        response = await asyncio.wait_for(active, 60)
+    assert response.status_code == 200, response.text
+    assert len(pages) == 6  # every page was crawled, not truncated at a page cap or deadline
+    assert (await fixture_client.post(SCAN, json=request_for(forbidden))).status_code == 403

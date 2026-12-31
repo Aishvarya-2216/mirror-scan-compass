@@ -21,14 +21,24 @@ class TimingEntry(BaseModel):
     transport_failure: Literal["proxy", "connect", "response"] | None = None
 
 
+# Per-page window for evidence stages when a full scan has no global deadline.
+EVIDENCE_WINDOW_SECONDS = 30.0
+
+
 class ScanTiming:
-    def __init__(self, hard_deadline: float) -> None:
+    def __init__(self, hard_deadline: float | None = None) -> None:
         self.clock = asyncio.get_running_loop().time
-        self.work_deadline = hard_deadline - CLEANUP_RESERVE_SECONDS
+        # A full scan has no wall-clock deadline (`None`). Stages still record
+        # their elapsed time, and per-stage limits still bound optional evidence.
+        self.work_deadline: float | None = (
+            hard_deadline - CLEANUP_RESERVE_SECONDS if hard_deadline is not None else None
+        )
         self.entries: list[TimingEntry] = []
         self.last_timeout: str | None = None
 
     def available(self) -> float:
+        if self.work_deadline is None:
+            return 1e9  # unbounded full scan: finite sentinel
         return max(0.0, self.work_deadline - self.clock())
 
     @asynccontextmanager
@@ -40,7 +50,9 @@ class ScanTiming:
             if limit is None:
                 yield
             else:
-                until = min(self.work_deadline, started + limit)
+                until = started + limit
+                if self.work_deadline is not None:
+                    until = min(self.work_deadline, until)
                 if until <= started:
                     raise TimeoutError
                 async with asyncio.timeout_at(until):
@@ -67,7 +79,8 @@ class ScanTiming:
         finally:
             item = TimingEntry(
                 stage=name, elapsed_ms=round((self.clock() - started) * 1000),
-                remaining_ms=round(self.available() * 1000), outcome=outcome, transport_failure=failure,
+                remaining_ms=round(self.available() * 1000) if self.work_deadline is not None else 0,
+                outcome=outcome, transport_failure=failure,
             )
             if len(self.entries) < 96:
                 self.entries.append(item)
@@ -86,9 +99,16 @@ class ScanTiming:
 class EvidenceBudget:
     """Share the remaining page time across selected evidence, reclaiming unused time."""
 
-    def __init__(self, timing: ScanTiming, deadline: float, *, screenshot: bool, accessibility: bool) -> None:
+    def __init__(self, timing: ScanTiming, deadline: float | None, *, screenshot: bool, accessibility: bool) -> None:
         self.timing = timing
-        self.deadline = min(deadline, timing.work_deadline)
+        # No wall-clock deadline for a full scan: evidence stages are bounded
+        # by their own per-stage shares, not a global scan deadline.
+        if deadline is None:
+            self.deadline = timing.work_deadline
+        elif timing.work_deadline is None:
+            self.deadline = deadline
+        else:
+            self.deadline = min(deadline, timing.work_deadline)
         self.weights = {"page_metadata": 2, "detector_signals": 2}
         if screenshot:
             self.weights["screenshot"] = 3
@@ -96,9 +116,14 @@ class EvidenceBudget:
             self.weights["accessibility"] = 5
 
     def available(self) -> float:
+        if self.deadline is None:
+            # No global deadline, but each evidence stage still gets a generous
+            # window so a single stalled stage cannot hang the full scan forever.
+            return float(EVIDENCE_WINDOW_SECONDS)
         return max(0, self.deadline - self.timing.clock())
 
     def stage(self, name: str) -> AbstractAsyncContextManager[None]:
         share = self.weights[name] / sum(self.weights.values())
         self.weights.pop(name)
         return self.timing.stage(name, limit=self.available() * share)
+

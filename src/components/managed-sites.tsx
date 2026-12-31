@@ -335,16 +335,12 @@ function DynamicRegistryPanel({
   const [permission, setPermission] = useState(false);
   const [dependencyText, setDependencyText] = useState("");
   const [renderWait, setRenderWait] = useState(4500);
-  const [maxPages, setMaxPages] = useState(3);
-  const [maxDepth, setMaxDepth] = useState(1);
   const [staging, setStaging] = useState(false);
   const [browserMode, setBrowserMode] = useState<NonNullable<DynamicInspectionInput["browser_mode"]>>("passive");
   const [browserSessionConfirmed, setBrowserSessionConfirmed] = useState(false);
-  const [continuationPages, setContinuationPages] = useState(0);
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [checkAccessibility, setCheckAccessibility] = useState(false);
   const [runningSite, setRunningSite] = useState<string | null>(null);
-  const [continuation, setContinuation] = useState<DynamicInspectionInput | null>(null);
   const [paused, setPaused] = useState(false);
   const [dependenciesConfirmed, setDependenciesConfirmed] = useState(false);
   const [lastPassive, setLastPassive] = useState<DynamicInspectionInput | null>(null);
@@ -443,31 +439,22 @@ function DynamicRegistryPanel({
     setPermission(false);
     setDependencyText("");
     setDependenciesConfirmed(false);
-    if (!data.resume_token) {
-      setContinuation(null);
-      setLastPassive(null);
-      onInspect(undefined);
-    }
+    setLastPassive(null);
+    onInspect(undefined);
     const res = await mirrorApi.inspectDynamicSite({ data, signal });
     if (signal.aborted) return;
     if (res.ok) {
       onInspect(res.data);
       if (!data.staging_confirmed && (!data.browser_mode || data.browser_mode === "passive")) {
-        const { resume_token: _token, ...passive } = data;
-        setLastPassive(passive);
+        setLastPassive(data);
         // Show prior exact origins for review when a redirect or stylesheet
         // discovers another dependency. Each new scan still needs approval.
-        setDependencyText(passive.dependency_origins?.join("\n") ?? "");
+        setDependencyText(data.dependency_origins?.join("\n") ?? "");
       }
-      setContinuation(
-        res.data.resume_token ? { ...data, resume_token: res.data.resume_token } : null,
-      );
       setStatusMsg(
-        res.data.resume_token
-          ? "Partial coverage. You can resume inspection."
-          : res.data.coverage?.complete === false
-            ? "Inspection finished with partial coverage. Review the limitations below."
-            : "Inspection finished. View coverage and evidence below.",
+        res.data.coverage?.complete === false
+          ? "Inspection finished with partial coverage. Review the limitations below."
+          : "Inspection finished. View coverage and evidence below.",
       );
       if (history !== undefined) await refreshHistory(signal);
     } else setError(res.error.message);
@@ -482,12 +469,9 @@ function DynamicRegistryPanel({
         generate_tests: selectedMode === "passive" && generate,
         permission_confirmed: permission,
         ...(selectedMode !== "passive" ? { browser_mode: selectedMode, browser_session_confirmed: browserSessionConfirmed } : {}),
-        ...(!quick && continuationPages ? { continuation_pages: continuationPages } : {}),
         ...(renderWait !== 4500 ? { render_wait_ms: renderWait } : {}),
         ...(viewport === "tablet" ? { device: "tablet" as const } : {}),
         ...(checkAccessibility ? { check_accessibility: true } : {}),
-        ...(maxPages !== 3 ? { max_pages: maxPages } : {}),
-        ...(maxDepth !== 1 ? { max_depth: maxDepth } : {}),
         ...(resourceBudget === "compact"
           ? { request_limit: 40, response_byte_limit: 8 * 1024 * 1024 }
           : {}),
@@ -769,7 +753,7 @@ function DynamicRegistryPanel({
       )}
       {enabled && (
         <details className="space-y-2">
-          <summary className="cursor-pointer text-xs font-medium">Scan mode and crawl limits</summary>
+          <summary className="cursor-pointer text-xs font-medium">Scan mode</summary>
           <label className="block text-xs">
             Browser mode{" "}
             <select value={browserMode} disabled={busy} onChange={(event) => {
@@ -777,7 +761,6 @@ function DynamicRegistryPanel({
               if (selected === "passive" || selected === "real_browser" || selected === "authenticated") {
                 setBrowserMode(selected);
                 setBrowserSessionConfirmed(false);
-                setContinuationPages(selected === "passive" ? 0 : 2);
                 setStaging(false);
               }
             }}>
@@ -795,39 +778,9 @@ function DynamicRegistryPanel({
                 : "Authorize first-party session cookies for this scan"}
             </label>
           )}
-          <div className="flex flex-wrap gap-3">
-            <label className="text-xs">
-              Page limit
-              <select
-                value={maxPages}
-                disabled={busy}
-                onChange={(event) => setMaxPages(Number(event.target.value))}
-              >
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((limit) => (
-                  <option key={limit}>{limit}</option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs">
-              Automatic continuation pages{" "}
-              <select value={continuationPages} disabled={busy || staging || maxDepth === 0}
-                onChange={(event) => setContinuationPages(Number(event.target.value))}>
-                {[0, 1, 2, 3, 4].map((limit) => <option key={limit}>{limit}</option>)}
-              </select>
-            </label>
-            <label className="text-xs">
-              Link depth
-              <select
-                value={maxDepth}
-                disabled={busy}
-                onChange={(event) => setMaxDepth(Number(event.target.value))}
-              >
-                {[0, 1, 2, 3].map((limit) => (
-                  <option key={limit}>{limit}</option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <p className="text-xs text-muted-foreground">
+            Full scan: every page reachable from the registered URL is inspected, at every depth. There is no page limit, depth limit or scan timeout.
+          </p>
           {browserMode === "passive" && websites.some((website) => website.verification_status === "verified") && (
             <label className="flex min-h-11 items-center gap-2 text-xs">
               <input
@@ -850,36 +803,6 @@ function DynamicRegistryPanel({
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
-      )}
-      {continuation && (
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <button
-            type="button"
-            className={button}
-            disabled={busy || !permission}
-            onClick={() =>
-              void run((signal) =>
-                inspect(
-                  {
-                    ...continuation,
-                    max_pages: maxPages,
-                    max_depth: maxDepth,
-                    permission_confirmed: permission,
-                  },
-                  signal,
-                ),
-              )
-            }
-          >
-            Resume passive inspection
-          </button>
-          <p>
-            Confirm permission again to continue with the same viewport and dependency approvals.
-            {continuation.dependency_origins?.length
-              ? ` Approved origins: ${continuation.dependency_origins.join(", ")}.`
-              : ""}
-          </p>
-        </div>
       )}
       {inspecting && (
         <div className="flex flex-wrap items-center gap-3">
@@ -1064,7 +987,6 @@ function DynamicRegistryPanel({
                           if (!res.ok) setError(res.error.message);
                           else {
                             if (challenge?.website_id === w.id) setChallenge(null);
-                            if (continuation?.id === w.id) setContinuation(null);
                             setStatusMsg("Registration revoked.");
                             await reload(signal);
                           }

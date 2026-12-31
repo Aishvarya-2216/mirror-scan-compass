@@ -54,8 +54,10 @@ class _CatalogHandler(BaseHTTPRequestHandler):
                 b"<body><main><h1>Loading Clerk...</h1></main></body></html>"
             )
         elif self.path == "/many-links":
+            # Same-document anchors: 1,500 links for the 1,024-link discovery cap,
+            # without creating 1,024 crawlable routes for a full scan to visit.
             links = "".join(
-                f'<a href="/page/{i}">Page {i}</a>' for i in range(1500)
+                f'<a href="#page-{i}">Page {i}</a>' for i in range(1500)
             )
             body = (
                 b"<!doctype html><html><head><title>Many Links</title></head>"
@@ -171,7 +173,7 @@ async def test_route_discovery_truncates_beyond_1024_links(catalog, tmp_path, mo
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
         result = await api.post(
             "/api/v1/registry/inspect",
-            json={**await register(api, "/many-links"), "max_pages": 1, "max_depth": 0},
+            json={**await register(api, "/many-links")},
         )
     assert result.status_code == 200, result.text
     report = result.json()

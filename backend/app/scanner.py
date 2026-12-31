@@ -36,7 +36,8 @@ from .policy import Target, origin
 from .scan_timing import EvidenceBudget, ScanTiming
 
 MAX_EVENTS = 50
-MAX_LINKS = 100
+# Full scan: every same-origin link on a page is discovered (bounded only by the
+# in-page 1024-link traversal above). No fixed per-page link cap.
 MAX_SETTLE_MS = 3_000
 HASH_ROUTE = re.compile(r"/(?:[a-zA-Z0-9._~/-]){0,160}")
 VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
@@ -48,14 +49,13 @@ VIEWPORTS: dict[Device, ViewportSize] = {
 
 # Let the browser resolve relative URLs, including any <base> element.
 LINKS_SCRIPT = r"""
-({maxLength, maxLinks, crawl, discoverHashRoutes}) => {
+({maxLength, crawl, discoverHashRoutes}) => {
     const links = new Set();
     const nofollow = discoverHashRoutes && [...document.querySelectorAll('meta[name="robots" i]')]
         .slice(0, 32).some(meta => /(?:^|[\s,])(?:nofollow|none)(?:$|[\s,])/i.test(meta.content));
     const limit = Math.min(document.links.length, 1024);
     for (let i = 0; !nofollow && i < limit; i++) {
         const link = document.links[i];
-        if (links.size === maxLinks) break;
         if (link.origin === location.origin && !link.username && !link.password &&
             (!discoverHashRoutes || (!link.hasAttribute('download') && !link.relList?.contains('nofollow') &&
                 !['post', 'put', 'patch', 'delete'].includes(link.getAttribute('data-method')?.toLowerCase()))) &&
@@ -74,7 +74,7 @@ LINKS_SCRIPT = r"""
             }
         }
     }
-    return { title: document.title.slice(0, 512), urls: [...links], nofollow, truncated: document.links.length > limit || links.size >= maxLinks };
+    return { title: document.title.slice(0, 512), urls: [...links], nofollow, truncated: document.links.length > limit };
 }
 """
 
@@ -205,7 +205,7 @@ async def observe(
         async with evidence_budget.stage("page_metadata") if evidence_budget else nullcontext():
             discovery = await page.evaluate(
                 LINKS_SCRIPT,
-                {"maxLength": MAX_URL_LENGTH, "maxLinks": MAX_LINKS + 1, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
+                {"maxLength": MAX_URL_LENGTH, "crawl": crawl, "discoverHashRoutes": discover_hash_routes},
             )
             title = discovery["title"]
     except (TimeoutError, BrowserError):
@@ -227,7 +227,7 @@ async def observe(
         url=navigation if crawl else page.url,
         title=title[:512],
         status_code=response.status,
-        internal_links=[] if nofollow else discovery["urls"][:MAX_LINKS],
+        internal_links=[] if nofollow else discovery["urls"],
         route_discovery_limited=discovery["truncated"] or nofollow, links_nofollow=nofollow,
         javascript_errors=errors,
         failed_requests=failures,

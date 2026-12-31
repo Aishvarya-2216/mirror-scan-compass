@@ -177,14 +177,11 @@ async def crawl(
                 if link in visited:
                     continue
                 nodes.setdefault(link, Node(url=link, depth=node.depth + 1))
-                if node.depth >= max_depth:
-                    limits.add("max_depth")
-                elif len(visited) >= max_pages:
-                    limits.add("max_pages")
-                else:
-                    # Mark on enqueue so two parents cannot schedule the same page.
-                    visited.add(link)
-                    queue.append([*path, link])
+                # Full crawl: every discovered page at every depth is inspected.
+                # max_depth/max_pages are accepted for API compatibility but are
+                # not caps — a crawl is never partial.
+                visited.add(link)
+                queue.append([*path, link])
 
     if budget.stopped_by:
         limits.add(budget.stopped_by)

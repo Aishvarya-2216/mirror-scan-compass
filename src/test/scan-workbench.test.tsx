@@ -64,7 +64,7 @@ describe("ScanWorkbench — demonstration mode", () => {
 
     await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
 
-    const body = { fixture: "buggy", path: "/broken-link.html", max_depth: 2, max_pages: 10, include_screenshot: true };
+    const body = { fixture: "buggy", path: "/broken-link.html", include_screenshot: true };
     expect(api.startDemoScan).toHaveBeenCalledWith({ data: { ...body, include_regression: true }, signal: expect.any(AbortSignal) });
     expect(api.startDemoRegression).toHaveBeenCalledWith({ data: body, signal: api.startDemoScan.mock.calls[0]![0].signal });
     expect(api.startLiveCrawl).not.toHaveBeenCalled();
@@ -165,7 +165,7 @@ describe("ScanWorkbench — live mode", () => {
 
     expect(api.startLiveCrawl).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
-      data: { url: "https://fixture.mirror.test/", permission_confirmed: true, max_depth: 2, max_pages: 10, include_regression: true },
+      data: { url: "https://fixture.mirror.test/", permission_confirmed: true, include_regression: true },
     });
     expect(api.startDemoScan).not.toHaveBeenCalled();
     expect(api.startDemoRegression).not.toHaveBeenCalled();

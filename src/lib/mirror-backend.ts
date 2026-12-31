@@ -206,12 +206,10 @@ const DYNAMIC_RENDER_DEFAULT_MS = 4500;
 
 // The scanner reserves cleanup within its deadline. Keep an additional 5s on
 // the web hop for transmitting and parsing the evidence, including partial reports.
-function dynamicInspectionTimeout({ render_wait_ms = DYNAMIC_RENDER_DEFAULT_MS, max_pages = 3,
-  max_depth = 1, check_accessibility = false, continuation_pages = 0, staging_confirmed = false }: DynamicInspectionInput) {
-  const renderExtra = Math.max(0, render_wait_ms - DYNAMIC_RENDER_DEFAULT_MS);
-  const totalPages = Math.min(8, max_pages + (staging_confirmed ? 0 : continuation_pages));
-  const routeExtra = max_depth > 0 ? 2500 * (totalPages - 1) : 0;
-  return LIVE_TIMEOUT_MS + renderExtra + routeExtra + (check_accessibility ? 4000 : 0);
+// Full scan: the backend has no wall-clock deadline, so neither does the
+// browser. A scan waits until every page is inspected or the caller cancels.
+function dynamicInspectionTimeout(_input: DynamicInspectionInput) {
+  return undefined;
 }
 const DEMO_TIMEOUT_MS = 100_000; // backend allows a demonstration 180s
 const DEMO_REPLAY_TIMEOUT_MS = 210_000; // a replay drives several browser runs
@@ -231,7 +229,7 @@ interface LinkedSignal {
  * `AbortSignal.any`/`AbortSignal.timeout`, which are not available in every
  * runtime this module is executed in (vitest's jsdom, for instance).
  */
-export function linkedSignal(caller: AbortSignal | undefined, timeoutMs: number): LinkedSignal {
+export function linkedSignal(caller: AbortSignal | undefined, timeoutMs: number | undefined): LinkedSignal {
   const controller = new AbortController();
   let timedOut = false;
   let released = false;
@@ -242,7 +240,9 @@ export function linkedSignal(caller: AbortSignal | undefined, timeoutMs: number)
     caller?.removeEventListener("abort", forward);
   };
   const forward = () => controller.abort();
-  const timer = setTimeout(() => {
+  // No timeout (undefined) means the scan waits until it completes or the
+  // caller cancels.
+  const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
@@ -320,7 +320,7 @@ interface RequestSpec {
   path: string;
   method: "GET" | "POST";
   body?: unknown;
-  timeoutMs: number;
+  timeoutMs?: number | undefined;
   /** Bodies larger than the backend's cap are rejected before they are sent. */
   maxBodyBytes?: number;
 }
@@ -467,8 +467,8 @@ async function guarded<T>(
 
 const urlField = z.string().min(1).max(MAX_URL_LENGTH);
 const permissionField = z.literal(true);
-const depthField = z.number().int().min(0).max(MAX_DEPTH);
-const pagesField = z.number().int().min(1).max(MAX_PAGES);
+// Full scan: max_depth/max_pages are accepted for API compatibility but are
+// not limits. The backend scans every reachable page at every depth.
 
 /** `ScanRequest` — extra keys are forbidden by the backend, so we send none. */
 export const liveScanRequestSchema = z.strictObject({
@@ -481,8 +481,8 @@ export const liveCrawlRequestSchema = z.strictObject({
   include_regression: z.boolean().optional(),
   url: urlField,
   permission_confirmed: permissionField,
-  max_depth: depthField,
-  max_pages: pagesField,
+  max_depth: z.number().int().min(0).optional(),
+  max_pages: z.number().int().min(1).optional(),
 });
 
 /** `SimulationRequest`. */
@@ -503,9 +503,9 @@ export const demoRunRequestSchema = z.strictObject({
     .string()
     .regex(/^\/[A-Za-z0-9._/-]*$/, "A reviewed fixture path starts with '/'.")
     .refine((value) => !value.includes(".."), "A reviewed fixture path cannot traverse upwards."),
-  max_depth: depthField,
-  max_pages: pagesField,
   include_screenshot: z.boolean(),
+  max_depth: z.number().int().min(0).optional(),
+  max_pages: z.number().int().min(1).optional(),
 });
 
 export type LiveScanRequest = z.infer<typeof liveScanRequestSchema>;
@@ -871,15 +871,15 @@ export const dynamicInspectionRequestSchema = inspectionRequestSchema.extend({
   dependency_origins: z.array(z.string().min(1).max(266)).max(5).optional(),
   dependencies_confirmed: z.boolean().optional(),
   render_wait_ms: z.number().int().min(1000).max(30000).optional(),
-  max_pages: z.number().int().min(1).max(8).optional(),
-  max_depth: z.number().int().min(0).max(3).optional(),
+  // Full scan: max_pages/max_depth are accepted for compatibility but are not
+  // limits. There is no continuation batch and no resume token.
+  max_pages: z.number().int().min(1).optional(),
+  max_depth: z.number().int().min(0).optional(),
   request_limit: z.number().int().min(40).max(120).optional(),
   response_byte_limit: z.number().int().min(8 * 1024 * 1024).max(24 * 1024 * 1024).optional(),
   staging_confirmed: z.boolean().optional(),
   browser_mode: browserModeSchema.optional(),
   browser_session_confirmed: z.boolean().optional(),
-  continuation_pages: z.number().int().min(0).max(4).optional(),
-  resume_token: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
   check_accessibility: z.boolean().optional(),
 });
@@ -888,7 +888,7 @@ export type DynamicInspectionInput = z.infer<typeof dynamicInspectionRequestSche
 
 export function inspectDynamicSite(data: DynamicInspectionInput, options: CallOptions = {}) {
   return guarded("live-scan", options, true, () =>
-    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", timeoutMs: dynamicInspectionTimeout(data), body: data }, options));
+    request(inspectionSchema, { path: "/api/v1/registry/inspect", method: "POST", body: data }, options));
 }
 
 

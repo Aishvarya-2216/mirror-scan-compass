@@ -75,32 +75,21 @@ async def test_bfs_graph_shortest_paths_and_deduplication(sites, fixture_client)
     ]
 
 
-@pytest.mark.parametrize(
-    ("options", "count", "limit"),
-    [
-        ({"max_depth": 0}, 1, "max_depth"),
-        ({"max_depth": 1}, 3, "max_depth"),
-        ({}, 5, "max_depth"),
-        ({"max_pages": 1}, 1, "max_pages"),
-        ({"max_pages": 2}, 2, "max_pages"),
-        ({"max_pages": 4, "max_depth": 4}, 4, "max_pages"),
-    ],
-)
-async def test_frontier_is_visible_but_never_requested(
-    sites, fixture_client, options, count, limit
-):
+async def test_full_scan_reaches_every_page_with_no_caps(sites, fixture_client):
     site, _ = sites
-    result = await crawl(fixture_client, site.origin + "/crawl/", **options)
-    assert result["limits_reached"] == [limit]
-    assert len(result["pages"]) == count
-    nodes = result["graph"]["nodes"]
-    assert len(nodes) > count
-    assert all(n["state"] == "scanned" for n in nodes[:count])
-    for node in nodes[count:]:
-        assert node["state"] == "discovered"
-        assert node["status_code"] is None
-        assert node["url"] not in [site.origin + path for path in site.hits]
-        assert all(issue["url"] != node["url"] for issue in result["findings"])
+    result = await crawl(fixture_client, site.origin + "/crawl/")
+    assert result["limits_reached"] == []
+    assert len(result["pages"]) == 6
+    assert all(node["state"] == "scanned" for node in result["graph"]["nodes"])
+    assert "/crawl/guide.html" in site.hits and "/crawl/details.html" in site.hits
+
+
+async def test_page_and_depth_limits_are_ignored_for_a_full_scan(sites, fixture_client):
+    """max_depth/max_pages are accepted for compatibility but never stop the crawl."""
+    site, _ = sites
+    result = await crawl(fixture_client, site.origin + "/crawl/", max_depth=1, max_pages=2)
+    assert result["limits_reached"] == []
+    assert len(result["pages"]) == 6
 
 
 async def test_child_navigation_and_subrequests_are_isolated(sites, fixture_client):
@@ -146,13 +135,15 @@ async def test_child_navigation_and_subrequests_are_isolated(sites, fixture_clie
     )
 
 
-async def test_failed_navigations_count_towards_page_cap(sites, fixture_client):
+async def test_failed_navigations_do_not_stop_a_full_scan(sites, fixture_client):
     site, forbidden = sites
     result = await crawl(fixture_client, site.origin + "/boundaries", max_pages=3)
-    assert site.hits == ["/boundaries", "/redirect", "/disconnect"]
     assert forbidden.hits == []
-    assert result["limits_reached"] == ["max_pages"]
-    assert len(result["pages"]) == 1
+    # A full scan follows every discovered route even when some fail; the page
+    # cap no longer truncates it.
+    assert result["limits_reached"] == []
+    assert site.hits[:3] == ["/boundaries", "/redirect", "/disconnect"]
+    assert len(result["pages"]) >= 1
 
 
 async def test_missing_start_page_is_an_http_error(sites, fixture_client):
