@@ -33,8 +33,8 @@ export type RunKind = "demo" | "live";
 export interface DemoRunBody {
   fixture: DemoFixtureName;
   path: string;
-  max_depth: number;
-  max_pages: number;
+  max_depth?: number;
+  max_pages?: number;
   include_screenshot: boolean;
 }
 

@@ -27,14 +27,12 @@ import {
   CircleHelp,
   Command,
   FlaskConical,
-  Gauge,
   Globe2,
   Layers,
   LockKeyhole,
   MousePointer2,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   TriangleAlert,
   Wifi,
   Zap,
@@ -58,8 +56,6 @@ import { useScanRunner } from "@/lib/mirror-hooks";
 import type { ApiError } from "@/lib/mirror-backend";
 import type { ScannerConfig } from "@/lib/mirror-backend";
 import {
-  MAX_DEPTH,
-  MAX_PAGES,
   type CrawlResult,
   type DemoFixtureList,
   type DemoScanResult,
@@ -85,12 +81,6 @@ const personaOptions: { id: PersonaName; name: string; detail: string; icon: Rea
   { id: "mobile", name: "Mobile viewport", detail: "390 × 844, touch enabled", icon: <Smartphone className="size-4" /> },
 ];
 
-const depthPresets = [
-  { name: "Quick", depth: 1, pages: 5, detail: "Start page + its links" },
-  { name: "Standard", depth: 2, pages: 10, detail: "Two levels deep" },
-  { name: "Deep", depth: 3, pages: MAX_PAGES, detail: "Three levels deep" },
-] as const;
-
 export interface ScanWorkbenchProps {
   /** Prefilled from `/scan/new?url=…`. */
   initialUrl?: string | undefined;
@@ -102,8 +92,6 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
   const [mode, setMode] = useState<Mode>("demo");
   const [rawUrl, setRawUrl] = useState(initialUrl ?? "");
   const [permission, setPermission] = useState(false);
-  const [maxDepth, setMaxDepth] = useState(2);
-  const [maxPages, setMaxPages] = useState(10);
   const [includeTests, setIncludeTests] = useState(true);
   const [persona, setPersona] = useState<PersonaName | "none">("none");
 
@@ -186,8 +174,6 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
         const body = {
           fixture,
           path: demoPath,
-          max_depth: maxDepth,
-          max_pages: maxPages,
           include_screenshot: includeScreenshot,
         };
         const outcome = await runner.run<{
@@ -263,7 +249,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
         progress("requesting");
         const pendingCrawl = startLiveCrawl({
           signal,
-          data: { url: target, permission_confirmed: true, max_depth: maxDepth, max_pages: maxPages, include_regression: includeTests },
+          data: { url: target, permission_confirmed: true, include_regression: includeTests },
         });
         progress("scanning");
         const crawl = await pendingCrawl;
@@ -275,7 +261,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
         if (includeTests && !suite) {
           const regression = await startLiveRegression({
             signal,
-            data: { url: target, permission_confirmed: true, max_depth: maxDepth, max_pages: maxPages },
+            data: { url: target, permission_confirmed: true },
           });
           if (regression.ok) suite = regression.data;
           else suiteError = regression.error;
@@ -321,7 +307,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
       }
       onCompleted(id);
     },
-    [approvedOrigin, demoPath, demoPersona, ready, fixture, includeScreenshot, includeTests, maxDepth, maxPages, mode, normalizedUrl, onCompleted, persona, runner],
+    [approvedOrigin, demoPath, demoPersona, ready, fixture, includeScreenshot, includeTests, mode, normalizedUrl, onCompleted, persona, runner],
   );
 
   if (mode === "live" && config?.managed) {
@@ -342,12 +328,10 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
                     { label: "Tree", value: fixture },
                     { label: "Path", value: demoPath },
                     { label: "Device", value: selectedCase?.device ?? "desktop" },
-                    { label: "Limits", value: `depth ${maxDepth} · ${maxPages} pages` },
+                    { label: "Coverage", value: "Full scan - all pages" },
                   ]
                 : [
                     { label: "Target", value: approvedOrigin ?? normalizedUrl },
-                    { label: "Depth", value: String(maxDepth) },
-                    { label: "Max pages", value: String(maxPages) },
                     { label: "Persona", value: persona === "none" ? "not requested" : persona },
                   ]
             }
@@ -359,7 +343,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
         {runner.cancelled && (
           <div role="status" className="flex items-start gap-2 rounded-xl border border-border bg-card/60 px-4 py-3 text-[11px] leading-5 text-muted-foreground">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
-            The run was cancelled, so no result was stored. The backend still enforces its own deadline and single-slot lock.
+            The run was cancelled, so no result was stored. The backend still enforces its single-slot lock.
           </div>
         )}
 
@@ -550,61 +534,13 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
         )}
 
         <SectionCard className="p-5 sm:p-6">
-          <div className="mb-5 flex items-center gap-3">
+          <div className="flex items-center gap-3">
             <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 font-mono text-xs font-medium text-primary">{mode === "live" ? "05" : "03"}</span>
             <div>
-              <h2 className="text-sm font-semibold">Scan bounds</h2>
-              <p className="mt-1 text-xs text-muted-foreground">Sent to the backend as max_depth and max_pages.</p>
+              <h2 className="text-sm font-semibold">Full scan</h2>
+              <p className="mt-1 text-xs text-muted-foreground">Every page reachable from the start URL is scanned, at every depth. There is no page limit and no scan timeout.</p>
             </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-3">
-            {depthPresets.map((preset) => (
-              <button
-                key={preset.name}
-                type="button"
-                aria-pressed={maxDepth === preset.depth && maxPages === preset.pages}
-                onClick={() => {
-                  setMaxDepth(preset.depth);
-                  setMaxPages(preset.pages);
-                }}
-                className={`rounded-lg border p-3.5 text-left transition ${maxDepth === preset.depth && maxPages === preset.pages ? "border-primary/45 bg-primary/5" : "border-border bg-background/50 hover:border-primary/25"}`}
-              >
-                <span className="flex items-center justify-between">
-                  <span className="flex size-7 items-center justify-center rounded-md bg-secondary text-muted-foreground">{preset.name === "Quick" ? <Zap className="size-4" /> : preset.name === "Standard" ? <Gauge className="size-4" /> : <Sparkles className="size-4" />}</span>
-                  <span className="font-mono text-[9px] text-muted-foreground">depth {preset.depth} · {preset.pages}p</span>
-                </span>
-                <span className="mt-3 block text-xs font-medium">{preset.name}</span>
-                <span className="mt-1 block text-[10px] text-muted-foreground">{preset.detail}</span>
-              </button>
-            ))}
-          </div>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="scan-depth" className="mb-2 block text-xs font-medium">Maximum depth (0–{MAX_DEPTH})</label>
-              <input
-                id="scan-depth"
-                type="number"
-                min={0}
-                max={MAX_DEPTH}
-                value={maxDepth}
-                onChange={(event) => setMaxDepth(clamp(Number(event.target.value), 0, MAX_DEPTH))}
-                className="h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-sm outline-hidden focus:border-primary/60 focus:ring-2 focus:ring-primary/10"
-              />
-            </div>
-            <div>
-              <label htmlFor="scan-pages" className="mb-2 block text-xs font-medium">Maximum pages (1–{MAX_PAGES})</label>
-              <input
-                id="scan-pages"
-                type="number"
-                min={1}
-                max={MAX_PAGES}
-                value={maxPages}
-                onChange={(event) => setMaxPages(clamp(Number(event.target.value), 1, MAX_PAGES))}
-                className="h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-sm outline-hidden focus:border-primary/60 focus:ring-2 focus:ring-primary/10"
-              />
-            </div>
-          </div>
-          <p className="mt-2 text-[10px] leading-4 text-muted-foreground">These are the backend's own limits. A value outside them is rejected before it is sent.</p>
         </SectionCard>
       </div>
 
@@ -617,7 +553,7 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
             {mode === "live" && <SummaryLine label="Tests" value={includeTests ? "Crawl + generate tests" : "Crawl only"} />}
             {mode === "demo" && <SummaryLine label="Practice" value={demoPersona} />}
             {mode === "live" && <SummaryLine label="Persona" value={persona === "none" ? "None" : persona} />}
-            <SummaryLine label="Depth" value={`${maxDepth} · up to ${maxPages} pages`} />
+            <SummaryLine label="Coverage" value="Full scan - all pages" />
           </div>
           <div className="my-5 border-t border-border" />
           {mode === "live" && (
@@ -665,11 +601,6 @@ export function ScanWorkbench({ initialUrl, onCompleted }: ScanWorkbenchProps) {
       </aside>
     </form>
   );
-}
-
-function clamp(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
 function ModeOption({ selected, onClick, title, detail, icon, warning = false }: { selected: boolean; onClick: () => void; title: string; detail: string; icon: React.ReactNode; warning?: boolean }) {

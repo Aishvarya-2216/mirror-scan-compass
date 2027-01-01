@@ -239,7 +239,7 @@ it("requires browser session consent and keeps authenticated scans off unverifie
 
   const inspect = await screen.findByRole("button", { name: /^Inspect$/ });
   fireEvent.click(screen.getByLabelText(/I have permission/));
-  fireEvent.click(screen.getByText("Scan mode and crawl limits"));
+  fireEvent.click(screen.getByText("Scan mode"));
   const mode = screen.getByLabelText("Browser mode");
   fireEvent.change(mode, { target: { value: "authenticated" } });
   fireEvent.click(screen.getByLabelText(/operator-provisioned disposable test session/));
@@ -253,7 +253,7 @@ it("requires browser session consent and keeps authenticated scans off unverifie
   expect(api.inspectDynamicSite).toHaveBeenLastCalledWith({
     data: {
       id, mobile: false, generate_tests: false, permission_confirmed: true,
-      browser_mode: "real_browser", browser_session_confirmed: true, continuation_pages: 2,
+      browser_mode: "real_browser", browser_session_confirmed: true,
     },
     signal: expect.any(AbortSignal),
   });

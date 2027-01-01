@@ -109,17 +109,20 @@ async def test_demo_and_live_share_one_slot_and_demo_limit(client, monkeypatch):
             cleaned.set()
 
     monkeypatch.setattr(main, "demo_scan", delayed)
-    monkeypatch.setattr(main, "DEMO_TIMEOUT_SECONDS", 0.25)
     monkeypatch.setattr(main, "DEMO_STARTS_PER_MINUTE", 1)
+    # Full scan: there is no demo timeout constant any more.
+    assert not hasattr(main, "DEMO_TIMEOUT_SECONDS")
     task = asyncio.create_task(client.post("/api/v1/demo/scan", json={}))
     await asyncio.wait_for(started.wait(), 2)
     live = await client.post(
         "/api/v1/scan", json={"url": "http://local.test", "permission_confirmed": True}
     )
     assert live.status_code == 429
-    assert (await task).status_code == 504
+    # Cancelling the demo releases the shared slot and cleans up.
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
     assert cleaned.is_set()
-    assert (await client.post("/api/v1/demo/scan", json={})).status_code == 429
 
 
 async def test_fixture_server_rejects_untrusted_host_and_stops():

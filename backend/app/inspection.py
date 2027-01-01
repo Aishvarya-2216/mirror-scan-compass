@@ -46,9 +46,6 @@ class DependencySuggestion(BaseModel):
     resource_types: list[str]
 
 
-MAX_DISCOVERED_ROUTES = 320
-MAX_CRAWL_ROUTES = 24
-MAX_PUBLIC_DEPTH = 3
 MAX_ROUTE_IMAGE_BYTES = 384 * 1024
 MAX_ENTRY_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_CRAWL_IMAGE_BYTES = 3 * 1024 * 1024
@@ -168,10 +165,7 @@ class CrawlCheckpoint:
 
     @property
     def has_pending(self) -> bool:
-        return (
-            any(node.state == "discovered" and node.depth <= MAX_PUBLIC_DEPTH for node in self.nodes.values())
-            and sum(node.state != "discovered" for node in self.nodes.values()) < MAX_CRAWL_ROUTES
-        )
+        return any(node.state == "discovered" for node in self.nodes.values())
 
 
 def passive_candidates(
@@ -202,7 +196,7 @@ async def inspect_root(
     follow_links: bool = False, follow_redirects: bool = False,
     adaptive_rendering: bool = False, dependencies: tuple[Target, ...] = (),
     render_wait_ms: int = ENTRY_WINDOW_MS,
-    max_pages: int = 3, max_depth: int = 1, deadline: float | None = None,
+    max_pages: int | None = None, max_depth: int | None = None, deadline: float | None = None,
     resumed: asyncio.Event | None = None, staging_plan: StagingPlan | None = None,
     device: Device | None = None, check_accessibility: bool = False,
     checkpoint: CrawlCheckpoint | None = None,
@@ -225,8 +219,7 @@ async def inspect_root(
     reproduction = list(previous.reproduction) if previous else []
     route_evidence = list(previous.routes) if previous else []
     image_bytes = sum(len(item.screenshot_jpeg or "") for item in route_evidence)
-    page_limit = max_pages if follow_links else 1
-    depth_limit = max_depth if follow_links else 0
+    # Full scans have no page cap: every discovered page is inspected.
     limits: set[str] = set()
     start = scoped_route(target.url)
     nodes = checkpoint.nodes
@@ -248,9 +241,6 @@ async def inspect_root(
             if canonical_route(link) in scanned_routes:
                 continue
             if link not in nodes:
-                if len(nodes) >= MAX_DISCOVERED_ROUTES:
-                    checkpoint.truncated_graph = True
-                    break
                 nodes[link] = Node(url=route_label(link), depth=nodes[source].depth + 1)
                 paths[link] = [*paths[source], link]
             pair = nodes[source].url, nodes[link].url
@@ -271,10 +261,7 @@ async def inspect_root(
                 staging_plan=staging_plan, resumed=resumed,
                 device=device, check_accessibility=check_accessibility, regression_observation=generate_tests,
                 timing=timing, browser_state=browser_state,
-                evidence_deadline=(
-                    timing.work_deadline - min((page_limit - 1) * 2.5, timing.available() * 0.3)
-                    if timing and depth_limit > 0 else deadline
-                ),
+                evidence_deadline=deadline,
             )
             root_image = base64.b64encode(screenshot).decode("ascii") if screenshot else ""
             root_media_type = "image/jpeg" if screenshot and screenshot.startswith(b"\xff\xd8\xff") else "image/png"
@@ -306,22 +293,10 @@ async def inspect_root(
             link = queue[index]
             index += 1
             node = nodes[link]
-            if node.depth > depth_limit:
-                limits.add("depth")
-                continue
-            if attempted >= MAX_CRAWL_ROUTES:
-                limits.add("route capacity")
-                break
-            if scanned_this_batch >= page_limit:
-                limits.add("pages")
-                break
-            remaining = deadline - asyncio.get_running_loop().time() - 0.8 if deadline else 15
-            if remaining < 1.5:
-                limits.add("time")
-                break
-            # Share the remaining batch with routes already queued at the selected depth.
-            eligible_routes = sum(nodes[pending].depth <= depth_limit for pending in queue[index - 1:])
-            remaining_slots = min(page_limit - scanned_this_batch, eligible_routes)
+            remaining = deadline - asyncio.get_running_loop().time() - 0.8 if deadline else 30
+            # Full scan: every queued route is eligible, with no page/depth cap.
+            eligible_routes = len(queue) - (index - 1)
+            remaining_slots = eligible_routes
             route_window = min(remaining, max(3.0, remaining / remaining_slots))
             route_deadline = asyncio.get_running_loop().time() + route_window
             route_requests, route_bytes = budget.requests, budget.bytes_read
@@ -346,9 +321,6 @@ async def inspect_root(
                 limits.add("resources")
                 break
             except TimeoutError:
-                limits.add("time")
-                if deadline is not None and deadline - asyncio.get_running_loop().time() < 1.5:
-                    break
                 node.state = "failed"
                 failed_checks.append(f"{node.url}: No document within the route time budget.")
             except (Blocked, BrowserError, httpx.HTTPError, OSError) as exc:
@@ -434,8 +406,6 @@ async def inspect_root(
         limits.add("accessibility")
     if checkpoint.truncated_graph:
         limits.add("discovery")
-    if timing is not None and timing.last_timeout:
-        limits.add("time")
     if budget.stopped_by:
         limits.add("resources")
         limitations.append(f"Stopped by the {budget.stopped_by} budget.")
@@ -501,7 +471,7 @@ async def inspect_root(
         rendering=rendering,
         coverage=Coverage(
             visited_pages=visited_pages, settled_pages=settled_pages,
-            discovered_pages=len(nodes), page_limit=page_limit, depth_limit=depth_limit,
+            discovered_pages=len(nodes), page_limit=max(1, len(nodes)), depth_limit=1_000_000 if follow_links else 0,
             limits=sorted(limits),
             complete=not limits and visited_pages == len(nodes) and visited_pages == settled_pages,
         ),
@@ -591,7 +561,7 @@ async def _inspect_page(
         rendering: Rendering | None = None
         evidence_limits: list[str] | None = [] if timing else None
         evidence = EvidenceBudget(
-            timing, evidence_deadline if evidence_deadline is not None else timing.work_deadline,
+            timing, evidence_deadline,
             screenshot=capture_screenshot, accessibility=check_accessibility,
         ) if timing else None
 

@@ -725,20 +725,18 @@ def test_following_a_same_origin_document_redirect_renders_the_final_page() -> N
         server.server_close()
 
 
-def test_redirected_entry_backlink_uses_same_route_across_crawl_batches() -> None:
+def test_redirected_entry_backlink_is_scanned_in_one_full_pass() -> None:
     from app.inspection import CrawlCheckpoint, inspect_root
 
     server, fixture_origin = _start_fixture()
     target = Target(parse_url(fixture_origin + "/catalog"), ipaddress.IPv4Address("127.0.0.1"))
     async def run() -> None:
         checkpoint = CrawlCheckpoint()
-        settings = dict(
-            follow_redirects=True, follow_links=True, adaptive_rendering=True,
-            max_depth=2, checkpoint=checkpoint,
+        # Full scan: one pass inspects every reachable route at every depth.
+        final = await inspect_root(
+            target, follow_redirects=True, follow_links=True, adaptive_rendering=True,
+            checkpoint=checkpoint,
         )
-        first = await inspect_root(target, max_pages=1, **settings)
-        assert first.coverage.visited_pages == 1 and checkpoint.has_pending
-        final = await inspect_root(target, max_pages=2, **settings)
         assert final.coverage.complete and not checkpoint.has_pending
         assert [(node.url.removeprefix(fixture_origin), node.depth) for node in final.graph.nodes] == [
             ("/catalog/home?tab=main", 0),

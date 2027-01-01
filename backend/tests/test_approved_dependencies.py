@@ -428,7 +428,7 @@ async def test_redirect_scope_is_checked_before_another_request(location, reason
 
 
 @pytest.mark.anyio
-async def test_dependency_redirect_chain_shares_the_request_budget_and_hop_cap():
+async def test_dependency_redirect_chain_has_only_the_hop_cap():
     def asset(request):
         version = int(request.url.path.removeprefix("/"))
         return httpx.Response(302, headers={"Location": f"/{version + 1}"})
@@ -451,10 +451,11 @@ async def test_dependency_redirect_chain_shares_the_request_budget_and_hop_cap()
         assert budget.requests == MAX_DEPENDENCY_REDIRECTS + 1
         assert budget.bytes_read == 0
 
+        # Full scan: a pre-set aggregate request count never aborts a hop
+        # chain; only the loop-prevention hop cap bounds redirect depth.
         budget = Budget(requests=MAX_REQUESTS - 1)
-        with pytest.raises(BudgetExceeded):
+        with pytest.raises(Blocked, match="redirect limit"):
             await follow(Network(root, client, budget, dependencies={ASSETS: dependency}))
-        assert budget.requests == MAX_REQUESTS
 
 
 @pytest.mark.anyio

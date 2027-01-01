@@ -2,14 +2,13 @@
 
 import asyncio
 import os
-import secrets
 import sqlite3
 from pathlib import Path
 import re
+import secrets
 from collections import deque
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from dataclasses import dataclass
 from time import monotonic
 from typing import Any, TypeVar
@@ -61,7 +60,7 @@ from .scanner import Device, browser_pool_lifecycle, scan
 from .egress_proxy import proxy_rejects_unsigned_request
 from .scan_timing import ScanTiming
 from .staging import reviewed_plan
-from .inspection import MAX_PUBLIC_DEPTH, TARGET_RATE_LIMIT, CrawlCheckpoint, Inspection, inspect_root
+from .inspection import CrawlCheckpoint, Inspection, inspect_root
 from .dynamic_registry import DynamicRegistry, InspectionMode, RegistryError, ScanHistoryEntry, WebsiteRecord
 from .sites import AddSite, InspectionRequest, Registry, Site, SiteKey, public_pins
 from .url_safety import UnsafeUrlError
@@ -79,27 +78,10 @@ GLOBAL_DEPENDENCY_ORIGINS = (
     "https://fonts.gstatic.com",
 )
 
-SCAN_TIMEOUT_SECONDS = 15
 SCANS_PER_MINUTE = 5
 MAX_BODY_BYTES = 4096
 DEMO_STARTS_PER_MINUTE = 12
 
-# Legacy crawlers get a page-aware, hard-capped deadline instead of the flat
-# single-page budget. The extra scales with the requested page count up to a
-# ceiling, so large crawls are not cut off by a fixed 15s while the deadline
-# still cannot grow without bound.
-CRAWL_PAGE_SECONDS = 2.0
-CRAWL_EXTRA_CAP = 20.0
-
-
-def crawl_budget_extra(max_pages: int) -> float:
-    """Page-aware, capped extra seconds for a legacy crawl deadline."""
-    return min(CRAWL_EXTRA_CAP, CRAWL_PAGE_SECONDS * max(0, max_pages - 1))
-RESUME_SECONDS = 600
-MAX_SCAN_BATCHES = 6
-#: A demonstration replay drives several real browser runs over the reviewed
-#: fixtures, so it needs a longer deadline than a single live scan.
-DEMO_TIMEOUT_SECONDS = 180
 
 
 def error(status: int, message: str) -> JSONResponse:
@@ -176,27 +158,15 @@ class DynamicInspectionRequest(InspectionRequest):
     dependency_origins: list[str] = Field(default_factory=list, max_length=MAX_DEPENDENCY_ORIGINS)
     dependencies_confirmed: bool = False
     render_wait_ms: int = Field(default=ENTRY_WINDOW_MS, ge=1_000, le=MAX_RENDER_WINDOW_MS)
-    max_pages: int = Field(default=3, ge=1, le=8)
-    max_depth: int = Field(default=1, ge=0, le=MAX_PUBLIC_DEPTH)
+    max_pages: int | None = Field(default=None)
+    max_depth: int | None = Field(default=None)
     request_limit: int | None = Field(default=None, ge=40, le=MAX_LIVE_REQUESTS)
     response_byte_limit: int | None = Field(default=None, ge=8 * 1024 * 1024, le=MAX_LIVE_BYTES)
     staging_confirmed: bool = False
     device: Device | None = None
     check_accessibility: bool = False
-    resume_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     browser_mode: BrowserMode = "passive"
     browser_session_confirmed: bool = False
-    continuation_pages: int = Field(default=0, ge=0, le=4)
-
-
-@dataclass(frozen=True)
-class PendingCrawl:
-    site_id: str
-    token: str
-    expires: float
-    batches: int
-    profile: tuple[Device, bool, bool, tuple[str, ...], int | None, int | None]
-    checkpoint: CrawlCheckpoint
 
 
 class DynamicSiteRef(BaseModel):
@@ -284,7 +254,6 @@ def create_app() -> FastAPI:
     verifying = asyncio.Lock()
     active_inspections: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
     legacy_inspections: dict[str, asyncio.Event] = {}
-    pending_crawl: PendingCrawl | None = None
     demo_starts: deque[float] = deque()
     starts: deque[float] = deque()
 
@@ -398,10 +367,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(429, "Scan limit reached. Try again later.")
             starts.append(now)
             try:
-                async with asyncio.timeout(SCAN_TIMEOUT_SECONDS + extra_seconds) as timebox:
-                    deadline = timebox.when()
-                    assert deadline is not None
-                    yield deadline
+                # Full scan: no wall-clock deadline. The scan runs until every
+                # discovered page has been inspected.
+                yield None
             except Blocked as exc:
                 raise HTTPException(403, str(exc)) from exc
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
@@ -447,8 +415,8 @@ def create_app() -> FastAPI:
                 )
             demo_starts.append(now)
             try:
-                async with asyncio.timeout(DEMO_TIMEOUT_SECONDS):
-                    yield
+                # Full run: no wall-clock deadline.
+                yield
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
                 raise HTTPException(504, "The demonstration timed out.") from exc
             except Blocked as exc:
@@ -557,13 +525,10 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/registry/revoke")
     async def revoke_dynamic_website(body: DynamicSiteRef) -> dict[str, Any]:
-        nonlocal pending_crawl
         try:
             record = dynamic_registry.revoke_website(body.id, owner=dynamic_owner)
             if active := active_inspections.get(body.id):
                 active[0].set()
-            if pending_crawl and pending_crawl.site_id == body.id:
-                pending_crawl = None
             return _serialize_website(record)
         except RegistryError as exc:
             raise HTTPException(404, str(exc)) from exc
@@ -581,7 +546,6 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/registry/inspect")
     async def inspect_dynamic_website(body: DynamicInspectionRequest, request: Request) -> Inspection:
-        nonlocal pending_crawl
         try:
             record = dynamic_registry.get_website(body.id, owner=dynamic_owner)
         except RegistryError as exc:
@@ -604,15 +568,13 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "Registered URL is not an inspectable origin.") from exc
         if not body.permission_confirmed:
             raise HTTPException(403, "Confirm that you have permission to inspect this website.")
-        if body.resume_token and body.staging_confirmed:
-            raise HTTPException(422, "Continuation supports passive inspection only.")
         if body.staging_confirmed and record.verification_status != "verified":
             raise HTTPException(403, "Staging journeys require current ownership verification.")
         stateful = body.browser_mode != "passive"
         if stateful:
             if not body.browser_session_confirmed or url.scheme != "https":
                 raise HTTPException(403, "Confirm browser session permission for an HTTPS site.")
-            if body.staging_confirmed or body.resume_token or body.generate_tests:
+            if body.staging_confirmed or body.generate_tests:
                 raise HTTPException(422, "Browser session scans use one bounded inspection and cannot export regression tests.")
             if body.browser_mode == "authenticated" and record.verification_status != "verified":
                 raise HTTPException(403, "Authenticated scans require current ownership verification.")
@@ -635,47 +597,15 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         dependency_urls = (*explicit_dependency_urls, *automatic_dependency_urls)
-        render_extra = max(0, body.render_wait_ms - ENTRY_WINDOW_MS) / 1000
-        total_pages = min(8, body.max_pages + (0 if body.staging_confirmed else body.continuation_pages))
-        route_extra = 2.5 * (total_pages - 1) if body.max_depth else 0
-        audit_extra = 4.0 if body.check_accessibility else 0
         dep_origins = len(explicit_dependency_urls)
-        adaptive_requests = min(
-            MAX_LIVE_REQUESTS,
-            body.request_limit or 40 + 24 * (total_pages - 1) + 8 * dep_origins,
-        )
-        adaptive_bytes = min(
-            MAX_LIVE_BYTES,
-            body.response_byte_limit or (8 + 4 * (total_pages - 1) + 2 * dep_origins) * 1024 * 1024,
-        )
-        async with scan_slot(render_extra + route_extra + audit_extra) as deadline:
+        adaptive_requests = body.request_limit
+        adaptive_bytes = body.response_byte_limit
+        async with scan_slot() as deadline:
             timing = ScanTiming(deadline)
             device = body.device or ("mobile" if body.mobile else "desktop")
-            profile = (
-                device, body.generate_tests, body.check_accessibility, tuple(sorted(map(str, dependency_urls))),
-                body.request_limit, body.response_byte_limit,
-            )
             checkpoint = CrawlCheckpoint()
-            batches = 1
-            if pending_crawl and pending_crawl.expires <= monotonic():
-                pending_crawl = None
-            if body.resume_token:
-                if (
-                    pending_crawl is None or pending_crawl.site_id != body.id
-                    or not secrets.compare_digest(body.resume_token, pending_crawl.token)
-                ):
-                    raise HTTPException(409, "This continuation is unavailable. Start a fresh inspection.")
-                if pending_crawl.profile != profile:
-                    raise HTTPException(409, "Keep the original viewport, dependency approvals, budgets and check settings to continue.")
-                if not any(
-                    item.state == "discovered" and item.depth <= body.max_depth
-                    for item in pending_crawl.checkpoint.nodes.values()
-                ):
-                    raise HTTPException(409, "Increase the depth limit to inspect the remaining routes.")
-                checkpoint = deepcopy(pending_crawl.checkpoint)
-                batches = pending_crawl.batches + 1
-            else:
-                pending_crawl = None
+            # Full scan: one request inspects every discovered page. There is no
+            # page/depth cap and no continuation batch, so a scan is never partial.
             revoked = asyncio.Event()
             resumed = asyncio.Event()
             resumed.set()
@@ -742,7 +672,7 @@ def create_app() -> FastAPI:
                     follow_links=True,
                     follow_redirects=True, adaptive_rendering=True, dependencies=tuple(dependencies),
                     render_wait_ms=body.render_wait_ms,
-                    max_pages=total_pages, max_depth=body.max_depth,
+                    max_pages=None, max_depth=None,
                     deadline=deadline, resumed=resumed, staging_plan=plan,
                     device=device, check_accessibility=body.check_accessibility, checkpoint=checkpoint, timing=timing,
                     budget=budget, browser_state=browser_state,
@@ -775,18 +705,7 @@ def create_app() -> FastAPI:
                     raise HTTPException(403, str(exc)) from exc
                 except sqlite3.Error:
                     report.limitations.append("The scan completed, but its summary could not be saved to history.")
-                pending_crawl = None
-                if (
-                    checkpoint.has_pending and batches < MAX_SCAN_BATCHES and not body.staging_confirmed and not stateful
-                    and report.coverage is not None and TARGET_RATE_LIMIT not in report.coverage.limits
-                ):
-                    token = secrets.token_hex(16)
-                    report.resume_token = token
-                    pending_crawl = PendingCrawl(
-                        body.id, token, monotonic() + RESUME_SECONDS, batches, profile, checkpoint,
-                    )
-                elif checkpoint.has_pending and batches >= MAX_SCAN_BATCHES and report.coverage:
-                    report.coverage.limits.append("continuation capacity")
+                report.resume_token = None
                 outcome = "complete" if report.coverage and report.coverage.complete else "partial"
                 return report
             except (TimeoutError, BrowserTimeout, httpx.TimeoutException) as exc:
@@ -795,7 +714,8 @@ def create_app() -> FastAPI:
                 detail = f"Scan timed out during {stage.replace('_', ' ')}." if stage else "Scan timed out."
                 raise HTTPException(504, detail) from exc
             except asyncio.CancelledError:
-                outcome = "timeout" if asyncio.get_running_loop().time() >= deadline else "cancelled"
+                # A full scan has no deadline, so cancellation is never a timeout.
+                outcome = "cancelled"
                 raise
             except HTTPException as exc:
                 if exc.status_code == 499:
@@ -817,8 +737,7 @@ def create_app() -> FastAPI:
         body: DemoPersonaRequest, request: Request
     ) -> SimulationResult:
         async with demo_slot():
-            async with asyncio.timeout(SCAN_TIMEOUT_SECONDS):
-                return await connected(request, demo_persona(body))
+            return await connected(request, demo_persona(body))
 
     @app.post("/api/v1/demo/scan")
     async def demo_scan_endpoint(
@@ -850,7 +769,7 @@ def create_app() -> FastAPI:
     async def start_crawl(
         body: CrawlRequest, request: Request
     ) -> CrawlWithSuite | CrawlResult:
-        async with approved_target(body, crawl_budget_extra(body.max_pages)) as target:
+        async with approved_target(body) as target:
             result = await connected(
                 request,
                 crawl(target, max_depth=body.max_depth, max_pages=body.max_pages),
@@ -870,7 +789,7 @@ def create_app() -> FastAPI:
         generated code. Replaying a generated test against a reviewed fixture is
         a separate, explicitly controlled step (``app.regression.replay``).
         """
-        async with approved_target(body, crawl_budget_extra(body.max_pages)) as target:
+        async with approved_target(body) as target:
             result = await connected(
                 request,
                 crawl(target, max_depth=body.max_depth, max_pages=body.max_pages),

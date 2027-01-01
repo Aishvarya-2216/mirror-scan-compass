@@ -156,16 +156,18 @@ async def test_compressed_payload_is_refused_before_decoding(sites):
 
 
 @pytest.mark.anyio
-async def test_network_budgets_stop_new_requests(sites, monkeypatch):
+async def test_network_budgets_do_not_stop_a_full_scan(sites, monkeypatch):
+    """Full scan: an aggregate request count never stops a scan mid-way."""
     approved, _ = sites
     target = await Policy.from_env().approve(parse_url(approved.origin))
     async with httpx.AsyncClient(trust_env=False) as client:
         gateway = network.Network(target, client)
         monkeypatch.setattr(network, "MAX_REQUESTS", 1)
         await gateway.fetch("GET", approved.origin)
-        with pytest.raises(Blocked):
-            await gateway.fetch("GET", approved.origin + "/another")
-        assert approved.hits == ["/"]
+        # The second request still goes out: the full scan is not capped by the
+        # aggregate request count.
+        await gateway.fetch("GET", approved.origin + "/another")
+        assert approved.hits == ["/", "/another"]
 
 
 @pytest.mark.anyio

@@ -69,17 +69,18 @@ def website():
 
 
 @pytest.mark.anyio
-async def test_verified_exploration_uses_bfs_and_reports_coverage(website):
+async def test_verified_exploration_scans_whole_graph_with_no_caps(website):
     origin, hits = website
     target = Target(httpx.URL(origin + "/"), IPv4Address("127.0.0.1"))
     report = await inspect_root(
-        target, follow_links=True, max_depth=2, max_pages=3,
+        target, follow_links=True,
         adaptive_rendering=True, render_wait_ms=1000,
     )
-    assert hits == ["/", "/category", "/product"]
+    assert hits == ["/", "/category", "/product", "/details"]
     assert report.coverage is not None
-    assert report.coverage.visited_pages == 3 and report.coverage.discovered_pages == 4
-    assert report.coverage.limits == ["depth"]
+    # Full scan: every discovered page at every depth is visited; no limits.
+    assert report.coverage.visited_pages == 4 and report.coverage.discovered_pages == 4
+    assert report.coverage.limits == []
     assert [node.depth for node in report.graph.nodes] == [0, 1, 2, 3]
 
 
