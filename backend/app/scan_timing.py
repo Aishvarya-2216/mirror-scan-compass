@@ -109,6 +109,7 @@ class EvidenceBudget:
             self.deadline = deadline
         else:
             self.deadline = min(deadline, timing.work_deadline)
+        self.started = timing.clock()
         self.weights = {"page_metadata": 2, "detector_signals": 2}
         if screenshot:
             self.weights["screenshot"] = 3
@@ -117,9 +118,11 @@ class EvidenceBudget:
 
     def available(self) -> float:
         if self.deadline is None:
-            # No global deadline, but each evidence stage still gets a generous
+            # No global deadline, but each evidence stage still gets a bounded
             # window so a single stalled stage cannot hang the full scan forever.
-            return float(EVIDENCE_WINDOW_SECONDS)
+            # The window is shared across the page's evidence: it shrinks as
+            # time is consumed instead of granting a fresh 30s per stage.
+            return max(0.0, float(EVIDENCE_WINDOW_SECONDS) - (self.timing.clock() - self.started))
         return max(0, self.deadline - self.timing.clock())
 
     def stage(self, name: str) -> AbstractAsyncContextManager[None]:
