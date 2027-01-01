@@ -567,9 +567,12 @@ async def _inspect_page(
 
         async def observe_after_commit() -> None:
             nonlocal rendering
-            # Clamp the observation itself while leaving room for optional evidence.
+            # Clamp the observation itself while leaving room for optional
+            # evidence when a global deadline exists. A full scan has no
+            # deadline: the requested render window (bounded by the schema)
+            # is honoured, and evidence stages keep their own bounded budget.
             window = render_wait_ms
-            if evidence:
+            if evidence and evidence.deadline is not None:
                 available = evidence.available()
                 reserved = min(available * (0.40 if check_accessibility else 0.25), 5.0)
                 window = min(window, max(0, int((available - reserved) * 1000)))

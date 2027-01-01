@@ -41,16 +41,14 @@ async def check():
         print("PASS renderer stall returned partial evidence and closed Chromium")
 
         site = await register("/")
-        one = await scan(site, max_pages=1, max_depth=0)
-        assert one["page"]["title"] == "Catalog hydrated" and one["screenshot_base64"]
-        assert one["coverage"]["visited_pages"] == 1 and one["resume_token"]
-
-        two = await scan(site, resume_token=one["resume_token"], max_pages=1, max_depth=1)
-        assert two["coverage"]["visited_pages"] == 2 and two["resume_token"]
-        final = await scan(site, resume_token=two["resume_token"], max_pages=1, max_depth=1)
+        # Full scan: one request inspects every reachable route; max_pages and
+        # max_depth are accepted but ignored, and there is no partial continuation.
+        final = await scan(site, max_pages=1, max_depth=0)
+        assert final["page"]["title"] == "Catalog hydrated" and final["screenshot_base64"]
         assert final["coverage"]["visited_pages"] == 3 and final["coverage"]["complete"]
+        assert final["resume_token"] is None
         assert all(route["screenshot_jpeg"] for route in final["routes"])
-        print("PASS live transport, SPA hydration, coverage and continuation")
+        print("PASS live transport, SPA hydration and full coverage in one pass")
 
         slow = await scan(await register("/slow"), max_pages=1, max_depth=0, render_wait_ms=30_000)
         assert slow["page"]["status_code"] == 200

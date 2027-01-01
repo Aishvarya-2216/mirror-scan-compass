@@ -346,7 +346,7 @@ def create_app() -> FastAPI:
         return Health()
 
     @asynccontextmanager
-    async def scan_slot(extra_seconds: float = 0) -> AsyncIterator[float]:
+    async def scan_slot(extra_seconds: float = 0) -> AsyncIterator[float | None]:
         """One slot, one deadline and one error mapping for every live scan.
 
         The deadline covers authorisation DNS, all pages and browser cleanup

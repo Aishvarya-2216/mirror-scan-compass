@@ -36,10 +36,10 @@ async def check():
         ready = await register("/session")
         passive = await inspect(ready)
         assert passive["browser_mode"] == "passive" and passive["rendering"]["status"] != "settled"
-        anonymous = await inspect(ready, browser_mode="real_browser", browser_session_confirmed=True,
-                                  continuation_pages=1)
+        anonymous = await inspect(ready, browser_mode="real_browser", browser_session_confirmed=True)
         assert anonymous["browser_mode"] == "real_browser"
         assert anonymous["page"]["title"] == "Anonymous session ready"
+        # Full scan: the session page and its linked route are inspected in one pass.
         assert anonymous["coverage"]["complete"] and anonymous["coverage"]["visited_pages"] == 2
         assert anonymous["routes"][0]["page"]["status_code"] == 200
         assert anonymous["routes"][0]["accessibility"]["status"] == "complete"
@@ -78,7 +78,7 @@ async def check():
         finally:
             session_file.unlink()
             Path("/fixture-verification.txt").write_text("")
-        print("PASS passive isolation, real first-party hydration, automatic continuation, POST refusal and verified test session")
+        print("PASS passive isolation, real first-party hydration, full-scan linked coverage, POST refusal and verified test session")
 
 
 asyncio.run(check())
