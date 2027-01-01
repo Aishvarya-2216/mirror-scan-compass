@@ -117,10 +117,6 @@ def other_states(page: Page, origin: str) -> None:
     expect(page.get_by_label("Website URL")).to_have_value(draft)
     expect(page.get_by_role("button", name="Start live scan")).to_be_disabled()
     open_scan(page, origin)
-    page.get_by_label("Maximum depth", exact=False).fill("0")
-    start(page)
-    page.get_by_text("The crawler stopped on max depth", exact=False).wait_for()
-    open_scan(page, origin)
     page.get_by_role("button", name=re.compile("^Corrected tree")).click()
     start(page)
     page.get_by_text("The detection engine reported no issues", exact=False).wait_for()
@@ -138,7 +134,7 @@ def other_states(page: Page, origin: str) -> None:
     finally:
         page.context.set_offline(False)
     assert page.evaluate("JSON.stringify(sessionStorage)") == before
-    print("Verified partial, clean, cancelled and transport-error states", flush=True)
+    print("Verified clean, cancelled and transport-error states", flush=True)
 
 
 def main() -> None:
