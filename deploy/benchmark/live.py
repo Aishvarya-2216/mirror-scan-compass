@@ -116,8 +116,9 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False, co
                 settings["browser_mode"] = entry["browser_mode"]
             if entry.get("browser_session_confirmed"):
                 settings["browser_session_confirmed"] = True
-            if continuation_pages:
-                settings["continuation_pages"] = continuation_pages
+            # Full scan: the scanner inspects every reachable page in one pass.
+            # continuation_pages is no longer part of the request contract
+            # (it is accepted on the CLI for workflow compatibility but ignored).
             row["scan_settings"] = settings
             prefix = f"s{shard}-" if shards > 1 else ""
             evidence_directory = screenshots / f"{prefix}scan-{index + 1:02d}" if screenshots else None
@@ -130,13 +131,8 @@ async def run(manifest, repetitions=1, screenshots=None, existing_only=False, co
                 }
                 result, resume_token = await inspect(api, payload, evidence_directory)
                 row.update(result)
-                if continue_limited and resume_token and round_number == repetitions:
-                    # Retain the primary profile's metrics. A single optional
-                    # continuation inspects its authorized frontier separately.
-                    await asyncio.sleep(15)
-                    continuation_dir = screenshots / f"{prefix}scan-{index + 1:02d}-continuation" if screenshots else None
-                    continuation, _ = await inspect(api, payload | {"resume_token": resume_token}, continuation_dir)
-                    row["continuation"] = continuation
+                # Full scan: there is no partial continuation, so resume_token is
+                # never produced and the continuation branch is inert.
             output.append(row)
             # A single request runs at a time. Space out site inspections and stay below the scanner quota.
             if index + 1 < len(targets):

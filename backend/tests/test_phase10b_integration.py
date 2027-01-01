@@ -19,7 +19,6 @@ import httpx
 import pytest
 
 import app.egress_proxy as egress_proxy
-import app.main as main_module
 import app.policy as policy_module
 import app.verification as verification_module
 from app.main import create_app
@@ -517,9 +516,6 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
     server, fixture_origin = _start_fixture()
     try:
         app = _api_app(tmp_path, monkeypatch, egress=True)
-        # Cold Chromium start on a developer machine can exceed the 15s
-        # production scan deadline; the wiring under test is unaffected.
-        monkeypatch.setattr(main_module, "SCAN_TIMEOUT_SECONDS", 120)
         monkeypatch.setattr(
             Policy, "approve_dynamic", _fake_approve_dynamic_factory(fixture_origin)
         )
@@ -545,7 +541,8 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
 
                 denied = await client.post("/api/v1/registry/inspect", json={"id": site_id})
                 assert denied.status_code == 403 and "permission" in denied.json()["detail"]
-                # 1) A consented public site can inspect multiple routes and resume without ownership.
+                # 1) A consented public site is inspected in one full pass:
+                # every reachable route is visited, with no partial continuation.
                 inspected = await client.post(
                     "/api/v1/registry/inspect",
                     json={"id": site_id, "permission_confirmed": True, "max_pages": 1},
@@ -556,33 +553,12 @@ def test_dynamic_inspect_public_passive_and_verified_owner(tmp_path: Path, monke
                 assert report["page"]["title"] == "Fixture Home"
                 assert report["screenshot_base64"]
 
-                assert report["coverage"]["visited_pages"] == 1
-                assert report["coverage"]["complete"] is False
-                cursor = report["resume_token"]
-                assert cursor
-                denied_resume = await client.post(
-                    "/api/v1/registry/inspect", json={"id": site_id, "resume_token": cursor}, headers=_headers(),
-                )
-                assert denied_resume.status_code == 403
-                invalid_resume = await client.post(
-                    "/api/v1/registry/inspect",
-                    json={"id": site_id, "resume_token": "a" * 32, "permission_confirmed": True},
-                    headers=_headers(),
-                )
-                assert invalid_resume.status_code == 409
-                resumed_scan = await client.post(
-                    "/api/v1/registry/inspect",
-                    json={"id": site_id, "resume_token": cursor, "permission_confirmed": True, "max_pages": 1},
-                    headers=_headers(),
-                )
-                assert resumed_scan.status_code == 200, resumed_scan.text
-                continued = resumed_scan.json()
-                assert continued["coverage"]["visited_pages"] == 2
-                assert continued["coverage"]["complete"] is True
-                assert continued["resume_token"] is None
-                assert continued["requests_used"] == 2
-                assert continued["routes"][0]["screenshot_jpeg"]
-                assert continued["routes"][0]["rendering"]["status"] == "settled"
+                assert report["coverage"]["visited_pages"] == 2
+                assert report["coverage"]["complete"] is True
+                assert report["resume_token"] is None
+                assert report["requests_used"] == 2
+                assert report["routes"][0]["screenshot_jpeg"]
+                assert report["routes"][0]["rendering"]["status"] == "settled"
 
                 # 2) Owners retain the same passive capabilities after verification.
                 challenge = await client.post(
